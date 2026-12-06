@@ -70,6 +70,7 @@ data class PrismPreferences(
     val lyricsRomanizationMode: String = "OFF",
     val lyricsTranslationMode: String = "OFF",
     val lyricsFontScale: Float = 1.0f,
+    val colorOsLiveLyricsEnabled: Boolean = false,
 
     // Theme & Appearance
     val isDynamicThemingEnabled: Boolean = true,
@@ -113,6 +114,7 @@ class PrismPreferencesRepository(context: Context) {
             lyricsRomanizationMode = prefs.getString(KEY_LYRICS_ROMANIZATION_MODE, "OFF") ?: "OFF",
             lyricsTranslationMode = prefs.getString(KEY_LYRICS_TRANSLATION_MODE, "OFF") ?: "OFF",
             lyricsFontScale = prefs.getFloat(KEY_LYRICS_FONT_SCALE, 1.0f),
+            colorOsLiveLyricsEnabled = prefs.getBoolean(KEY_COLOROS_LIVE_LYRICS_ENABLED, false),
             isDynamicThemingEnabled = prefs.getBoolean(KEY_DYNAMIC_THEME, true),
             darkThemeMode = prefs.getString(KEY_DARK_THEME_MODE, "system") ?: "system",
             autoSyncStats = prefs.getBoolean(KEY_AUTO_SYNC_STATS, true),
@@ -352,6 +354,11 @@ class PrismPreferencesRepository(context: Context) {
         _preferences.value = _preferences.value.copy(lyricsFontScale = scale)
     }
 
+    fun setColorOsLiveLyricsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_COLOROS_LIVE_LYRICS_ENABLED, enabled).apply()
+        _preferences.value = _preferences.value.copy(colorOsLiveLyricsEnabled = enabled)
+    }
+
     fun setDeviceFamilyEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_DEVICE_FAMILY_ENABLED, enabled).apply()
         _preferences.value = _preferences.value.copy(isDeviceFamilyEnabled = enabled)
@@ -430,6 +437,7 @@ class PrismPreferencesRepository(context: Context) {
         private const val KEY_LYRICS_ROMANIZATION_MODE = "key_lyrics_romanization_mode"
         private const val KEY_LYRICS_TRANSLATION_MODE = "key_lyrics_translation_mode"
         private const val KEY_LYRICS_FONT_SCALE = "key_lyrics_font_scale"
+        private const val KEY_COLOROS_LIVE_LYRICS_ENABLED = "key_coloros_live_lyrics_enabled"
         private const val KEY_CHECK_UPDATES_ON_STARTUP = "key_check_updates_on_startup"
         private const val KEY_SHUFFLE_ENABLED = "key_shuffle_enabled"
         private const val KEY_REPEAT_MODE = "key_repeat_mode"

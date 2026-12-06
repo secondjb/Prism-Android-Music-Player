@@ -29,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -95,9 +96,50 @@ class LocalPlaybackEngine(
                     scheduleColorOSLyricsPublication(track)
                 }
         }
+        preferencesRepository?.let { repo ->
+            scope.launch {
+                repo.preferences
+                    .map { it.colorOsLiveLyricsEnabled }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        if (enabled) {
+                            scheduleColorOSLyricsPublication(_playbackState.value.currentTrack, forceRefresh = true)
+                        } else {
+                            clearPublishedColorOSLyrics()
+                        }
+                    }
+            }
+        }
+    }
+
+    private fun clearPublishedColorOSLyrics() {
+        lyricsPublishJob?.cancel()
+        publishedLyricGeneration = 0L
+        if (MediaSessionBridge.hasTranslationLyrics) {
+            MediaSessionBridge.hasTranslationLyrics = false
+            MediaSessionBridge.onStateChanged?.invoke()
+        }
+        val controller = mediaController ?: return
+        val currentIdx = controller.currentMediaItemIndex
+        val currentItem = controller.currentMediaItem ?: return
+        if (currentIdx < 0 || currentIdx >= controller.mediaItemCount) return
+        val existingMeta = currentItem.mediaMetadata
+        if (existingMeta.extras?.containsKey("lyricInfo") == true) {
+            val updatedExtras = Bundle(existingMeta.extras ?: Bundle.EMPTY).apply {
+                remove("lyricInfo")
+            }
+            val updatedMeta = existingMeta.buildUpon()
+                .setExtras(updatedExtras)
+                .build()
+            controller.replaceMediaItem(currentIdx, currentItem.buildUpon().setMediaMetadata(updatedMeta).build())
+        }
     }
 
     private fun scheduleColorOSLyricsPublication(track: Track?, forceRefresh: Boolean = false) {
+        if (preferencesRepository?.preferences?.value?.colorOsLiveLyricsEnabled != true) {
+            clearPublishedColorOSLyrics()
+            return
+        }
         if (track == null) {
             lyricsPublishJob?.cancel()
             currentLyricsTrackKey = null

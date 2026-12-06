@@ -466,6 +466,32 @@ fun SettingsScreen(
                         onCheckedChange = { preferencesRepository.setLrclibAutoFetch(it) }
                     )
                 }
+
+                Spacer(Modifier.height(4.dp))
+
+                // ColorOS Live Lyrics (MediaMetadata["lyricInfo"])
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            "ColorOS Live Lyrics",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Publish lyricInfo metadata for ColorOS / Live Alerts",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.colorOsLiveLyricsEnabled,
+                        onCheckedChange = { preferencesRepository.setColorOsLiveLyricsEnabled(it) }
+                    )
+                }
             }
         }
 
