@@ -84,6 +84,7 @@ import com.secondjb.prism.ui.components.lyrics.LrcParser
 import com.secondjb.prism.ui.components.lyrics.InstrumentalDotsIndicator
 import com.secondjb.prism.ui.components.lyrics.WordSyncedLyricsHelper
 import com.secondjb.prism.ui.components.lyrics.computeLyricInterludes
+import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.delay
 
 /**
@@ -112,6 +113,7 @@ fun FullScreenLyricsPage(
     onUpdateTranslationMode: (LyricDisplayMode) -> Unit = {},
     onUpdateFontScale: (Float) -> Unit = {},
     onFetchOnlineLyrics: () -> Unit = {},
+    positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = true) {
@@ -174,17 +176,19 @@ fun FullScreenLyricsPage(
         if (!lyricsText.isNullOrBlank()) LrcParser.parse(lyricsText) else emptyList()
     }
 
+    val livePositionMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(playbackState.positionMs))
+
     val interludeList = remember(parsedLines) { computeLyricInterludes(parsedLines) }
 
-    val activeInterlude by remember(playbackState.positionMs, interludeList) {
+    val activeInterlude by remember(livePositionMs, interludeList) {
         derivedStateOf {
-            interludeList.find { playbackState.positionMs in it.startMs until it.endMs }
+            interludeList.find { livePositionMs in it.startMs until it.endMs }
         }
     }
 
-    val activeIndex by remember(playbackState.positionMs, parsedLines) {
+    val activeIndex by remember(livePositionMs, parsedLines) {
         derivedStateOf {
-            val idx = parsedLines.indexOfLast { it.timestampMs <= playbackState.positionMs }
+            val idx = parsedLines.indexOfLast { it.timestampMs <= livePositionMs }
             if (idx == -1 && parsedLines.isNotEmpty()) 0 else idx
         }
     }
@@ -240,7 +244,7 @@ fun FullScreenLyricsPage(
                     InstrumentalDotsIndicator(
                         startMs = 0L,
                         endMs = playbackState.durationMs.coerceAtLeast(1000L),
-                        currentPositionMs = playbackState.positionMs,
+                        currentPositionMs = livePositionMs,
                         isPlaying = playbackState.isPlaying,
                         isActive = true,
                         isContinuous = true
@@ -275,12 +279,12 @@ fun FullScreenLyricsPage(
                 itemsIndexed(parsedLines, key = { index, line -> "$index-${line.timestampMs}" }) { index, line ->
                     val interludeBefore = interludeList.find { it.insertIndex == index }
                     if (interludeBefore != null) {
-                        val isInterludeActive = playbackState.positionMs in interludeBefore.startMs until interludeBefore.endMs
-                        if (isInterludeActive || (index == 0 && playbackState.positionMs < interludeBefore.endMs)) {
+                        val isInterludeActive = livePositionMs in interludeBefore.startMs until interludeBefore.endMs
+                        if (isInterludeActive || (index == 0 && livePositionMs < interludeBefore.endMs)) {
                             InstrumentalDotsIndicator(
                                 startMs = interludeBefore.startMs,
                                 endMs = interludeBefore.endMs,
-                                currentPositionMs = playbackState.positionMs,
+                                currentPositionMs = livePositionMs,
                                 isPlaying = playbackState.isPlaying,
                                 isActive = true,
                                 onSeek = {
@@ -304,7 +308,7 @@ fun FullScreenLyricsPage(
                     LyricLineRow(
                         line = line,
                         isActive = isActive,
-                        currentPosMs = playbackState.positionMs,
+                        currentPosMs = livePositionMs,
                         alpha = targetAlpha,
                         fontScale = fontScale,
                         romanizationMode = romanizationMode,
@@ -544,7 +548,7 @@ fun FullScreenLyricsPage(
                 ) {
                     // Wavy Animated Seekbar
                     WavySeekBar(
-                        positionMs = playbackState.positionMs,
+                        positionMs = livePositionMs,
                         durationMs = playbackState.durationMs,
                         isPlaying = playbackState.isPlaying,
                         onSeek = { resetControlsTimer(); onSeek(it) },

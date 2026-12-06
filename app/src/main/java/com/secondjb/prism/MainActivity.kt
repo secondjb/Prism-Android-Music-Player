@@ -226,6 +226,11 @@ class MainActivity : ComponentActivity() {
 			} else {
 				localPlaybackState
 			}
+			val activePositionMsFlow = if (isDesktopConnected && isDesktopOutputEnabled && remotePlaybackState != null) {
+				syncViewModel.remotePositionMsFlow
+			} else {
+				playbackEngine.positionMsFlow
+			}
 
 			val isRemoteOnlyActive = isDesktopConnected && isDesktopOutputEnabled && !isLocalOutputEnabled
 			val shouldShowRemoteInNotification = isDesktopConnected && isDesktopOutputEnabled && (
@@ -690,9 +695,32 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
+			val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+			DisposableEffect(lifecycleOwner, syncViewModel, playbackEngine) {
+				val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+					when (event) {
+						androidx.lifecycle.Lifecycle.Event.ON_START -> {
+							syncViewModel.setAppForeground(true)
+							playbackEngine.setAppForeground(true)
+						}
+						androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+							syncViewModel.setAppForeground(false)
+							playbackEngine.setAppForeground(false)
+						}
+						else -> Unit
+					}
+				}
+				lifecycleOwner.lifecycle.addObserver(observer)
+				onDispose {
+					lifecycleOwner.lifecycle.removeObserver(observer)
+				}
+			}
+
 			// Feed effective playback state to sleepTimerManager so both local and remote tracks count down and pause properly
-			LaunchedEffect(effectivePlaybackState.currentTrack?.title, effectivePlaybackState.positionMs / 1000L, effectivePlaybackState.isPlaying, effectivePlaybackState.durationMs) {
-				sleepTimerManager.handlePlaybackStateUpdate(effectivePlaybackState)
+			LaunchedEffect(activePositionMsFlow, effectivePlaybackState.currentTrack?.title, effectivePlaybackState.isPlaying, effectivePlaybackState.durationMs) {
+				activePositionMsFlow.collect { posMs ->
+					sleepTimerManager.handlePlaybackStateUpdate(effectivePlaybackState.copy(positionMs = posMs))
+				}
 			}
 
 			// Retain last valid artwork URI so dynamic theme colors never flash or revert to default
@@ -789,6 +817,7 @@ class MainActivity : ComponentActivity() {
 						NowPlayingScreen(
 							playbackState = stateForNowPlaying,
 							preferencesRepository = preferencesRepository,
+							positionMsFlow = activePositionMsFlow,
 							onTogglePlayPause = handleTogglePlayPause,
 							onSeek = handleSeek,
 							onSkipNext = handleSkipNext,

@@ -233,43 +233,40 @@ fun WavySeekBar(
     val layer3Dark = remember(effectivePrimary) { effectivePrimary.shiftTonal(lightnessDelta = -0.14f, saturationScale = 1.35f) }
     val thumbColor = remember(effectivePrimary) { effectivePrimary.shiftTonal(lightnessDelta = -0.06f, saturationScale = 1.15f) }
 
-    // Fluid wave animations
-    val infiniteTransition = rememberInfiniteTransition(label = "MaterialGlassWaveAnimation")
-
-    val phase1 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "Phase1",
-    )
-
-    val phase2 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "Phase2",
-    )
-
-    val phase3 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1300, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "Phase3",
-    )
-
     val wavesActive = isPlaying && !dragging
-    val currPhase1 = if (wavesActive) phase1 + 2.2f else 2.2f
-    val currPhase2 = if (wavesActive) phase2 + 1.2f else 1.2f
-    val currPhase3 = if (wavesActive) phase3 else 0f
+    val (currPhase1, currPhase2, currPhase3) = if (wavesActive) {
+        val infiniteTransition = rememberInfiniteTransition(label = "MaterialGlassWaveAnimation")
+        val phase1 by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "Phase1",
+        )
+        val phase2 by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "Phase2",
+        )
+        val phase3 by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1300, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "Phase3",
+        )
+        Triple(phase1 + 2.2f, phase2 + 1.2f, phase3)
+    } else {
+        Triple(2.2f, 1.2f, 0f)
+    }
 
     val density = LocalDensity.current
     val baseAmp1Px = with(density) { 13.0.dp.toPx() }

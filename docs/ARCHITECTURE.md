@@ -91,7 +91,8 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
 ## 3. P2P Companion Sync Protocol (`core/sync/`)
 
 ### 3.1 Connection & Discovery
-- **Discovery**: LAN discovery uses mDNS (`_prism-sync._tcp`) via Android's `NsdManager`.
+- **Discovery**: LAN discovery uses mDNS (`_prism._tcp.`) via Android's `NsdManager` in event-driven 10-second bursts (`ON_START`, Wi-Fi `ConnectivityManager.onAvailable`, or manual pairing), stopping automatically once connected or backgrounded (`ON_STOP`).
+- **Lifecycle-Aware Reconnection**: `SyncViewModel` pauses auto-reconnect loops and 250ms position interpolation when backgrounded (`ON_STOP`), resets exponential backoff (`3.5s` → `30s` max) on `ON_START` and Wi-Fi `onAvailable`, and gates `LocalPlaybackEngine`'s 250ms UI position ticker (`positionMsFlow`) on foreground visibility.
 - **Alternative USB Mode**: Supports `1-Click Reverse Proxy` via ADB forwarding `127.0.0.1:9876`.
 - **Authentication**: WebSocket client sends `handshake_req` containing the persistent pairing token (`clientToken`).
 
@@ -120,6 +121,10 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
    - Supports aggregation by total listening time or play counts with custom time filters (Today, 7 Days, 30 Days, All Time).
 3. **Playlists (`PlaylistRepository.kt`)**:
    - Stores custom playlists as JSON files in app-internal private storage.
+4. **Library Cache (`LibraryCacheDatabase.kt`)**:
+   - Caches scanned `MediaStore` tracks in `prism_library_cache.db` (SQLite WAL mode) for instant cold-start hydration in `MediaStoreAudioRepository`, updating on `forceRefresh` or detected library changes.
+5. **UI Performance (`LibraryViewModel.kt`, `NowPlayingScreen.kt`, `WavySeekBar.kt`)**:
+   - `LibraryUiState` memoizes `filteredTracks`, `pcIndexMap`, `filteredAlbums`, `filteredArtists`, and `filteredPlaylists` per state instance, `WavySeekBar` gates `rememberInfiniteTransition` on `isPlaying && !dragging`, and `NowPlayingScreen` / `FullScreenLyricsPage` isolate 250ms `positionMsFlow` updates from the outer Compose tree.
 
 ---
 
