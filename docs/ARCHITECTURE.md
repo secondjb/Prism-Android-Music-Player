@@ -77,6 +77,15 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
 - Coordinates pause events locally and dispatches remote pause commands to the paired desktop over WebSocket with a 3-second multi-room sync latch (`sleepTimerJustPaused`) to prevent rapid pause/play oscillation.
 - UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); borderless action buttons tightly spaced in `SleepTimerModal.kt`.
 
+### 2.3 ColorOS Live Lyrics Integration (`ColorOSLyricInfoFormatter.kt`, `LocalPlaybackEngine.kt`, `PrismPlaybackService.kt`)
+- **Direct `MediaMetadata["lyricInfo"]` Publication**:
+  - `LocalPlaybackEngine` observes track transitions (`currentTrack` and remote notification metadata sync) with a monotonically increasing `lyricSessionGeneration` and `trackKey` guard to prevent stale async lyric results from overwriting newer tracks.
+  - `ColorOSLyricInfoFormatter` formats timed lyrics (line-timed `lyric`, word-timed `rawLyric`, `translationLyric`, and optional compacted `ttml`) into the ColorOS SystemUI / ColorOS-Live-Lyrics-Bridge JSON contract, omitting plain unsynced text and enforcing Binder Parcel size limits.
+  - `LocalPlaybackEngine` attaches `"lyricInfo"` to `MediaMetadata.extras`, which Media3's `LegacyConversions.convertToMediaMetadataCompat` forwards to the platform `MediaMetadata` on the single player-owned `MediaSession`.
+- **Translation Toggle & Manifest Opt-in**:
+  - `PrismPlaybackService` exposes `io.github.andrealtb.lockscreenlyrics.action.TOGGLE_TRANSLATION` in the session's `customLayout` whenever the active track has `translationLyric` (`MediaSessionBridge.hasTranslationLyrics`).
+  - `AndroidManifest.xml` declares `io.github.andrealtb.lockscreenlyrics.OPLUS_MEDIA_HISTORY = true`.
+
 ---
 
 ## 3. P2P Companion Sync Protocol (`core/sync/`)

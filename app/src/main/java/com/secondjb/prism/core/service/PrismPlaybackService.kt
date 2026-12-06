@@ -34,6 +34,7 @@ object MediaSessionBridge {
     var isRemotePlaying: Boolean = false
     var remotePositionMs: Long = 0L
     var remoteDurationMs: Long = 0L
+    var hasTranslationLyrics: Boolean = false
 
     var onRemotePlay: (() -> Unit)? = null
     var onRemotePause: (() -> Unit)? = null
@@ -55,6 +56,11 @@ object MediaSessionBridge {
  * Seamlessly routes hardware media buttons to desktop companion when remote output is active.
  */
 class PrismPlaybackService : MediaSessionService() {
+
+    companion object {
+        const val ACTION_TOGGLE_TRANSLATION = "io.github.andrealtb.lockscreenlyrics.action.TOGGLE_TRANSLATION"
+        private const val TAG = "PrismPlaybackService"
+    }
 
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
@@ -286,8 +292,8 @@ class PrismPlaybackService : MediaSessionService() {
                 controllerInfo: MediaSession.ControllerInfo
             ): MediaSession.ConnectionResult {
                 val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                val desktopCommand = SessionCommand("OUTPUT_ROUTED_TO_DESKTOP", Bundle.EMPTY)
-                sessionCommands.add(desktopCommand)
+                sessionCommands.add(SessionCommand("OUTPUT_ROUTED_TO_DESKTOP", Bundle.EMPTY))
+                sessionCommands.add(SessionCommand(ACTION_TOGGLE_TRANSLATION, Bundle.EMPTY))
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands.build())
                     .build()
@@ -382,19 +388,9 @@ class PrismPlaybackService : MediaSessionService() {
         mediaSession = session
 
         MediaSessionBridge.onStateChanged = {
-            if (MediaSessionBridge.isRemoteActive) {
-                val desktopCmd = SessionCommand("OUTPUT_ROUTED_TO_DESKTOP", Bundle.EMPTY)
-                val desktopBtn = CommandButton.Builder()
-                    .setDisplayName(MediaSessionBridge.remoteServerName)
-                    .setIconResId(R.drawable.ic_computer)
-                    .setSessionCommand(desktopCmd)
-                    .setEnabled(true)
-                    .build()
-                session.setCustomLayout(listOf(desktopBtn))
-            } else {
-                session.setCustomLayout(emptyList())
-            }
+            updateSessionCustomLayout(session)
         }
+        updateSessionCustomLayout(session)
 
         try {
             registerReceiver(
@@ -406,6 +402,43 @@ class PrismPlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
+    }
+
+    private fun updateSessionCustomLayout(session: MediaSession) {
+        val buttons = mutableListOf<CommandButton>()
+        if (MediaSessionBridge.isRemoteActive) {
+            val desktopCmd = SessionCommand("OUTPUT_ROUTED_TO_DESKTOP", Bundle.EMPTY)
+            buttons += CommandButton.Builder()
+                .setDisplayName(MediaSessionBridge.remoteServerName)
+                .setIconResId(R.drawable.ic_computer)
+                .setSessionCommand(desktopCmd)
+                .setEnabled(true)
+                .build()
+        }
+        if (MediaSessionBridge.hasTranslationLyrics) {
+            val placeholderIcon = applicationContext.applicationInfo.icon.takeIf { it != 0 }
+                ?: android.R.drawable.ic_menu_manage
+            val translateCmd = SessionCommand(ACTION_TOGGLE_TRANSLATION, Bundle.EMPTY)
+            buttons += CommandButton.Builder()
+                .setDisplayName("Translate")
+                .setIconResId(placeholderIcon)
+                .setSessionCommand(translateCmd)
+                .setEnabled(true)
+                .build()
+        }
+        session.setCustomLayout(buttons)
+
+        if (MediaSessionBridge.hasTranslationLyrics) {
+            try {
+                val platformController = android.media.session.MediaController(this, session.platformToken)
+                val actionPublished = platformController.playbackState
+                    ?.customActions
+                    ?.any { it.action == ACTION_TOGGLE_TRANSLATION } == true
+                android.util.Log.d(TAG, "ColorOS translation actionPublished=$actionPublished")
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "Unable to inspect platform MediaSession customActions", e)
+            }
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

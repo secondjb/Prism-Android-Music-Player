@@ -14,6 +14,9 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.secondjb.prism.core.data.PrismPreferencesRepository
+import com.secondjb.prism.core.lyrics.ColorOSLyricInfoFormatter
+import com.secondjb.prism.core.lyrics.PrismLyricsEngine
+import com.secondjb.prism.core.service.MediaSessionBridge
 import com.secondjb.prism.core.service.PrismPlaybackService
 import com.secondjb.prism.domain.model.PlaybackState
 import com.secondjb.prism.domain.model.RepeatMode
@@ -26,6 +29,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -68,9 +73,105 @@ class LocalPlaybackEngine(
     private var currentScrobbleTrack: Track? = null
     private var hasLoggedCurrentTrack = false
 
+    // ColorOS Live Lyrics (MediaMetadata["lyricInfo"]) publication state
+    private val lyricsEngine = PrismLyricsEngine(context)
+    private var currentLyricsTrackKey: String? = null
+    private var lyricSessionGeneration: Long = 0L
+    private var publishedLyricGeneration: Long = 0L
+    private var lyricsPublishJob: Job? = null
+
     init {
         initializeController()
         hydratePersistedQueue()
+        observeTrackChangesForLyrics()
+    }
+
+    private fun observeTrackChangesForLyrics() {
+        scope.launch {
+            playbackState
+                .map { it.currentTrack }
+                .distinctUntilChangedBy { track -> track?.let { ColorOSLyricInfoFormatter.buildTrackKey(it) } }
+                .collect { track ->
+                    scheduleColorOSLyricsPublication(track)
+                }
+        }
+    }
+
+    private fun scheduleColorOSLyricsPublication(track: Track?, forceRefresh: Boolean = false) {
+        if (track == null) {
+            lyricsPublishJob?.cancel()
+            currentLyricsTrackKey = null
+            if (MediaSessionBridge.hasTranslationLyrics) {
+                MediaSessionBridge.hasTranslationLyrics = false
+                MediaSessionBridge.onStateChanged?.invoke()
+            }
+            return
+        }
+
+        val trackKey = ColorOSLyricInfoFormatter.buildTrackKey(track)
+        if (trackKey != currentLyricsTrackKey) {
+            currentLyricsTrackKey = trackKey
+            lyricSessionGeneration += 1L
+            if (MediaSessionBridge.hasTranslationLyrics) {
+                MediaSessionBridge.hasTranslationLyrics = false
+                MediaSessionBridge.onStateChanged?.invoke()
+            }
+        } else if (!forceRefresh && publishedLyricGeneration == lyricSessionGeneration) {
+            return
+        }
+
+        val capturedKey = trackKey
+        val capturedGen = lyricSessionGeneration
+        lyricsPublishJob?.cancel()
+        lyricsPublishJob = scope.launch {
+            val rawLyrics = lyricsEngine.resolveLyrics(track, allowOnlineFetch = true)
+            val payload = ColorOSLyricInfoFormatter.format(track, rawLyrics, capturedGen)
+            if (currentLyricsTrackKey != capturedKey || lyricSessionGeneration != capturedGen) {
+                return@launch
+            }
+
+            val controller = mediaController ?: return@launch
+            val currentIdx = controller.currentMediaItemIndex
+            val currentItem = controller.currentMediaItem ?: return@launch
+            if (currentIdx < 0 || currentIdx >= controller.mediaItemCount) return@launch
+            if (currentItem.mediaId != track.id) return@launch
+
+            if (payload == null) {
+                if (MediaSessionBridge.hasTranslationLyrics) {
+                    MediaSessionBridge.hasTranslationLyrics = false
+                    MediaSessionBridge.onStateChanged?.invoke()
+                }
+                return@launch
+            }
+
+            val existingMeta = currentItem.mediaMetadata
+            if (existingMeta.extras?.getString("lyricInfo") == payload.json) {
+                publishedLyricGeneration = capturedGen
+                if (MediaSessionBridge.hasTranslationLyrics != payload.hasTranslation) {
+                    MediaSessionBridge.hasTranslationLyrics = payload.hasTranslation
+                    MediaSessionBridge.onStateChanged?.invoke()
+                }
+                return@launch
+            }
+
+            val updatedExtras = Bundle(existingMeta.extras ?: Bundle.EMPTY).apply {
+                putString("lyricInfo", payload.json)
+            }
+            val updatedMeta = existingMeta.buildUpon()
+                .setExtras(updatedExtras)
+                .build()
+            val updatedItem = currentItem.buildUpon()
+                .setMediaMetadata(updatedMeta)
+                .build()
+
+            controller.replaceMediaItem(currentIdx, updatedItem)
+            publishedLyricGeneration = capturedGen
+
+            if (MediaSessionBridge.hasTranslationLyrics != payload.hasTranslation) {
+                MediaSessionBridge.hasTranslationLyrics = payload.hasTranslation
+                MediaSessionBridge.onStateChanged?.invoke()
+            }
+        }
     }
 
     private fun hydratePersistedQueue() {
@@ -156,6 +257,9 @@ class LocalPlaybackEngine(
                 controller.repeatMode = Player.REPEAT_MODE_OFF
 
                 syncFromController(controller, isInitialSync = true)
+                _playbackState.value.currentTrack?.let { active ->
+                    scheduleColorOSLyricsPublication(active, forceRefresh = true)
+                }
             } catch (e: Exception) {
                 // Service may still be initializing
             }
@@ -1022,6 +1126,7 @@ class LocalPlaybackEngine(
         lastPlayTickRealtime = 0L
 
         stopPositionTicker()
+        lyricsPublishJob?.cancel()
         mediaController?.release()
         mediaController = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -1061,6 +1166,7 @@ class LocalPlaybackEngine(
 
             controller.setMediaItem(mediaItem)
             controller.prepare()
+            scheduleColorOSLyricsPublication(remoteTrack, forceRefresh = true)
         }
     }
 
