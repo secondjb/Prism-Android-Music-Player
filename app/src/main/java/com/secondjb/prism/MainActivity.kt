@@ -1263,9 +1263,6 @@ fun PrismAppRoot(
 	val navBackStackEntry by navController.currentBackStackEntryAsState()
 	val currentDestination = navBackStackEntry?.destination
 
-	val mainState by mainViewModel.uiState.collectAsState()
-	val libraryState by libraryViewModel.uiState.collectAsState()
-
 	val startRoute = remember(defaultStartupScreen) {
 		when (defaultStartupScreen) {
 			"Library: Songs", "Library: Playlists", "Library: Albums", "Library: Artists" -> Screen.Library.route
@@ -1337,9 +1334,12 @@ fun PrismAppRoot(
 			NavHost(
 				navController = navController,
 				startDestination = startRoute,
+				enterTransition = { fadeIn(animationSpec = androidx.compose.animation.core.tween(120)) },
+				exitTransition = { fadeOut(animationSpec = androidx.compose.animation.core.tween(90)) },
 				modifier = Modifier.fillMaxSize()
 			) {
 				composable(Screen.Main.route) {
+					val mainState by mainViewModel.uiState.collectAsState()
 					MainScreen(
 						uiState = mainState,
 						onTrackClick = onPlayTrack,
@@ -1350,6 +1350,8 @@ fun PrismAppRoot(
 				}
 
 				composable(Screen.Stats.route) {
+					val mainState by mainViewModel.uiState.collectAsState()
+					val libraryState by libraryViewModel.uiState.collectAsState()
 					StatsScreen(
 						uiState = mainState,
 						allTracks = libraryState.tracks,
@@ -1381,6 +1383,7 @@ fun PrismAppRoot(
 				}
 
 				composable(Screen.Library.route) {
+					val libraryState by libraryViewModel.uiState.collectAsState()
 					LibraryScreen(
 						uiState = libraryState,
 						hasNowPlayingBar = playbackState.currentTrack != null,
@@ -1428,6 +1431,7 @@ fun PrismAppRoot(
 				}
 
 				composable(Screen.Settings.route) {
+					val libraryState by libraryViewModel.uiState.collectAsState()
 					SettingsScreen(
 						preferencesRepository = preferencesRepository,
 						totalTrackCount = libraryState.tracks.size,

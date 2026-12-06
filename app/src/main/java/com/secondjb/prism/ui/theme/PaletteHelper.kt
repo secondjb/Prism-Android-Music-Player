@@ -292,35 +292,90 @@ fun rememberAnimatedPrismGradient(
 }
 
 private val paletteCache = LruCache<String, PrismAlbumPalette>(64)
+private const val PALETTE_PREFS_NAME = "prism_palette_cache"
+private const val LAST_PALETTE_KEY = "__last_active_palette__"
+
+private fun encodePalette(p: PrismAlbumPalette): String =
+    "${p.primary.toArgb()},${p.secondary.toArgb()},${p.tertiary.toArgb()},${p.dominant.toArgb()},${p.surface.toArgb()},${p.onPrimary.toArgb()},${p.onSurface.toArgb()}"
+
+private fun decodePalette(raw: String?): PrismAlbumPalette? {
+    if (raw.isNullOrBlank()) return null
+    val parts = raw.split(',')
+    if (parts.size != 7) return null
+    return try {
+        val primary = Color(parts[0].toInt())
+        val secondary = Color(parts[1].toInt())
+        val tertiary = Color(parts[2].toInt())
+        PrismAlbumPalette(
+            primary = primary,
+            secondary = secondary,
+            tertiary = tertiary,
+            dominant = Color(parts[3].toInt()),
+            surface = Color(parts[4].toInt()),
+            onPrimary = Color(parts[5].toInt()),
+            onSurface = Color(parts[6].toInt())
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun loadPersistedPalette(context: Context, key: String?): PrismAlbumPalette? {
+    return try {
+        val prefs = context.applicationContext.getSharedPreferences(PALETTE_PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = key?.let { prefs.getString(it, null) } ?: prefs.getString(LAST_PALETTE_KEY, null)
+        decodePalette(raw)?.also { decoded ->
+            if (key != null) paletteCache.put(key, decoded)
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun savePersistedPalette(context: Context, key: String, palette: PrismAlbumPalette) {
+    try {
+        val prefs = context.applicationContext.getSharedPreferences(PALETTE_PREFS_NAME, Context.MODE_PRIVATE)
+        val encoded = encodePalette(palette)
+        val editor = prefs.edit()
+        if (prefs.all.size > 180) {
+            editor.clear()
+        }
+        editor.putString(key, encoded)
+        editor.putString(LAST_PALETTE_KEY, encoded)
+        editor.apply()
+    } catch (_: Exception) {
+        // Ignore preference write failures
+    }
+}
 
 /**
  * Composable hook to asynchronously load artwork and extract its palette via Coil and AndroidX Palette.
- * Retains the active palette during track changes to prevent flashing back to the default theme colors.
+ * Checks both in-memory LruCache and disk SharedPreferences so cold starts apply the theme on frame 1.
  */
 @Composable
 fun rememberAlbumPalette(artworkData: Any?): PrismAlbumPalette? {
     val context = LocalContext.current
     val cacheKey = artworkData?.toString()
 
-    // Initialize with cached palette if available, or keep current state across track skips
-    val initialCached = cacheKey?.let { paletteCache.get(it) }
-    var palette by remember { mutableStateOf<PrismAlbumPalette?>(initialCached) }
+    // Initialize synchronously from memory cache or persisted disk cache on frame 1
+    var palette by remember {
+        mutableStateOf<PrismAlbumPalette?>(
+            (cacheKey?.let { paletteCache.get(it) }) ?: loadPersistedPalette(context, cacheKey)
+        )
+    }
 
     LaunchedEffect(artworkData) {
         if (artworkData == null) {
-            // NOTE: Retain previous album palette if available to prevent flashing default colors during track or device transitions
             return@LaunchedEffect
         }
 
         val key = artworkData.toString()
-        val cached = paletteCache.get(key)
+        val cached = paletteCache.get(key) ?: withContext(Dispatchers.IO) { loadPersistedPalette(context, key) }
         if (cached != null) {
             palette = cached
             return@LaunchedEffect
         }
 
-        // NOTE: We intentionally retain the previous palette while decoding/extracting
-        // the new artwork on Dispatchers.IO. This eliminates the split-second flash back to default colors.
         withContext(Dispatchers.IO) {
             try {
                 val imageLoader = context.imageLoader
@@ -335,6 +390,7 @@ fun rememberAlbumPalette(artworkData: Any?): PrismAlbumPalette? {
                     val bitmap = result.drawable.toBitmap(64, 64)
                     val extracted = extractPaletteFromBitmap(bitmap)
                     paletteCache.put(key, extracted)
+                    savePersistedPalette(context, key, extracted)
                     withContext(Dispatchers.Main) {
                         palette = extracted
                     }
