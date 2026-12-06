@@ -1,12 +1,13 @@
 package com.secondjb.prism.core.update
 
+import com.secondjb.prism.core.network.PrismHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.Request
 import java.net.HttpURLConnection
-import java.net.URL
 
 @Serializable
 data class GitHubRelease(
@@ -83,43 +84,44 @@ object UpdateChecker {
      */
     suspend fun checkForUpdates(currentVersion: String = CURRENT_VERSION): UpdateResult = withContext(Dispatchers.IO) {
         try {
-            val url = URL(LATEST_RELEASE_API_URL)
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Accept", "application/vnd.github.v3+json")
-            conn.setRequestProperty("User-Agent", "Prism-Android-Music-Player/$currentVersion")
-            conn.connectTimeout = 5000
-            conn.readTimeout = 5000
+            val request = Request.Builder()
+                .url(LATEST_RELEASE_API_URL)
+                .header("Accept", "application/vnd.github.v3+json")
+                .header("User-Agent", "Prism-Android-Music-Player/$currentVersion")
+                .build()
 
-            when (val code = conn.responseCode) {
-                HttpURLConnection.HTTP_OK -> {
-                    val responseBody = conn.inputStream.bufferedReader().use { it.readText() }
-                    val release = json.decodeFromString<GitHubRelease>(responseBody)
-                    val remoteTag = release.tagName.ifBlank { release.name ?: "" }
+            PrismHttpClient.client.newCall(request).execute().use { response ->
+                when (val code = response.code) {
+                    HttpURLConnection.HTTP_OK -> {
+                        val responseBody = response.body?.string()
+                            ?: return@withContext UpdateResult.Error("Empty response")
+                        val release = json.decodeFromString<GitHubRelease>(responseBody)
+                        val remoteTag = release.tagName.ifBlank { release.name ?: "" }
 
-                    if (isNewerVersion(remoteTag, currentVersion)) {
-                        UpdateResult.UpdateAvailable(
-                            latestVersion = remoteTag,
-                            releaseName = release.name ?: remoteTag,
-                            releaseUrl = release.htmlUrl.ifBlank { RELEASES_PAGE_URL },
-                            releaseNotes = release.body
-                        )
-                    } else {
+                        if (isNewerVersion(remoteTag, currentVersion)) {
+                            UpdateResult.UpdateAvailable(
+                                latestVersion = remoteTag,
+                                releaseName = release.name ?: remoteTag,
+                                releaseUrl = release.htmlUrl.ifBlank { RELEASES_PAGE_URL },
+                                releaseNotes = release.body
+                            )
+                        } else {
+                            UpdateResult.UpToDate(
+                                currentVersion = currentVersion,
+                                latestRemoteVersion = remoteTag
+                            )
+                        }
+                    }
+                    HttpURLConnection.HTTP_NOT_FOUND -> {
+                        // No releases published yet on the repository
                         UpdateResult.UpToDate(
                             currentVersion = currentVersion,
-                            latestRemoteVersion = remoteTag
+                            latestRemoteVersion = null
                         )
                     }
-                }
-                HttpURLConnection.HTTP_NOT_FOUND -> {
-                    // No releases published yet on the repository
-                    UpdateResult.UpToDate(
-                        currentVersion = currentVersion,
-                        latestRemoteVersion = null
-                    )
-                }
-                else -> {
-                    UpdateResult.Error("HTTP $code")
+                    else -> {
+                        UpdateResult.Error("HTTP $code")
+                    }
                 }
             }
         } catch (e: Exception) {

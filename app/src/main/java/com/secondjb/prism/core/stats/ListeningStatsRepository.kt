@@ -11,9 +11,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.random.Random
@@ -65,7 +68,12 @@ data class AggregatedStats(
 )
 
 class ListeningStatsDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, "listening_stats.db", null, 1) {
+    SQLiteOpenHelper(context, "listening_stats.db", null, 2) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -81,18 +89,25 @@ class ListeningStatsDatabaseHelper(context: Context) :
             )
             """.trimIndent()
         )
+        createIndexes(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Migration logic when needed
+        if (oldVersion < 2) {
+            createIndexes(db)
+        }
+    }
+
+    private fun createIndexes(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_listening_events_played_at ON listening_events(played_at)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_listening_events_dedup ON listening_events(song_title, artist_name, duration_ms, played_at)")
     }
 }
 
 class ListeningStatsRepository(context: Context) {
     private val dbHelper = ListeningStatsDatabaseHelper(context.applicationContext)
-    private val isoFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
-        timeZone = TimeZone.getTimeZone("UTC")
-    }
+    private val isoFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+    private val localZone: ZoneId = ZoneId.systemDefault()
 
     private val _statsUpdateTrigger = MutableStateFlow(0L)
     val statsUpdateTrigger: StateFlow<Long> = _statsUpdateTrigger.asStateFlow()
@@ -109,7 +124,7 @@ class ListeningStatsRepository(context: Context) {
                 put("album_name", track.album)
                 put("genre", track.genre)
                 put("duration_ms", durationMs)
-                put("played_at", isoFormat.format(Date()))
+                put("played_at", isoFormatter.format(Instant.now().atOffset(ZoneOffset.UTC)))
             }
             db.insert("listening_events", null, values)
             _statsUpdateTrigger.value = System.currentTimeMillis()
@@ -220,7 +235,7 @@ class ListeningStatsRepository(context: Context) {
                     cal.set(Calendar.MINUTE, minute)
                     cal.set(Calendar.SECOND, Random.nextInt(0, 60))
 
-                    val playedAtStr = isoFormat.format(cal.time)
+                    val playedAtStr = isoFormatter.format(Instant.ofEpochMilli(cal.timeInMillis).atOffset(ZoneOffset.UTC))
 
                     val values = ContentValues().apply {
                         put("song_title", item.second)
@@ -351,14 +366,12 @@ class ListeningStatsRepository(context: Context) {
         val habits = IntArray(24) { 0 }
         events.forEach { e ->
             try {
-                val date = isoFormat.parse(e.playedAt)
-                if (date != null) {
-                    val cal = Calendar.getInstance()
-                    cal.time = date
-                    val hour = cal.get(Calendar.HOUR_OF_DAY)
-                    if (hour in 0..23) {
-                        habits[hour]++
-                    }
+                val hour = LocalDateTime.parse(e.playedAt, isoFormatter)
+                    .atZone(ZoneOffset.UTC)
+                    .withZoneSameInstant(localZone)
+                    .hour
+                if (hour in 0..23) {
+                    habits[hour]++
                 }
             } catch (_: Exception) {}
         }

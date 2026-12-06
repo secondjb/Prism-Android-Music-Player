@@ -1,11 +1,11 @@
 package com.secondjb.prism.core.lyrics
 
+import com.secondjb.prism.core.network.PrismHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 /**
@@ -72,22 +72,22 @@ object LrclibClient {
                 params.append("&duration=").append(durationSecs)
             }
 
-            val url = URL("$GET_URL?$params")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("User-Agent", "Prism-Music-Player-Android/1.0.0 (https://github.com/prism-player)")
-            conn.connectTimeout = 4000
-            conn.readTimeout = 4000
+            val request = Request.Builder()
+                .url("$GET_URL?$params")
+                .header("User-Agent", "Prism-Music-Player-Android/1.0.0 (https://github.com/prism-player)")
+                .build()
 
-            if (conn.responseCode == 200) {
-                val jsonStr = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(jsonStr)
+            PrismHttpClient.client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val jsonStr = response.body?.string() ?: return@use
+                    val json = JSONObject(jsonStr)
 
-                val synced = json.optString("syncedLyrics").takeIf { it.isNotBlank() }
-                if (synced != null) return synced.trim()
+                    val synced = json.optString("syncedLyrics").takeIf { it.isNotBlank() }
+                    if (synced != null) return synced.trim()
 
-                val plain = json.optString("plainLyrics").takeIf { it.isNotBlank() }
-                if (plain != null) return plain.trim()
+                    val plain = json.optString("plainLyrics").takeIf { it.isNotBlank() }
+                    if (plain != null) return plain.trim()
+                }
             }
             null
         } catch (_: Exception) {
@@ -98,36 +98,36 @@ object LrclibClient {
     private fun fetchSearchFallback(title: String, artist: String): String? {
         return try {
             val query = "$artist $title".trim()
-            val url = URL("$SEARCH_URL?q=${URLEncoder.encode(query, "UTF-8")}")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("User-Agent", "Prism-Music-Player-Android/1.0.0 (https://github.com/prism-player)")
-            conn.connectTimeout = 4500
-            conn.readTimeout = 4500
+            val request = Request.Builder()
+                .url("$SEARCH_URL?q=${URLEncoder.encode(query, "UTF-8")}")
+                .header("User-Agent", "Prism-Music-Player-Android/1.0.0 (https://github.com/prism-player)")
+                .build()
 
-            if (conn.responseCode == 200) {
-                val jsonStr = conn.inputStream.bufferedReader().use { it.readText() }
-                val array = JSONArray(jsonStr)
-                if (array.length() == 0) return null
+            PrismHttpClient.client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val jsonStr = response.body?.string() ?: return@use
+                    val array = JSONArray(jsonStr)
+                    if (array.length() == 0) return null
 
-                var bestSynced: String? = null
-                var bestPlain: String? = null
+                    var bestSynced: String? = null
+                    var bestPlain: String? = null
 
-                for (i in 0 until array.length()) {
-                    val item = array.getJSONObject(i)
-                    val synced = item.optString("syncedLyrics").takeIf { it.isNotBlank() }
-                    val plain = item.optString("plainLyrics").takeIf { it.isNotBlank() }
+                    for (i in 0 until array.length()) {
+                        val item = array.getJSONObject(i)
+                        val synced = item.optString("syncedLyrics").takeIf { it.isNotBlank() }
+                        val plain = item.optString("plainLyrics").takeIf { it.isNotBlank() }
 
-                    if (bestSynced == null && synced != null) {
-                        bestSynced = synced.trim()
+                        if (bestSynced == null && synced != null) {
+                            bestSynced = synced.trim()
+                        }
+                        if (bestPlain == null && plain != null) {
+                            bestPlain = plain.trim()
+                        }
+                        if (bestSynced != null) break
                     }
-                    if (bestPlain == null && plain != null) {
-                        bestPlain = plain.trim()
-                    }
-                    if (bestSynced != null) break
+
+                    return bestSynced ?: bestPlain
                 }
-
-                return bestSynced ?: bestPlain
             }
             null
         } catch (_: Exception) {

@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 /**
  * Pure Kotlin audio metadata and lyrics extractor for FLAC, MP3, and MP4/M4A files.
@@ -155,14 +156,29 @@ object AudioTagMetadataExtractor {
                     }
                 }
             } else {
-                // Skip other block types
-                input.skip(length.toLong())
+                // Skip other block types reliably across buffered/content-resolver streams
+                if (!skipFully(input, length.toLong())) break
             }
 
             if (isLast) break
         }
 
         return bestLyrics
+    }
+
+    private fun skipFully(input: InputStream, bytesToSkip: Long): Boolean {
+        var remaining = bytesToSkip
+        while (remaining > 0L) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                // skip() can return 0 even when not at EOF; probe 1 byte
+                if (input.read() == -1) return false
+                remaining--
+            }
+        }
+        return true
     }
 
     // =========================================================================
@@ -299,7 +315,7 @@ object AudioTagMetadataExtractor {
                 val min = timeMs / 60000
                 val sec = (timeMs % 60000) / 1000
                 val frac = (timeMs % 1000) / 10
-                sb.append(String.format("[%02d:%02d.%02d]%s\n", min, sec, frac, lineText))
+                sb.append(String.format(Locale.US, "[%02d:%02d.%02d]%s\n", min, sec, frac, lineText))
             } else {
                 break
             }
@@ -351,7 +367,12 @@ object AudioTagMetadataExtractor {
 
     private fun extractMp4OrGenericLyrics(input: InputStream): String? {
         val buffer = ByteArray(128 * 1024)
-        val read = input.read(buffer)
+        var read = 0
+        while (read < buffer.size) {
+            val r = input.read(buffer, read, buffer.size - read)
+            if (r <= 0) break
+            read += r
+        }
         if (read < 16) return null
 
         // Look for '\xa9lyr' (0xA9, 0x6C, 0x79, 0x72)

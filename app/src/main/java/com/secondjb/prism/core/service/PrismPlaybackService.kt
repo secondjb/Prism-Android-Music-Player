@@ -13,6 +13,8 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
@@ -85,14 +87,29 @@ class PrismPlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
+        // Enable 32-bit float PCM output for lossless hi-res (24-bit/32-bit) playback without 16-bit truncation,
+        // and tune LoadControl buffers for local/LAN audio to cut RAM footprint on large FLAC/WAV files.
+        val renderersFactory = DefaultRenderersFactory(this)
+            .setEnableAudioFloatOutput(true)
+            .setEnableAudioTrackPlaybackParams(true)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 30_000,
+                /* bufferForPlaybackMs = */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_000
+            )
+            .build()
+
         // Do not let default ExoPlayer audio focus drop/duck volume on screen turn on / lock sounds
-        val player = ExoPlayer.Builder(this)
+        val player = ExoPlayer.Builder(this, renderersFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
-        player.setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
         exoPlayer = player
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 

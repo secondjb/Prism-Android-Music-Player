@@ -23,6 +23,7 @@ import coil.ImageLoader
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -404,6 +405,8 @@ fun rememberAlbumPalette(artworkData: Any?): PrismAlbumPalette? {
                         palette = extracted
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Keep previous palette on error
             }

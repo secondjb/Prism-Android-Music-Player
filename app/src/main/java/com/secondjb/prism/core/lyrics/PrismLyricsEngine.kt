@@ -7,7 +7,7 @@ import com.secondjb.prism.domain.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 
 /**
  * Robust 3-tier lyrics engine for Prism Android:
@@ -15,20 +15,23 @@ import java.util.concurrent.ConcurrentHashMap
  * 2. Extracts embedded Vorbis/ID3/MP4 metadata tags
  * 3. Fallbacks to LRCLIB online API (if online auto-fetch is enabled)
  */
-class PrismLyricsEngine(private val context: Context) {
+class PrismLyricsEngine(context: Context) {
 
-    private val lyricsCache = ConcurrentHashMap<String, String>()
+    private val appContext = context.applicationContext
+
+    private fun cacheKey(track: Track): String = "${track.id}|${track.title}|${track.artist}"
 
     suspend fun resolveLyrics(
         track: Track,
         allowOnlineFetch: Boolean = true
     ): String? = withContext(Dispatchers.IO) {
+        val key = cacheKey(track)
         // 0. Cache hit
-        lyricsCache[track.id]?.let { return@withContext it }
+        synchronized(sharedLyricsCache) { sharedLyricsCache[key] }?.let { return@withContext it }
 
         // 1. In-memory track model lyrics
         if (!track.lyrics.isNullOrBlank()) {
-            lyricsCache[track.id] = track.lyrics
+            synchronized(sharedLyricsCache) { sharedLyricsCache[key] = track.lyrics }
             return@withContext track.lyrics
         }
 
@@ -39,7 +42,7 @@ class PrismLyricsEngine(private val context: Context) {
             if (audioFile.exists()) {
                 val extracted = AudioTagMetadataExtractor.extractLyrics(audioFile)
                 if (!extracted.isNullOrBlank()) {
-                    lyricsCache[track.id] = extracted
+                    synchronized(sharedLyricsCache) { sharedLyricsCache[key] = extracted }
                     return@withContext extracted
                 }
             }
@@ -48,10 +51,10 @@ class PrismLyricsEngine(private val context: Context) {
         // 3. Fallback: stream from ContentResolver Uri for embedded tags
         try {
             val uri = Uri.parse(track.uri)
-            context.contentResolver.openInputStream(uri)?.use { stream ->
+            appContext.contentResolver.openInputStream(uri)?.use { stream ->
                 val embedded = AudioTagMetadataExtractor.extractFromStream(stream)
                 if (!embedded.isNullOrBlank()) {
-                    lyricsCache[track.id] = embedded
+                    synchronized(sharedLyricsCache) { sharedLyricsCache[key] = embedded }
                     return@withContext embedded
                 }
             }
@@ -66,7 +69,7 @@ class PrismLyricsEngine(private val context: Context) {
                 durationSecs = track.durationSecs
             )
             if (!online.isNullOrBlank()) {
-                lyricsCache[track.id] = online
+                synchronized(sharedLyricsCache) { sharedLyricsCache[key] = online }
                 return@withContext online
             }
         }
@@ -75,6 +78,17 @@ class PrismLyricsEngine(private val context: Context) {
     }
 
     fun clearCache() {
-        lyricsCache.clear()
+        synchronized(sharedLyricsCache) { sharedLyricsCache.clear() }
+    }
+
+    companion object {
+        private const val MAX_CACHE_ENTRIES = 64
+        private val sharedLyricsCache: MutableMap<String, String> = Collections.synchronizedMap(
+            object : LinkedHashMap<String, String>(MAX_CACHE_ENTRIES, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
+                    return size > MAX_CACHE_ENTRIES
+                }
+            }
+        )
     }
 }

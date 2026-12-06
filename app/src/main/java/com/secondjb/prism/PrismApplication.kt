@@ -5,10 +5,12 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.secondjb.prism.core.network.PrismHttpClient
 
 class PrismApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
+            .okHttpClient { PrismHttpClient.client }
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.20) // 20% of application heap
