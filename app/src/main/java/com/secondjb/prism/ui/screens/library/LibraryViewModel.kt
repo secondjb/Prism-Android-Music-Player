@@ -327,20 +327,22 @@ class LibraryViewModel(
     fun loadLibrary() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            val tracks = repository.loadAllTracks()
-            val albums = repository.loadAlbums()
-            val artists = repository.loadArtists()
-
-            _uiState.update {
-                it.copy(
-                    tracks = tracks,
-                    albums = albums,
-                    artists = artists,
-                    isLoading = false
-                )
+            val (tracks, albums, artists) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                Triple(repository.loadAllTracks(), repository.loadAlbums(), repository.loadArtists())
             }
-
-            // Artists loaded; artwork will be resolved on-demand when navigating to Artists
+            val nextState = _uiState.value.copy(
+                tracks = tracks,
+                albums = albums,
+                artists = artists,
+                isLoading = false
+            )
+            // Pre-warm lazy sorted lists off the main thread so first Library navigation is instant
+            kotlinx.coroutines.withContext(Dispatchers.Default) {
+                nextState.filteredTracks
+                nextState.filteredAlbums
+                nextState.filteredArtists
+            }
+            _uiState.value = nextState
         }
     }
 
