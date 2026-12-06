@@ -143,6 +143,7 @@ fun NowPlayingScreen(
     onDeletePairing: (PairedDevice) -> Unit = {},
     onDisconnect: () -> Unit = {},
     preferencesRepository: PrismPreferencesRepository? = null,
+    positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
     modifier: Modifier = Modifier
 ) {
     var cachedTrack by remember { mutableStateOf(playbackState.currentTrack) }
@@ -193,6 +194,7 @@ fun NowPlayingScreen(
         FullScreenLyricsPage(
             track = track,
             playbackState = playbackState,
+            positionMsFlow = positionMsFlow,
             lyricsText = resolvedLyrics,
             onSeek = onSeek,
             onTogglePlayPause = onTogglePlayPause,
@@ -359,17 +361,14 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // LastWave Animated Sine-Wave WavySeekBar
-            WavySeekBar(
-                positionMs = playbackState.positionMs,
+            // LastWave Animated Sine-Wave WavySeekBar (isolated from NowPlayingScreen recompositions)
+            NowPlayingSeekBarSection(
+                positionMsFlow = positionMsFlow,
+                fallbackPositionMs = playbackState.positionMs,
                 durationMs = playbackState.durationMs,
                 isPlaying = playbackState.isPlaying,
                 onSeek = onSeek,
-                isTranslucent = true,
-                trackKey = track.id,
-                primaryColor = MaterialTheme.colorScheme.primary,
-                secondaryColor = MaterialTheme.colorScheme.secondary,
-                tertiaryColor = MaterialTheme.colorScheme.tertiary
+                trackKey = track.id
             )
 
             Spacer(Modifier.height(12.dp))
@@ -629,18 +628,15 @@ fun NowPlayingScreen(
             Spacer(Modifier.height(24.dp))
 
             // Scroll down to see Lyrics Card
-            ModernLyricsView(
+            NowPlayingLyricsCardSection(
+                positionMsFlow = positionMsFlow,
+                fallbackPositionMs = playbackState.positionMs,
                 lyricsText = resolvedLyrics,
-                currentPositionMs = playbackState.positionMs,
                 onSeek = onSeek,
-                isFullScreen = false,
                 onToggleFullScreen = { isLyricsFullscreen = true },
                 fontScale = lyricsFontScale,
                 romanizationMode = lyricsRomanizationMode,
-                translationMode = lyricsTranslationMode,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(420.dp)
+                translationMode = lyricsTranslationMode
             )
 
             Spacer(Modifier.height(36.dp))
@@ -704,17 +700,68 @@ fun NowPlayingScreen(
 
     // Sleep Timer Modal
     if (showSleepTimer) {
+        val currentPosForTimer = positionMsFlow?.value ?: playbackState.positionMs
         SleepTimerModal(
             timerState = sleepTimerState,
             currentQueue = playbackState.queue,
             currentQueueIndex = playbackState.queueIndex,
             userQueue = playbackState.userQueue,
             currentTrackDurationMs = playbackState.durationMs,
-            currentTrackPositionMs = playbackState.positionMs,
+            currentTrackPositionMs = currentPosForTimer,
             onStartMinutes = onStartSleepTimerMinutes,
             onStartTracks = onStartSleepTimerTracks,
             onCancelTimer = onCancelSleepTimer,
             onDismiss = { showSleepTimer = false }
         )
     }
+}
+
+@Composable
+private fun NowPlayingSeekBarSection(
+    positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>?,
+    fallbackPositionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    onSeek: (Long) -> Unit,
+    trackKey: String
+) {
+    val liveSeekPosMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
+    WavySeekBar(
+        positionMs = liveSeekPosMs,
+        durationMs = durationMs,
+        isPlaying = isPlaying,
+        onSeek = onSeek,
+        isTranslucent = true,
+        trackKey = trackKey,
+        primaryColor = MaterialTheme.colorScheme.primary,
+        secondaryColor = MaterialTheme.colorScheme.secondary,
+        tertiaryColor = MaterialTheme.colorScheme.tertiary
+    )
+}
+
+@Composable
+private fun NowPlayingLyricsCardSection(
+    positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>?,
+    fallbackPositionMs: Long,
+    lyricsText: String?,
+    onSeek: (Long) -> Unit,
+    onToggleFullScreen: () -> Unit,
+    fontScale: Float,
+    romanizationMode: LyricDisplayMode,
+    translationMode: LyricDisplayMode
+) {
+    val currentPositionMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
+    ModernLyricsView(
+        lyricsText = lyricsText,
+        currentPositionMs = currentPositionMs,
+        onSeek = onSeek,
+        isFullScreen = false,
+        onToggleFullScreen = onToggleFullScreen,
+        fontScale = fontScale,
+        romanizationMode = romanizationMode,
+        translationMode = translationMode,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(420.dp)
+    )
 }

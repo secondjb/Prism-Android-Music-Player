@@ -113,6 +113,9 @@ class SyncViewModel(
     private val _remotePlaybackState = MutableStateFlow<PlaybackState?>(null)
     val remotePlaybackState: StateFlow<PlaybackState?> = _remotePlaybackState.asStateFlow()
 
+    private val _remotePositionMsFlow = MutableStateFlow(0L)
+    val remotePositionMsFlow: StateFlow<Long> = _remotePositionMsFlow.asStateFlow()
+
     private val _lastPairingError = MutableStateFlow<String?>(null)
     val lastPairingError: StateFlow<String?> = _lastPairingError.asStateFlow()
 
@@ -136,7 +139,7 @@ class SyncViewModel(
     private var isConnectingOrResolving: Boolean = false
 
     init {
-        discoveryManager?.startDiscovery()
+        triggerBurstDiscovery()
         observeIncomingFrames()
         observeConnectionState()
         preloadLocalTracks()
@@ -176,7 +179,12 @@ class SyncViewModel(
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 Log.i("PrismSync", "Wi-Fi/Network available! Triggering auto-reconnect...")
+                reconnectAttempt = 0
                 autoConnectRecentPairedDevice()
+                if (isAppForeground) {
+                    triggerBurstDiscovery()
+                    startAutoReconnectLoop()
+                }
             }
         }
         networkCallback = callback
@@ -190,14 +198,52 @@ class SyncViewModel(
     var isManuallyDisconnected: Boolean = false
         private set
 
+    @Volatile
+    private var isAppForeground: Boolean = true
+    @Volatile
+    private var reconnectAttempt: Int = 0
+    private var burstDiscoveryJob: Job? = null
+
+    fun setAppForeground(isForeground: Boolean) {
+        if (isAppForeground == isForeground) return
+        isAppForeground = isForeground
+        if (isForeground) {
+            reconnectAttempt = 0
+            startPositionTicker()
+            startAutoReconnectLoop()
+            triggerBurstDiscovery()
+            autoConnectRecentPairedDevice()
+        } else {
+            burstDiscoveryJob?.cancel()
+            discoveryManager?.stopDiscovery()
+            positionTickerJob?.cancel()
+            autoReconnectJob?.cancel()
+        }
+    }
+
+    fun triggerBurstDiscovery(durationMs: Long = 10_000L) {
+        val dm = discoveryManager ?: return
+        if (!isAppForeground || connectionState.value is TransportConnectionState.Connected) return
+        burstDiscoveryJob?.cancel()
+        burstDiscoveryJob = viewModelScope.launch {
+            dm.startDiscovery()
+            delay(durationMs)
+            dm.stopDiscovery()
+        }
+    }
+
     private fun startAutoReconnectLoop() {
         autoReconnectJob?.cancel()
+        if (!isAppForeground) return
         autoReconnectJob = viewModelScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                delay(3500L)
+            while (isActive && isAppForeground) {
+                val waitMs = computeReconnectDelayMs(reconnectAttempt)
+                delay(waitMs)
+                if (!isActive || !isAppForeground) break
                 val currentConn = connectionState.value
                 val isBusy = isConnectingOrResolving || currentConn is TransportConnectionState.Connected || currentConn is TransportConnectionState.Connecting
                 if (!isBusy && !isManuallyDisconnected) {
+                    reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(10)
                     val devices = preferencesRepository?.pairedDevices?.value ?: emptyList()
                     if (devices.isNotEmpty()) {
                         val mostRecent = devices.maxByOrNull { it.lastConnectedTimeMs } ?: devices.first()
@@ -207,7 +253,7 @@ class SyncViewModel(
                                 mostRecent.copy(host = updatedIp, lastConnectedTimeMs = System.currentTimeMillis())
                             )
                         }
-                        if (liveEndpoint != null && isActive && !isManuallyDisconnected && connectionState.value !is TransportConnectionState.Connected && connectionState.value !is TransportConnectionState.Connecting) {
+                        if (liveEndpoint != null && isActive && isAppForeground && !isManuallyDisconnected && connectionState.value !is TransportConnectionState.Connected && connectionState.value !is TransportConnectionState.Connecting) {
                             Log.i("PrismSync", "Auto-reconnecting to ${mostRecent.name} at ${liveEndpoint.host}:${liveEndpoint.port}")
                             _connectedEndpoint.value = liveEndpoint
                             _connectedServerName.value = mostRecent.name
@@ -256,14 +302,15 @@ class SyncViewModel(
 
     private fun startPositionTicker() {
         positionTickerJob?.cancel()
+        if (!isAppForeground) return
         positionTickerJob = viewModelScope.launch(Dispatchers.Default) {
-            while (isActive) {
+            while (isActive && isAppForeground) {
                 delay(250L)
                 val currentRemote = _remotePlaybackState.value
                 if (currentRemote != null && currentRemote.isPlaying && lastSyncRealtime > 0L) {
                     val elapsed = SystemClock.elapsedRealtime() - lastSyncRealtime
                     val interpolatedPos = (basePositionMs + elapsed).coerceAtMost(currentRemote.durationMs)
-                    _remotePlaybackState.update { it?.copy(positionMs = interpolatedPos) }
+                    _remotePositionMsFlow.value = interpolatedPos
                     com.secondjb.prism.core.service.MediaSessionBridge.remotePositionMs = interpolatedPos
                 }
             }
@@ -275,6 +322,9 @@ class SyncViewModel(
             connectionState.collect { state ->
                 when (state) {
                     is TransportConnectionState.Connected -> {
+                        reconnectAttempt = 0
+                        burstDiscoveryJob?.cancel()
+                        discoveryManager?.stopDiscovery()
                         _lastPairingError.value = null
                         // Default strictly to only the starred device
                         if (_starredDeviceId.value == "desktop") {
@@ -1283,9 +1333,15 @@ class SyncViewModel(
                 cm?.unregisterNetworkCallback(cb)
             } catch (_: Exception) {}
         }
+        burstDiscoveryJob?.cancel()
         discoveryManager?.stopDiscovery()
         viewModelScope.launch {
             transport.disconnect()
         }
     }
+}
+
+fun computeReconnectDelayMs(attempt: Int): Long {
+    val clamped = attempt.coerceIn(0, 4)
+    return (3_500L shl clamped).coerceAtMost(30_000L)
 }

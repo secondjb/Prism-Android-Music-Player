@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+private val TRACK_PREFIX_REGEX = Regex("^\\d+\\s*-\\s*")
+
 enum class LibraryFilterChip(val label: String) {
     PLAYLISTS("Playlists"),
     ARTISTS("Artists"),
@@ -88,92 +90,90 @@ data class LibraryUiState(
     val pinnedIds: Set<String> = emptySet(),
     val isLoading: Boolean = false
 ) {
-    val filteredTracks: List<Track>
-        get() {
-            val base = if (searchQuery.isBlank()) {
-                tracks
-            } else {
-                tracks.filter {
-                    it.title.contains(searchQuery, ignoreCase = true) ||
-                    it.artist.contains(searchQuery, ignoreCase = true) ||
-                    it.album.contains(searchQuery, ignoreCase = true)
-                }
-            }
-            return when (songSortOption) {
-                SongSortOption.TITLE_ASC -> base.sortedBy { it.title.lowercase() }
-                SongSortOption.TITLE_DESC -> base.sortedByDescending { it.title.lowercase() }
-                SongSortOption.ARTIST_ASC -> base.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
-                SongSortOption.ARTIST_DESC -> base.sortedWith(compareByDescending<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
-                SongSortOption.ALBUM_ASC -> base.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber ?: 0 }, { it.title.lowercase() }))
-                SongSortOption.ALBUM_DESC -> base.sortedWith(compareByDescending<Track> { it.album.lowercase() }.thenBy { it.trackNumber ?: 0 }.thenBy { it.title.lowercase() })
-                SongSortOption.DATE_ADDED_DESC -> base.sortedByDescending { it.dateAdded }
-                SongSortOption.DATE_ADDED_ASC -> base.sortedBy { it.dateAdded }
-                SongSortOption.DURATION_DESC -> base.sortedWith(compareByDescending<Track> { it.durationMs }.thenBy { it.title.lowercase() })
-                SongSortOption.DURATION_ASC -> base.sortedWith(compareBy<Track> { it.durationMs }.thenBy { it.title.lowercase() })
-                SongSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<Track> { it.year ?: 0 }.thenBy { it.title.lowercase() })
-                SongSortOption.YEAR_ASC -> base.sortedWith(compareBy<Track> { it.year ?: 9999 }.thenBy { it.title.lowercase() })
-                SongSortOption.DEVICE_FAMILY_ORDER_DESC,
-                SongSortOption.DEVICE_FAMILY_ORDER -> {
-                    val map = pcIndexMap
-                    base.sortedWith(compareByDescending<Track> { getTrackPcIndex(it, map) ?: -1 }.thenBy { it.title.lowercase() })
-                }
-                SongSortOption.DEVICE_FAMILY_ORDER_ASC -> {
-                    val map = pcIndexMap
-                    base.sortedWith(compareBy<Track> { getTrackPcIndex(it, map) ?: Int.MAX_VALUE }.thenBy { it.title.lowercase() })
-                }
+    val filteredTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val base = if (searchQuery.isBlank()) {
+            tracks
+        } else {
+            tracks.filter {
+                it.title.contains(searchQuery, ignoreCase = true) ||
+                it.artist.contains(searchQuery, ignoreCase = true) ||
+                it.album.contains(searchQuery, ignoreCase = true)
             }
         }
-
-    val pcIndexMap: Map<String, Int>
-        get() {
-            val map = HashMap<String, Int>()
-            pcTrackOrderList.forEachIndexed { idx, entry ->
-                val parts = entry.split('|')
-                val fn = parts.getOrNull(0)?.trim()?.lowercase() ?: ""
-                val title = parts.getOrNull(1)?.trim()?.lowercase() ?: ""
-                val artist = parts.getOrNull(2)?.trim()?.lowercase() ?: ""
-
-                fun putKey(k: String) {
-                    if (k.isNotBlank() && !map.containsKey(k)) {
-                        map[k] = idx
-                    }
-                }
-
-                if (fn.isNotBlank()) {
-                    putKey(fn)
-                    val noExt = fn.substringBeforeLast('.')
-                    putKey(noExt)
-                    putKey(noExt.replace(Regex("^\\d+\\s*-\\s*"), "").trim())
-                }
-
-                if (title.isNotBlank()) {
-                    putKey(title)
-                    putKey(title.replace(Regex("^\\d+\\s*-\\s*"), "").trim())
-                }
-
-                if (artist.isNotBlank() && title.isNotBlank()) {
-                    putKey("$artist - $title")
-                    putKey("$title - $artist")
-                    val cleanTitle = title.replace(Regex("^\\d+\\s*-\\s*"), "").trim()
-                    putKey("$artist - $cleanTitle")
-                }
-
-                val raw = entry.trim().lowercase()
-                putKey(raw)
-                val rawNoExt = raw.substringBeforeLast('.')
-                putKey(rawNoExt)
-                putKey(rawNoExt.replace(Regex("^\\d+\\s*-\\s*"), "").trim())
+        when (songSortOption) {
+            SongSortOption.TITLE_ASC -> base.sortedBy { it.title.lowercase() }
+            SongSortOption.TITLE_DESC -> base.sortedByDescending { it.title.lowercase() }
+            SongSortOption.ARTIST_ASC -> base.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+            SongSortOption.ARTIST_DESC -> base.sortedWith(compareByDescending<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
+            SongSortOption.ALBUM_ASC -> base.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber ?: 0 }, { it.title.lowercase() }))
+            SongSortOption.ALBUM_DESC -> base.sortedWith(compareByDescending<Track> { it.album.lowercase() }.thenBy { it.trackNumber ?: 0 }.thenBy { it.title.lowercase() })
+            SongSortOption.DATE_ADDED_DESC -> base.sortedByDescending { it.dateAdded }
+            SongSortOption.DATE_ADDED_ASC -> base.sortedBy { it.dateAdded }
+            SongSortOption.DURATION_DESC -> base.sortedWith(compareByDescending<Track> { it.durationMs }.thenBy { it.title.lowercase() })
+            SongSortOption.DURATION_ASC -> base.sortedWith(compareBy<Track> { it.durationMs }.thenBy { it.title.lowercase() })
+            SongSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<Track> { it.year ?: 0 }.thenBy { it.title.lowercase() })
+            SongSortOption.YEAR_ASC -> base.sortedWith(compareBy<Track> { it.year ?: 9999 }.thenBy { it.title.lowercase() })
+            SongSortOption.DEVICE_FAMILY_ORDER_DESC,
+            SongSortOption.DEVICE_FAMILY_ORDER -> {
+                val map = pcIndexMap
+                base.sortedWith(compareByDescending<Track> { getTrackPcIndex(it, map) ?: -1 }.thenBy { it.title.lowercase() })
             }
-            return map
+            SongSortOption.DEVICE_FAMILY_ORDER_ASC -> {
+                val map = pcIndexMap
+                base.sortedWith(compareBy<Track> { getTrackPcIndex(it, map) ?: Int.MAX_VALUE }.thenBy { it.title.lowercase() })
+            }
         }
+    }
+
+    val pcIndexMap: Map<String, Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val map = HashMap<String, Int>()
+        pcTrackOrderList.forEachIndexed { idx, entry ->
+            val parts = entry.split('|')
+            val fn = parts.getOrNull(0)?.trim()?.lowercase() ?: ""
+            val title = parts.getOrNull(1)?.trim()?.lowercase() ?: ""
+            val artist = parts.getOrNull(2)?.trim()?.lowercase() ?: ""
+
+            fun putKey(k: String) {
+                if (k.isNotBlank() && !map.containsKey(k)) {
+                    map[k] = idx
+                }
+            }
+
+            if (fn.isNotBlank()) {
+                putKey(fn)
+                val noExt = fn.substringBeforeLast('.')
+                putKey(noExt)
+                putKey(noExt.replace(TRACK_PREFIX_REGEX, "").trim())
+            }
+
+            if (title.isNotBlank()) {
+                putKey(title)
+                putKey(title.replace(TRACK_PREFIX_REGEX, "").trim())
+            }
+
+            if (artist.isNotBlank() && title.isNotBlank()) {
+                putKey("$artist - $title")
+                putKey("$title - $artist")
+                val cleanTitle = title.replace(TRACK_PREFIX_REGEX, "").trim()
+                putKey("$artist - $cleanTitle")
+            }
+
+            val raw = entry.trim().lowercase()
+            putKey(raw)
+            val rawNoExt = raw.substringBeforeLast('.')
+            putKey(rawNoExt)
+            putKey(rawNoExt.replace(TRACK_PREFIX_REGEX, "").trim())
+        }
+        map
+    }
 
     fun getTrackPcIndex(track: Track, map: Map<String, Int>): Int? {
         val fullPath = (track.filePath ?: track.uri).trim()
         val filename = fullPath.substringAfterLast('/').substringAfterLast('\\').trim().lowercase()
         val filenameNoExt = filename.substringBeforeLast('.')
-        val cleanFilename = filenameNoExt.replace(Regex("^\\d+\\s*-\\s*"), "").trim()
+        val cleanFilename = filenameNoExt.replace(TRACK_PREFIX_REGEX, "").trim()
         val title = track.title.trim().lowercase()
-        val cleanTitle = title.replace(Regex("^\\d+\\s*-\\s*"), "").trim()
+        val cleanTitle = title.replace(TRACK_PREFIX_REGEX, "").trim()
         val artist = track.artist.trim().lowercase()
 
         return map[filename]
@@ -186,59 +186,56 @@ data class LibraryUiState(
             ?: map["$title - $artist"]
     }
 
-    val filteredAlbums: List<Album>
-        get() {
-            val base = if (searchQuery.isBlank()) {
-                albums
-            } else {
-                albums.filter {
-                    it.title.contains(searchQuery, ignoreCase = true) ||
-                    it.artist.contains(searchQuery, ignoreCase = true)
-                }
-            }
-            return when (albumSortOption) {
-                AlbumSortOption.TITLE_ASC -> base.sortedBy { it.title.lowercase() }
-                AlbumSortOption.TITLE_DESC -> base.sortedByDescending { it.title.lowercase() }
-                AlbumSortOption.ARTIST_ASC -> base.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
-                AlbumSortOption.ARTIST_DESC -> base.sortedWith(compareByDescending<Album> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
-                AlbumSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<Album> { it.year ?: 0 }.thenBy { it.title.lowercase() })
-                AlbumSortOption.YEAR_ASC -> base.sortedWith(compareBy<Album> { it.year ?: 9999 }.thenBy { it.title.lowercase() })
-                AlbumSortOption.TRACK_COUNT_DESC -> base.sortedByDescending { it.trackCount }
-                AlbumSortOption.TRACK_COUNT_ASC -> base.sortedBy { it.trackCount }
+    val filteredAlbums: List<Album> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val base = if (searchQuery.isBlank()) {
+            albums
+        } else {
+            albums.filter {
+                it.title.contains(searchQuery, ignoreCase = true) ||
+                it.artist.contains(searchQuery, ignoreCase = true)
             }
         }
+        when (albumSortOption) {
+            AlbumSortOption.TITLE_ASC -> base.sortedBy { it.title.lowercase() }
+            AlbumSortOption.TITLE_DESC -> base.sortedByDescending { it.title.lowercase() }
+            AlbumSortOption.ARTIST_ASC -> base.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+            AlbumSortOption.ARTIST_DESC -> base.sortedWith(compareByDescending<Album> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
+            AlbumSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<Album> { it.year ?: 0 }.thenBy { it.title.lowercase() })
+            AlbumSortOption.YEAR_ASC -> base.sortedWith(compareBy<Album> { it.year ?: 9999 }.thenBy { it.title.lowercase() })
+            AlbumSortOption.TRACK_COUNT_DESC -> base.sortedByDescending { it.trackCount }
+            AlbumSortOption.TRACK_COUNT_ASC -> base.sortedBy { it.trackCount }
+        }
+    }
 
-    val filteredArtists: List<Artist>
-        get() {
-            val base = if (searchQuery.isBlank()) {
-                artists
-            } else {
-                artists.filter { it.name.contains(searchQuery, ignoreCase = true) }
-            }
-            return when (artistSortOption) {
-                ArtistSortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
-                ArtistSortOption.NAME_DESC -> base.sortedByDescending { it.name.lowercase() }
-                ArtistSortOption.TRACK_COUNT_DESC -> base.sortedByDescending { it.trackCount }
-                ArtistSortOption.TRACK_COUNT_ASC -> base.sortedBy { it.trackCount }
-                ArtistSortOption.ALBUM_COUNT_DESC -> base.sortedByDescending { it.albumCount }
-                ArtistSortOption.ALBUM_COUNT_ASC -> base.sortedBy { it.albumCount }
-            }
+    val filteredArtists: List<Artist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val base = if (searchQuery.isBlank()) {
+            artists
+        } else {
+            artists.filter { it.name.contains(searchQuery, ignoreCase = true) }
         }
+        when (artistSortOption) {
+            ArtistSortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
+            ArtistSortOption.NAME_DESC -> base.sortedByDescending { it.name.lowercase() }
+            ArtistSortOption.TRACK_COUNT_DESC -> base.sortedByDescending { it.trackCount }
+            ArtistSortOption.TRACK_COUNT_ASC -> base.sortedBy { it.trackCount }
+            ArtistSortOption.ALBUM_COUNT_DESC -> base.sortedByDescending { it.albumCount }
+            ArtistSortOption.ALBUM_COUNT_ASC -> base.sortedBy { it.albumCount }
+        }
+    }
 
-    val filteredPlaylists: List<Playlist>
-        get() {
-            val base = if (searchQuery.isBlank()) {
-                playlists
-            } else {
-                playlists.filter { it.name.contains(searchQuery, ignoreCase = true) }
-            }
-            return when (playlistSortOption) {
-                PlaylistSortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
-                PlaylistSortOption.NAME_DESC -> base.sortedByDescending { it.name.lowercase() }
-                PlaylistSortOption.TRACK_COUNT_DESC -> base.sortedByDescending { it.trackIds.size }
-                PlaylistSortOption.TRACK_COUNT_ASC -> base.sortedBy { it.trackIds.size }
-            }
+    val filteredPlaylists: List<Playlist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val base = if (searchQuery.isBlank()) {
+            playlists
+        } else {
+            playlists.filter { it.name.contains(searchQuery, ignoreCase = true) }
         }
+        when (playlistSortOption) {
+            PlaylistSortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
+            PlaylistSortOption.NAME_DESC -> base.sortedByDescending { it.name.lowercase() }
+            PlaylistSortOption.TRACK_COUNT_DESC -> base.sortedByDescending { it.trackIds.size }
+            PlaylistSortOption.TRACK_COUNT_ASC -> base.sortedBy { it.trackIds.size }
+        }
+    }
 
     val activePlaylistTracks: List<Track>
         get() {

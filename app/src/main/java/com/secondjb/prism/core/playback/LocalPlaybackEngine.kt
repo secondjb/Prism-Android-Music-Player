@@ -63,6 +63,28 @@ class LocalPlaybackEngine(
 
     val customQueueIds = mutableSetOf<String>()
     private var positionTickerJob: Job? = null
+    private val _positionMsFlow = MutableStateFlow(0L)
+    val positionMsFlow: StateFlow<Long> = _positionMsFlow.asStateFlow()
+    @Volatile
+    private var isAppForeground: Boolean = true
+
+    fun setAppForeground(isForeground: Boolean) {
+        if (isAppForeground == isForeground) return
+        isAppForeground = isForeground
+        if (isForeground) {
+            mediaController?.let { controller ->
+                val pos = controller.currentPosition.coerceAtLeast(0L)
+                val dur = controller.duration.coerceAtLeast(0L)
+                _positionMsFlow.value = pos
+                if (_playbackState.value.durationMs != dur) {
+                    _playbackState.update { it.copy(durationMs = dur) }
+                }
+            }
+            startPositionTicker()
+        } else {
+            positionTickerJob?.cancel()
+        }
+    }
 
     var isRemoteOnlyActive: Boolean = false
     var preventDoubleCounting: Boolean = true
@@ -388,8 +410,9 @@ class LocalPlaybackEngine(
 
     private fun startPositionTicker() {
         positionTickerJob?.cancel()
+        if (!isAppForeground) return
         positionTickerJob = scope.launch {
-            while (isActive) {
+            while (isActive && isAppForeground) {
                 val controller = mediaController
                 if (controller != null && controller.isPlaying) {
                     val now = SystemClock.elapsedRealtime()
@@ -403,7 +426,10 @@ class LocalPlaybackEngine(
 
                     val pos = controller.currentPosition.coerceAtLeast(0L)
                     val dur = controller.duration.coerceAtLeast(0L)
-                    _playbackState.update { it.copy(positionMs = pos, durationMs = dur) }
+                    _positionMsFlow.value = pos
+                    if (_playbackState.value.durationMs != dur) {
+                        _playbackState.update { it.copy(durationMs = dur) }
+                    }
                 } else {
                     lastPlayTickRealtime = 0L
                 }

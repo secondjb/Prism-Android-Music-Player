@@ -25,6 +25,13 @@ class MediaStoreAudioRepository(
     private val albumArtUriBase = Uri.parse("content://media/external/audio/albumart")
     private var cachedTracks: List<Track>? = null
     private val cacheMutex = Mutex()
+    private val cacheDb: LibraryCacheDatabase? by lazy {
+        try {
+            LibraryCacheDatabase(context)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun invalidateCache() {
         cachedTracks = null
@@ -34,6 +41,17 @@ class MediaStoreAudioRepository(
         if (!forceRefresh) {
             cacheMutex.withLock {
                 cachedTracks?.let { return@withContext it }
+            }
+            val diskCached = try {
+                cacheDb?.loadCachedTracks().orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (diskCached.isNotEmpty()) {
+                cacheMutex.withLock {
+                    cachedTracks = diskCached
+                }
+                return@withContext diskCached
             }
         }
         val tracks = mutableListOf<Track>()
@@ -137,8 +155,17 @@ class MediaStoreAudioRepository(
             // Return whatever was read or empty
         }
 
-        cacheMutex.withLock {
+        val prevCached = cacheMutex.withLock {
+            val prev = cachedTracks
             cachedTracks = tracks
+            prev
+        }
+        if (prevCached == null || hasLibraryChanged(prevCached, tracks)) {
+            try {
+                cacheDb?.replaceCachedTracks(tracks)
+            } catch (_: Exception) {
+                // Ignore cache write errors on restricted contexts
+            }
         }
         tracks
     }
