@@ -320,12 +320,19 @@ private fun decodePalette(raw: String?): PrismAlbumPalette? {
     }
 }
 
-private fun loadPersistedPalette(context: Context, key: String?): PrismAlbumPalette? {
+private fun loadPersistedPalette(context: Context, key: String?, allowLastFallback: Boolean = false): PrismAlbumPalette? {
     return try {
         val prefs = context.applicationContext.getSharedPreferences(PALETTE_PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = key?.let { prefs.getString(it, null) } ?: prefs.getString(LAST_PALETTE_KEY, null)
-        decodePalette(raw)?.also { decoded ->
-            if (key != null) paletteCache.put(key, decoded)
+        val exactRaw = key?.let { prefs.getString(it, null) }
+        if (exactRaw != null) {
+            return decodePalette(exactRaw)?.also { decoded ->
+                if (key != null) paletteCache.put(key, decoded)
+            }
+        }
+        if (allowLastFallback) {
+            decodePalette(prefs.getString(LAST_PALETTE_KEY, null))
+        } else {
+            null
         }
     } catch (_: Exception) {
         null
@@ -357,10 +364,11 @@ fun rememberAlbumPalette(artworkData: Any?): PrismAlbumPalette? {
     val context = LocalContext.current
     val cacheKey = artworkData?.toString()
 
-    // Initialize synchronously from memory cache or persisted disk cache on frame 1
+    // Initialize synchronously from memory cache, exact disk cache, or last active palette on frame 1
     var palette by remember {
         mutableStateOf<PrismAlbumPalette?>(
-            (cacheKey?.let { paletteCache.get(it) }) ?: loadPersistedPalette(context, cacheKey)
+            (cacheKey?.let { paletteCache.get(it) })
+                ?: loadPersistedPalette(context, cacheKey, allowLastFallback = true)
         )
     }
 
@@ -370,7 +378,8 @@ fun rememberAlbumPalette(artworkData: Any?): PrismAlbumPalette? {
         }
 
         val key = artworkData.toString()
-        val cached = paletteCache.get(key) ?: withContext(Dispatchers.IO) { loadPersistedPalette(context, key) }
+        val cached = paletteCache.get(key)
+            ?: withContext(Dispatchers.IO) { loadPersistedPalette(context, key, allowLastFallback = false) }
         if (cached != null) {
             palette = cached
             return@LaunchedEffect
