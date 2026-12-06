@@ -1,9 +1,11 @@
 package com.secondjb.prism.core.sync.transport
 
 import android.util.Log
+import com.secondjb.prism.core.network.PrismHttpClient
 import com.secondjb.prism.core.sync.protocol.SyncFrame
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -13,19 +15,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import java.util.concurrent.TimeUnit
 
 /**
  * Local Area Network WebSocket transport implementation of SyncTransport.
  * Establishes real-time bi-directional synchronization with low latency (<50ms).
  */
 class LanWebSocketSyncTransport(
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO)
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 ) : SyncTransport {
 
     override val transportId: String = "LAN_WEBSOCKET"
@@ -37,11 +37,7 @@ class LanWebSocketSyncTransport(
     override val incomingFrames: SharedFlow<SyncFrame> = _incomingFrames.asSharedFlow()
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
-    private val client = OkHttpClient.Builder()
-        .pingInterval(10, TimeUnit.SECONDS)
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS) // infinite for websockets
-        .build()
+    private val client = PrismHttpClient.webSocketClient
 
     private var activeWebSocket: WebSocket? = null
 

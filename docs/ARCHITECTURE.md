@@ -56,15 +56,18 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 
 ## 2. Audio Playback & Engine Architecture (`core/playback/`)
 
-### 2.1 Playback Engine (`PlaybackEngine.kt`)
+### 2.1 Playback Engine (`PlaybackEngine.kt`, `LocalPlaybackEngine.kt`, `PrismPlaybackService.kt`)
 Playback is powered by **AndroidX Media3 (ExoPlayer)**:
-1. **Audio Routing**:
+1. **Audio Quality & Buffering**:
+   - `PrismPlaybackService` configures `DefaultRenderersFactory` with `setEnableAudioFloatOutput(true)` for 32-bit float PCM output on hi-res lossless tracks (24-bit/32-bit FLAC/WAV) and `DefaultLoadControl` tuned for local/LAN playback (`15s`–`30s` buffers) to minimize RAM footprint.
+   - `LocalPlaybackEngine` inspects ExoPlayer's active `Tracks` (`onTracksChanged`) to report real decoded `sampleRate`, `bitDepth`, `channels`, and `bitRateKbps` on `currentTrack`.
+2. **Audio Routing**:
    - Supports seamless switching between `local` and `desktop` output modes.
    - When Desktop Output is active in remote-only mode (`isRemoteOnlyActive = true`), local ExoPlayer audio output is muted or paused while maintaining UI state synchronization.
-2. **Audio Focus & Headset Lifecycle**:
+3. **Audio Focus & Headset Lifecycle**:
    - Manages audio focus requests with ducking / pausing on incoming notifications or phone calls.
    - Pauses playback gracefully on headset disconnect / Bluetooth unplug (`ACTION_AUDIO_BECOMING_NOISY`).
-3. **Gapless Transitions**:
+4. **Gapless Transitions**:
    - Pre-buffers next track items in the ExoPlayer playlist to ensure zero latency between tracks.
 
 ### 2.2 Sleep Timer (`SleepTimerManager.kt`)
@@ -115,10 +118,13 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
      - `preventDoubleCounting`: Prevents duplicate play count entries when both devices are linked.
      - `isStatsCollectionEnabled`: Enables/disables listening analytics logging.
      - `lyricsRomanizationMode`, `lyricsTranslationMode`, `lyricsFontScale`: Fullscreen & preview lyrics display preferences.
-2. **Local SQLite (`ListeningStatsEngine.kt`)**:
-   - Stores listening history in `listening_stats.db`.
+2. **Local SQLite (`ListeningStatsRepository.kt`)**:
+   - Stores listening history in `listening_stats.db` (SQLite WAL mode with indexes on `played_at` and deduplication columns, using thread-safe `java.time` formatters).
    - Records track title, artist, album, duration, timestamp, and device origin (`phone` or `desktop`).
    - Supports aggregation by total listening time or play counts with custom time filters (Today, 7 Days, 30 Days, All Time).
+3. **Shared Networking & Lyrics Cache (`PrismHttpClient.kt`, `PrismLyricsEngine.kt`)**:
+   - `PrismHttpClient` provides a single shared `OkHttpClient` (`ConnectionPool` + `Dispatcher`) across Coil, `ArtistImageRepository`, `LrclibClient`, `UpdateChecker`, and `LanWebSocketSyncTransport`.
+   - `PrismLyricsEngine` shares a bounded 64-entry LRU cache across playback and UI consumers.
 3. **Playlists (`PlaylistRepository.kt`)**:
    - Stores custom playlists as JSON files in app-internal private storage.
 4. **Library Cache (`LibraryCacheDatabase.kt`)**:

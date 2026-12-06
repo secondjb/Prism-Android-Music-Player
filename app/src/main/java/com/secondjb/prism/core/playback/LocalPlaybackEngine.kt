@@ -6,9 +6,12 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -25,6 +28,7 @@ import com.secondjb.prism.domain.playback.PlaybackController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,7 +49,7 @@ class LocalPlaybackEngine(
     private val context: Context,
     private val statsRepository: com.secondjb.prism.core.stats.ListeningStatsRepository? = null,
     private val preferencesRepository: PrismPreferencesRepository? = null,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main + Job())
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 ) : PlaybackController {
 
     private val _playbackState = MutableStateFlow(PlaybackState())
@@ -377,6 +381,45 @@ class LocalPlaybackEngine(
 
             override fun onRepeatModeChanged(repeatModeInt: Int) {
                 // LocalPlaybackEngine owns repeatMode while keeping ExoPlayer's internal repeatMode OFF.
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val activeTrack = _playbackState.value.currentTrack ?: return
+                val currentItem = controller.currentMediaItem ?: return
+                if (currentItem.mediaId != activeTrack.id) return
+
+                val audioFormat = tracks.groups
+                    .asSequence()
+                    .filter { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+                    .flatMap { group -> (0 until group.length).asSequence().filter { group.isTrackSelected(it) }.map { group.getTrackFormat(it) } }
+                    .firstOrNull() ?: return
+
+                val realSampleRate = audioFormat.sampleRate.takeIf { it != Format.NO_VALUE && it > 0 } ?: activeTrack.sampleRate
+                val realChannels = audioFormat.channelCount.takeIf { it != Format.NO_VALUE && it > 0 } ?: activeTrack.channels
+                val realBitrateKbps = audioFormat.bitrate.takeIf { it != Format.NO_VALUE && it > 0 }?.div(1000) ?: activeTrack.bitRateKbps
+                val realBitDepth = when (audioFormat.pcmEncoding) {
+                    C.ENCODING_PCM_8BIT -> 8
+                    C.ENCODING_PCM_16BIT -> 16
+                    C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
+                    C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 32
+                    else -> activeTrack.bitDepth
+                }
+
+                if (realSampleRate != activeTrack.sampleRate ||
+                    realChannels != activeTrack.channels ||
+                    realBitrateKbps != activeTrack.bitRateKbps ||
+                    realBitDepth != activeTrack.bitDepth
+                ) {
+                    val updated = activeTrack.copy(
+                        sampleRate = realSampleRate,
+                        channels = realChannels,
+                        bitRateKbps = realBitrateKbps,
+                        bitDepth = realBitDepth
+                    )
+                    _playbackState.update { state ->
+                        if (state.currentTrack?.id == updated.id) state.copy(currentTrack = updated) else state
+                    }
+                }
             }
         })
     }

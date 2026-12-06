@@ -7,6 +7,7 @@ import android.util.Log
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.secondjb.prism.core.network.PrismHttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -14,7 +15,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 /**
  * High-performance, offline-first Artist Image lookup service powered by the Deezer API,
@@ -26,15 +26,13 @@ import java.util.concurrent.TimeUnit
  *    queries Deezer API for 250x250 artist artwork and caches it locally.
  */
 class ArtistImageRepository(
-    private val context: Context,
+    context: Context,
     private val preferencesRepository: PrismPreferencesRepository? = null,
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = PrismHttpClient.client
 ) {
+    private val appContext = context.applicationContext
     private val memCache = LruCache<String, String>(128)
-    private val cacheDir = File(context.cacheDir, "artist_images").apply {
+    private val cacheDir = File(appContext.cacheDir, "artist_images").apply {
         if (!exists()) mkdirs()
     }
 
@@ -119,7 +117,7 @@ class ArtistImageRepository(
     }
 
     private fun isWifiConnected(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
