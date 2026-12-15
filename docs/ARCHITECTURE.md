@@ -15,8 +15,8 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |                                                                                   |
 |  [MainActivity.kt] App Scaffolding, Navigation Coordinator, Audio Engine Binding  |
 |     ├── [DashboardScreen.kt] Overview & Quick Actions                             |
-|     ├── [LibraryScreen.kt] Swipeable Library Tabs (Playlists, Artists, Songs, ...) |
-|     │     └── [FastScrollbar.kt] Dynamic-Themed Fast Scroller (Sort-Aware Bubble, 3s Auto-Hide) |
+|     ├── [LibraryScreen.kt] Swipeable Library Tabs (Pager Sync Guard, Quick-Action Check) |
+|     │     └── [FastScrollbar.kt] Dynamic-Themed Fast Scroller (10s-Rounded Duration Pill) |
 |     ├── [NowPlayingScreen.kt] Fullscreen Player (Fluid Art, WavySeekBar, Lyrics)   |
 |     │     ├── [SleepTimerModal.kt] M3 Timer (Icons.Outlined.Timer, clean action icons) |
 |     │     ├── [DeviceSwitcherSheet.kt] Local vs Desktop Output Routing & Disconnect |

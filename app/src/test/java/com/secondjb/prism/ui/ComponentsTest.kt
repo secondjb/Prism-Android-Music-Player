@@ -68,10 +68,15 @@ class ComponentsTest {
     fun testFastScrollbarDurationFormatting() {
         assertEquals("0:00", formatScrollbarDuration(0L))
         assertEquals("0:00", formatScrollbarDuration(-5000L))
-        assertEquals("0:05", formatScrollbarDuration(5000L))
-        assertEquals("3:45", formatScrollbarDuration(225_000L))
-        assertEquals("12:04", formatScrollbarDuration(724_000L))
-        assertEquals("1:01:05", formatScrollbarDuration(3_665_000L))
+        assertEquals("0:00", formatScrollbarDuration(4000L))
+        assertEquals("0:10", formatScrollbarDuration(5000L))
+        assertEquals("1:00", formatScrollbarDuration(59_000L))
+        assertEquals("3:40", formatScrollbarDuration(224_000L))
+        assertEquals("3:50", formatScrollbarDuration(225_000L))
+        assertEquals("12:00", formatScrollbarDuration(724_000L))
+        assertEquals("1:00:00", formatScrollbarDuration(3_599_000L))
+        assertEquals("1:01:10", formatScrollbarDuration(3_665_000L))
+        assertEquals("3:45", formatScrollbarDuration(225_000L, roundToSeconds = 1))
     }
 
     @Test
