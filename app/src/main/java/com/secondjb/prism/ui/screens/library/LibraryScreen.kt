@@ -284,26 +284,22 @@ fun LibraryScreen(
     }
 
     // Snap away any residual fractional offset if the pager ever comes to rest between pages
-    // (e.g. after state restoration or an interrupted scroll).
+    // (e.g. after state restoration or an interrupted scroll). Only observe isScrollInProgress
+    // so we do zero per-frame snapshot work during active swipes.
     LaunchedEffect(pagerState) {
-        snapshotFlow {
-            Triple(
-                pagerState.isScrollInProgress,
-                pagerState.currentPage,
-                pagerState.currentPageOffsetFraction
-            )
-        }.collect { (scrolling, page, offset) ->
-            if (isPagerOffsetMisaligned(scrolling, offset)) {
-                pagerState.scrollToPage(page)
+        snapshotFlow { pagerState.isScrollInProgress }
+            .collect { scrolling ->
+                if (!scrolling && isPagerOffsetMisaligned(false, pagerState.currentPageOffsetFraction)) {
+                    pagerState.scrollToPage(pagerState.currentPage)
+                }
             }
-        }
     }
 
-    // Sync user swipes to the filter chip, ignoring intermediate pages during programmatic scrolls
-    // so multi-page chip jumps never cancel themselves mid-transition.
-    LaunchedEffect(pagerState.currentPage) {
+    // Sync user swipes to the filter chip once settled, avoiding mid-swipe recompositions
+    // and ignoring intermediate pages during programmatic multi-page chip jumps.
+    LaunchedEffect(pagerState.settledPage) {
         if (shouldSyncPagerPageToChip(programmaticTargetPage)) {
-            val newChip = chips.getOrElse(pagerState.currentPage) { uiState.selectedChip }
+            val newChip = chips.getOrElse(pagerState.settledPage) { uiState.selectedChip }
             if (uiState.selectedChip != newChip) {
                 onFilterSelect(newChip)
             }
@@ -575,6 +571,7 @@ fun LibraryScreen(
             // Full screen swipeable content area across all tabs
             HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 when (chips[page]) {

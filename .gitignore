@@ -23,3 +23,5 @@ local.properties
 keystore.properties
 .env
 .env.*
+
+.worktrees/
