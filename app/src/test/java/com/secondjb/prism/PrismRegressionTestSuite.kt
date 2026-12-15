@@ -1,7 +1,10 @@
 package com.secondjb.prism
 
+import com.secondjb.prism.core.data.ArtistSplitRepositoryTest
+import com.secondjb.prism.core.data.DateAddedAndSearchRankerTest
 import com.secondjb.prism.core.data.PlaylistRepositoryTest
 import com.secondjb.prism.core.data.PrismPreferencesRepositoryTest
+import com.secondjb.prism.core.metadata.ArtistNameParserTest
 import com.secondjb.prism.core.metadata.AudioTagMetadataExtractorTest
 import com.secondjb.prism.core.update.UpdateCheckerTest
 import com.secondjb.prism.data.MediaStoreAudioRepositoryTest
@@ -12,6 +15,8 @@ import com.secondjb.prism.playback.QueueAndShuffleTest
 import com.secondjb.prism.playback.ReplayGainEngineTest
 import com.secondjb.prism.playback.SleepTimerManagerTest
 import com.secondjb.prism.stats.ListeningStatsTest
+import com.secondjb.prism.sync.DeviceHandoffAndSyncTest
+import com.secondjb.prism.sync.StatsOnlySyncAndDiscoveryTest
 import com.secondjb.prism.sync.SyncProtocolTest
 import com.secondjb.prism.theme.PaletteThemingTest
 import com.secondjb.prism.ui.ComponentsTest
@@ -41,7 +46,13 @@ import org.junit.runners.Suite
     AudioTagMetadataExtractorTest::class,
     PlaylistRepositoryTest::class,
     PrismPreferencesRepositoryTest::class,
+    ArtistNameParserTest::class,
+    ArtistSplitRepositoryTest::class,
+    DateAddedAndSearchRankerTest::class,
     SyncProtocolTest::class,
+    DeviceHandoffAndSyncTest::class,
+    StatsOnlySyncAndDiscoveryTest::class,
+    SyncBackoffAndLifecycleTest::class,
     ListeningStatsTest::class,
     UpdateCheckerTest::class
 )

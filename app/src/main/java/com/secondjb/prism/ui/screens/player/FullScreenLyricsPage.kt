@@ -118,6 +118,8 @@ fun FullScreenLyricsPage(
     onUpdateTranslationMode: (LyricDisplayMode) -> Unit = {},
     onUpdateFontScale: (Float) -> Unit = {},
     onFetchOnlineLyrics: () -> Unit = {},
+    resolvedArtists: List<String> = emptyList(),
+    onGoToArtist: (String) -> Unit = {},
     positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
     modifier: Modifier = Modifier
 ) {
@@ -403,8 +405,14 @@ fun FullScreenLyricsPage(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = track.artist,
+                        val displayArtists = remember(track, resolvedArtists) {
+                            if (resolvedArtists.isNotEmpty()) resolvedArtists
+                            else com.secondjb.prism.core.metadata.ArtistNameParser.resolveTrackArtists(track)
+                        }
+                        com.secondjb.prism.ui.components.ClickableArtistLinks(
+                            artists = displayArtists,
+                            fallbackText = track.artist,
+                            onArtistClick = onGoToArtist,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

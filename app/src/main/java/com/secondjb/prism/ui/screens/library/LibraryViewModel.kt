@@ -3,8 +3,12 @@ package com.secondjb.prism.ui.screens.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.secondjb.prism.core.data.AllSongsQuickAction
+import com.secondjb.prism.core.data.ArtistSplitRepository
+import com.secondjb.prism.core.data.ArtistSplitSnapshot
+import com.secondjb.prism.core.data.LibrarySearchRanker
 import com.secondjb.prism.core.data.MediaStoreAudioRepository
 import com.secondjb.prism.core.data.PlaylistRepository
+import com.secondjb.prism.core.metadata.ArtistNameParser
 import com.secondjb.prism.domain.model.Album
 import com.secondjb.prism.domain.model.Artist
 import com.secondjb.prism.domain.model.Playlist
@@ -228,40 +232,52 @@ data class LibraryUiState(
     val allSongsQuickAction: AllSongsQuickAction = AllSongsQuickAction.FAVORITE,
     val pcTrackOrderList: List<String> = emptyList(),
     val pinnedIds: Set<String> = emptySet(),
+    val artistSplitSnapshot: ArtistSplitSnapshot = ArtistSplitSnapshot(),
     val isLoading: Boolean = false
 ) {
-    val filteredTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val base = if (searchQuery.isBlank()) {
-            tracks
-        } else {
-            tracks.filter {
-                it.title.contains(searchQuery, ignoreCase = true) ||
-                it.artist.contains(searchQuery, ignoreCase = true) ||
-                it.album.contains(searchQuery, ignoreCase = true)
-            }
-        }
+    fun resolvedArtistsFor(track: Track): List<String> =
+        MediaStoreAudioRepository.resolveArtistsForTrack(track, artistSplitSnapshot)
+
+    private val activeSongComparator: Comparator<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         when (songSortOption) {
-            SongSortOption.TITLE_ASC -> base.sortedBy { it.title.lowercase() }
-            SongSortOption.TITLE_DESC -> base.sortedByDescending { it.title.lowercase() }
-            SongSortOption.ARTIST_ASC -> base.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
-            SongSortOption.ARTIST_DESC -> base.sortedWith(compareByDescending<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
-            SongSortOption.ALBUM_ASC -> base.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber ?: 0 }, { it.title.lowercase() }))
-            SongSortOption.ALBUM_DESC -> base.sortedWith(compareByDescending<Track> { it.album.lowercase() }.thenBy { it.trackNumber ?: 0 }.thenBy { it.title.lowercase() })
-            SongSortOption.DATE_ADDED_DESC -> base.sortedByDescending { it.dateAdded }
-            SongSortOption.DATE_ADDED_ASC -> base.sortedBy { it.dateAdded }
-            SongSortOption.DURATION_DESC -> base.sortedWith(compareByDescending<Track> { it.durationMs }.thenBy { it.title.lowercase() })
-            SongSortOption.DURATION_ASC -> base.sortedWith(compareBy<Track> { it.durationMs }.thenBy { it.title.lowercase() })
-            SongSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<Track> { it.year ?: 0 }.thenBy { it.title.lowercase() })
-            SongSortOption.YEAR_ASC -> base.sortedWith(compareBy<Track> { it.year ?: 9999 }.thenBy { it.title.lowercase() })
+            SongSortOption.TITLE_ASC -> compareBy { it.title.lowercase() }
+            SongSortOption.TITLE_DESC -> compareByDescending { it.title.lowercase() }
+            SongSortOption.ARTIST_ASC -> compareBy({ it.artist.lowercase() }, { it.title.lowercase() })
+            SongSortOption.ARTIST_DESC -> compareByDescending<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
+            SongSortOption.ALBUM_ASC -> compareBy({ it.album.lowercase() }, { it.trackNumber ?: 0 }, { it.title.lowercase() })
+            SongSortOption.ALBUM_DESC -> compareByDescending<Track> { it.album.lowercase() }.thenBy { it.trackNumber ?: 0 }.thenBy { it.title.lowercase() }
+            SongSortOption.DATE_ADDED_DESC -> compareByDescending<Track> { it.dateAdded }
+                .thenByDescending { (it.filePath ?: it.uri).lowercase() }
+                .thenBy { it.title.lowercase() }
+            SongSortOption.DATE_ADDED_ASC -> compareBy<Track> { it.dateAdded }
+                .thenBy { (it.filePath ?: it.uri).lowercase() }
+                .thenBy { it.title.lowercase() }
+            SongSortOption.DURATION_DESC -> compareByDescending<Track> { it.durationMs }.thenBy { it.title.lowercase() }
+            SongSortOption.DURATION_ASC -> compareBy<Track> { it.durationMs }.thenBy { it.title.lowercase() }
+            SongSortOption.YEAR_DESC -> compareByDescending<Track> { it.year ?: 0 }.thenBy { it.title.lowercase() }
+            SongSortOption.YEAR_ASC -> compareBy<Track> { it.year ?: 9999 }.thenBy { it.title.lowercase() }
             SongSortOption.DEVICE_FAMILY_ORDER_DESC,
             SongSortOption.DEVICE_FAMILY_ORDER -> {
                 val map = pcIndexMap
-                base.sortedWith(compareByDescending<Track> { getTrackPcIndex(it, map) ?: -1 }.thenBy { it.title.lowercase() })
+                compareByDescending<Track> { getTrackPcIndex(it, map) ?: -1 }.thenBy { it.title.lowercase() }
             }
             SongSortOption.DEVICE_FAMILY_ORDER_ASC -> {
                 val map = pcIndexMap
-                base.sortedWith(compareBy<Track> { getTrackPcIndex(it, map) ?: Int.MAX_VALUE }.thenBy { it.title.lowercase() })
+                compareBy<Track> { getTrackPcIndex(it, map) ?: Int.MAX_VALUE }.thenBy { it.title.lowercase() }
             }
+        }
+    }
+
+    val filteredTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (searchQuery.isBlank()) {
+            tracks.sortedWith(activeSongComparator)
+        } else {
+            LibrarySearchRanker.rankTracks(
+                tracks = tracks,
+                query = searchQuery,
+                splitSnapshot = artistSplitSnapshot,
+                fallbackComparator = activeSongComparator
+            )
         }
     }
 
@@ -326,54 +342,60 @@ data class LibraryUiState(
             ?: map["$title - $artist"]
     }
 
-    val filteredAlbums: List<Album> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val base = if (searchQuery.isBlank()) {
-            albums
-        } else {
-            albums.filter {
-                it.title.contains(searchQuery, ignoreCase = true) ||
-                it.artist.contains(searchQuery, ignoreCase = true)
-            }
-        }
+    private val activeAlbumComparator: Comparator<Album> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         when (albumSortOption) {
-            AlbumSortOption.TITLE_ASC -> base.sortedBy { it.title.lowercase() }
-            AlbumSortOption.TITLE_DESC -> base.sortedByDescending { it.title.lowercase() }
-            AlbumSortOption.ARTIST_ASC -> base.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
-            AlbumSortOption.ARTIST_DESC -> base.sortedWith(compareByDescending<Album> { it.artist.lowercase() }.thenBy { it.title.lowercase() })
-            AlbumSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<Album> { it.year ?: 0 }.thenBy { it.title.lowercase() })
-            AlbumSortOption.YEAR_ASC -> base.sortedWith(compareBy<Album> { it.year ?: 9999 }.thenBy { it.title.lowercase() })
-            AlbumSortOption.TRACK_COUNT_DESC -> base.sortedByDescending { it.trackCount }
-            AlbumSortOption.TRACK_COUNT_ASC -> base.sortedBy { it.trackCount }
+            AlbumSortOption.TITLE_ASC -> compareBy { it.title.lowercase() }
+            AlbumSortOption.TITLE_DESC -> compareByDescending { it.title.lowercase() }
+            AlbumSortOption.ARTIST_ASC -> compareBy({ it.artist.lowercase() }, { it.title.lowercase() })
+            AlbumSortOption.ARTIST_DESC -> compareByDescending<Album> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
+            AlbumSortOption.YEAR_DESC -> compareByDescending<Album> { it.year ?: 0 }.thenBy { it.title.lowercase() }
+            AlbumSortOption.YEAR_ASC -> compareBy<Album> { it.year ?: 9999 }.thenBy { it.title.lowercase() }
+            AlbumSortOption.TRACK_COUNT_DESC -> compareByDescending { it.trackCount }
+            AlbumSortOption.TRACK_COUNT_ASC -> compareBy { it.trackCount }
+        }
+    }
+
+    val filteredAlbums: List<Album> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (searchQuery.isBlank()) {
+            albums.sortedWith(activeAlbumComparator)
+        } else {
+            LibrarySearchRanker.rankAlbums(albums, searchQuery, activeAlbumComparator)
+        }
+    }
+
+    private val activeArtistComparator: Comparator<Artist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        when (artistSortOption) {
+            ArtistSortOption.NAME_ASC -> compareBy { it.name.lowercase() }
+            ArtistSortOption.NAME_DESC -> compareByDescending { it.name.lowercase() }
+            ArtistSortOption.TRACK_COUNT_DESC -> compareByDescending { it.trackCount }
+            ArtistSortOption.TRACK_COUNT_ASC -> compareBy { it.trackCount }
+            ArtistSortOption.ALBUM_COUNT_DESC -> compareByDescending { it.albumCount }
+            ArtistSortOption.ALBUM_COUNT_ASC -> compareBy { it.albumCount }
         }
     }
 
     val filteredArtists: List<Artist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val base = if (searchQuery.isBlank()) {
-            artists
+        if (searchQuery.isBlank()) {
+            artists.sortedWith(activeArtistComparator)
         } else {
-            artists.filter { it.name.contains(searchQuery, ignoreCase = true) }
+            LibrarySearchRanker.rankArtists(artists, searchQuery, activeArtistComparator)
         }
-        when (artistSortOption) {
-            ArtistSortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
-            ArtistSortOption.NAME_DESC -> base.sortedByDescending { it.name.lowercase() }
-            ArtistSortOption.TRACK_COUNT_DESC -> base.sortedByDescending { it.trackCount }
-            ArtistSortOption.TRACK_COUNT_ASC -> base.sortedBy { it.trackCount }
-            ArtistSortOption.ALBUM_COUNT_DESC -> base.sortedByDescending { it.albumCount }
-            ArtistSortOption.ALBUM_COUNT_ASC -> base.sortedBy { it.albumCount }
+    }
+
+    private val activePlaylistComparator: Comparator<Playlist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        when (playlistSortOption) {
+            PlaylistSortOption.NAME_ASC -> compareBy { it.name.lowercase() }
+            PlaylistSortOption.NAME_DESC -> compareByDescending { it.name.lowercase() }
+            PlaylistSortOption.TRACK_COUNT_DESC -> compareByDescending { it.trackIds.size }
+            PlaylistSortOption.TRACK_COUNT_ASC -> compareBy { it.trackIds.size }
         }
     }
 
     val filteredPlaylists: List<Playlist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val base = if (searchQuery.isBlank()) {
-            playlists
+        if (searchQuery.isBlank()) {
+            playlists.sortedWith(activePlaylistComparator)
         } else {
-            playlists.filter { it.name.contains(searchQuery, ignoreCase = true) }
-        }
-        when (playlistSortOption) {
-            PlaylistSortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
-            PlaylistSortOption.NAME_DESC -> base.sortedByDescending { it.name.lowercase() }
-            PlaylistSortOption.TRACK_COUNT_DESC -> base.sortedByDescending { it.trackIds.size }
-            PlaylistSortOption.TRACK_COUNT_ASC -> base.sortedBy { it.trackIds.size }
+            LibrarySearchRanker.rankPlaylists(playlists, searchQuery, activePlaylistComparator)
         }
     }
 
@@ -385,14 +407,19 @@ data class LibraryUiState(
 
     val activeAlbumTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val alb = activeAlbum ?: return@lazy emptyList()
-        tracks.filter { it.album.equals(alb.title, ignoreCase = true) && it.artist.equals(alb.artist, ignoreCase = true) }
-            .sortedWith(compareBy({ it.trackNumber ?: 0 }, { it.title.lowercase() }))
+        tracks.filter {
+            it.album.equals(alb.title, ignoreCase = true) &&
+                (MediaStoreAudioRepository.resolveAlbumArtistName(it, artistSplitSnapshot).equals(alb.artist, ignoreCase = true) ||
+                    it.artist.equals(alb.artist, ignoreCase = true))
+        }.sortedWith(compareBy({ it.trackNumber ?: 0 }, { it.title.lowercase() }))
     }
 
     val activeArtistTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val art = activeArtist ?: return@lazy emptyList()
-        tracks.filter { it.artist.equals(art.name, ignoreCase = true) }
-            .sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber ?: 0 }, { it.title.lowercase() }))
+        tracks.filter { track ->
+            MediaStoreAudioRepository.resolveArtistsForTrack(track, artistSplitSnapshot)
+                .any { it.equals(art.name, ignoreCase = true) }
+        }.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber ?: 0 }, { it.title.lowercase() }))
     }
 }
 
@@ -401,6 +428,7 @@ class LibraryViewModel(
     private val playlistRepository: PlaylistRepository? = null,
     private val artistImageRepository: com.secondjb.prism.core.data.ArtistImageRepository? = null,
     private val preferencesRepository: com.secondjb.prism.core.data.PrismPreferencesRepository? = null,
+    private val artistSplitRepository: ArtistSplitRepository? = null,
     initialFilterChip: LibraryFilterChip = LibraryFilterChip.ALL_SONGS,
     preferInitialFilterChip: Boolean = false
 ) : ViewModel() {
@@ -437,7 +465,8 @@ class LibraryViewModel(
                 artistSortOption = artistSort,
                 playlistSortOption = playlistSort,
                 allSongsQuickAction = quickAction,
-                pcTrackOrderList = pcOrder
+                pcTrackOrderList = pcOrder,
+                artistSplitSnapshot = artistSplitRepository?.snapshot?.value ?: ArtistSplitSnapshot()
             )
         }
     )
@@ -445,6 +474,37 @@ class LibraryViewModel(
 
     init {
         loadLibrary()
+        artistSplitRepository?.let { splitRepo ->
+            viewModelScope.launch {
+                splitRepo.snapshot.collect { snap ->
+                    val currTracks = _uiState.value.tracks
+                    if (currTracks.isEmpty()) {
+                        _uiState.update { it.copy(artistSplitSnapshot = snap) }
+                    } else {
+                        val (rebuiltAlbums, rebuiltArtists) = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                            val existingArtMap = _uiState.value.artists.associate { it.name.lowercase() to it.artworkUri }
+                            val albs = MediaStoreAudioRepository.buildAlbumsFromTracks(currTracks, snap)
+                            val arts = MediaStoreAudioRepository.buildArtistsFromTracks(currTracks, snap).map { a ->
+                                val existingArt = existingArtMap[a.name.lowercase()]
+                                if (existingArt != null) a.copy(artworkUri = existingArt) else a
+                            }
+                            albs to arts
+                        }
+                        _uiState.update { curr ->
+                            val updatedActiveArtist = curr.activeArtist?.let { act ->
+                                rebuiltArtists.firstOrNull { it.name.equals(act.name, ignoreCase = true) } ?: act
+                            }
+                            curr.copy(
+                                artistSplitSnapshot = snap,
+                                albums = rebuiltAlbums,
+                                artists = rebuiltArtists,
+                                activeArtist = updatedActiveArtist
+                            )
+                        }
+                    }
+                }
+            }
+        }
         playlistRepository?.let { plRepo ->
             viewModelScope.launch {
                 plRepo.playlists.collect { plList ->
@@ -493,7 +553,41 @@ class LibraryViewModel(
                 nextState.filteredArtists
             }
             _uiState.value = nextState
+
+            // Background lookup for unknown comma-containing artist names via iTunes / MusicBrainz
+            artistSplitRepository?.let { splitRepo ->
+                val protected = splitRepo.getProtectedArtists()
+                val candidates = tracks.mapNotNull { track ->
+                    if (ArtistNameParser.isCandidateForSingleArtistLookup(track.artist, track.artists, protected)) {
+                        track.artist
+                    } else {
+                        null
+                    }
+                }
+                if (candidates.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        splitRepo.resolveUnknownCommaArtists(candidates)
+                    }
+                }
+            }
         }
+    }
+
+    fun saveArtistSplitOverride(
+        track: Track,
+        artists: List<String>,
+        applyToAllWithSameRawArtist: Boolean
+    ) {
+        val repo = artistSplitRepository ?: return
+        if (applyToAllWithSameRawArtist) {
+            repo.setArtistStringOverride(track.artist, artists)
+        } else {
+            repo.setTrackOverride(track.id, artists)
+        }
+    }
+
+    fun clearArtistSplitOverride(track: Track) {
+        artistSplitRepository?.clearOverride(track.id, track.artist)
     }
 
     private var hasResolvedArtistArt = false

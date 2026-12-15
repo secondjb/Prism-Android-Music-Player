@@ -122,6 +122,9 @@ class ListeningStatsRepository(context: Context) {
     private val _statsUpdateTrigger = MutableStateFlow(0L)
     val statsUpdateTrigger: StateFlow<Long> = _statsUpdateTrigger.asStateFlow()
 
+    private val _localEventLoggedTrigger = MutableStateFlow(0L)
+    val localEventLoggedTrigger: StateFlow<Long> = _localEventLoggedTrigger.asStateFlow()
+
     suspend fun logListeningEvent(
         track: Track,
         durationMs: Long
@@ -137,7 +140,9 @@ class ListeningStatsRepository(context: Context) {
                 put("played_at", isoFormatter.format(Instant.now().atOffset(ZoneOffset.UTC)))
             }
             db.insert("listening_events", null, values)
-            _statsUpdateTrigger.value = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            _statsUpdateTrigger.value = now
+            _localEventLoggedTrigger.value = now
         } catch (e: Exception) {
             e.printStackTrace()
         }

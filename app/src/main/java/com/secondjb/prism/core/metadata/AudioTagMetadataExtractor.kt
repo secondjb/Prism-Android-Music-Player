@@ -25,9 +25,17 @@ data class ReplayGainTags(
         get() = trackGainDb == null && trackPeak == null && albumGainDb == null && albumPeak == null
 }
 
+data class ExtractedLibraryMetadata(
+    val artists: List<String> = emptyList(),
+    val albumArtist: String? = null,
+    val lyrics: String? = null
+)
+
 private data class ExtractedTagMetadata(
     val lyrics: String? = null,
-    val replayGain: ReplayGainTags = ReplayGainTags()
+    val replayGain: ReplayGainTags = ReplayGainTags(),
+    val artists: List<String> = emptyList(),
+    val albumArtist: String? = null
 )
 
 private class ReplayGainAccumulator {
@@ -184,6 +192,44 @@ object AudioTagMetadataExtractor {
     }
 
     /**
+     * Extracts multi-value artist tags, album artist, and embedded/sidecar lyrics in a single pass.
+     */
+    fun extractLibraryMetadata(file: File): ExtractedLibraryMetadata {
+        if (!file.exists() || !file.canRead()) return ExtractedLibraryMetadata()
+        val sidecar = findSidecarLyrics(file)
+        val embedded = try {
+            RandomAccessFile(file, "r").use { raf ->
+                extractMetadataFromChannel(raf.channel, includeApeFallback = false)
+            }
+        } catch (_: Exception) {
+            try {
+                file.inputStream().use { stream ->
+                    extractMetadataFromStream(stream)
+                }
+            } catch (_: Exception) {
+                ExtractedTagMetadata()
+            }
+        }
+        return ExtractedLibraryMetadata(
+            artists = embedded.artists,
+            albumArtist = embedded.albumArtist,
+            lyrics = sidecar?.takeIf { it.isNotBlank() } ?: embedded.lyrics
+        )
+    }
+
+    /**
+     * Extracts multi-value artist tags, album artist, and embedded lyrics from an [InputStream].
+     */
+    fun extractLibraryMetadataFromStream(stream: InputStream): ExtractedLibraryMetadata {
+        val meta = extractMetadataFromStream(stream)
+        return ExtractedLibraryMetadata(
+            artists = meta.artists,
+            albumArtist = meta.albumArtist,
+            lyrics = meta.lyrics
+        )
+    }
+
+    /**
      * Extracts embedded lyrics from an audio file on disk, checking sidecar first then embedded tags.
      */
     fun extractLyrics(file: File): String? {
@@ -255,7 +301,10 @@ object AudioTagMetadataExtractor {
         return tags.takeIf { !it.isEmpty }
     }
 
-    private fun extractMetadataFromChannel(channel: FileChannel): ExtractedTagMetadata {
+    private fun extractMetadataFromChannel(
+        channel: FileChannel,
+        includeApeFallback: Boolean = true
+    ): ExtractedTagMetadata {
         val size = try {
             channel.size()
         } catch (_: Exception) {
@@ -292,7 +341,7 @@ object AudioTagMetadataExtractor {
             else -> ExtractedTagMetadata()
         }
 
-        if (!meta.replayGain.isEmpty) {
+        if (!includeApeFallback || !meta.replayGain.isEmpty) {
             return meta
         }
 
@@ -448,6 +497,9 @@ object AudioTagMetadataExtractor {
         var bestLyrics: String? = null
         var bestScore = 0
         val rg = ReplayGainAccumulator()
+        val artistValues = mutableListOf<String>()
+        val explicitArtistsValues = mutableListOf<String>()
+        var albumArtist: String? = null
 
         val buffer = ByteBuffer.wrap(data, startOffset, data.size - startOffset)
             .order(ByteOrder.LITTLE_ENDIAN)
@@ -476,6 +528,16 @@ object AudioTagMetadataExtractor {
 
                 rg.acceptTag(key, value, isOpus = isOpus)
 
+                if (value.isNotBlank()) {
+                    when (key) {
+                        "ARTIST" -> artistValues.add(value)
+                        "ARTISTS" -> explicitArtistsValues.add(value)
+                        "ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST" -> {
+                            if (albumArtist == null) albumArtist = value
+                        }
+                    }
+                }
+
                 val score = when (key) {
                     "SYNCEDLYRICS" -> 10
                     "LYRICS" -> 8
@@ -490,7 +552,19 @@ object AudioTagMetadataExtractor {
             }
         }
 
-        return ExtractedTagMetadata(lyrics = bestLyrics, replayGain = rg.build())
+        val resolvedArtists = when {
+            explicitArtistsValues.size > 1 -> explicitArtistsValues
+            artistValues.size > 1 -> artistValues
+            explicitArtistsValues.isNotEmpty() -> explicitArtistsValues
+            else -> artistValues
+        }
+
+        return ExtractedTagMetadata(
+            lyrics = bestLyrics,
+            replayGain = rg.build(),
+            artists = resolvedArtists,
+            albumArtist = albumArtist
+        )
     }
 
     // =========================================================================
@@ -546,6 +620,9 @@ object AudioTagMetadataExtractor {
         var bestLyrics: String? = null
         var bestScore = 0
         val rg = ReplayGainAccumulator()
+        val tpe1Artists = mutableListOf<String>()
+        val txxxArtists = mutableListOf<String>()
+        var albumArtist: String? = null
 
         while (offset + 10 <= totalRead) {
             if (tagData[offset] == 0.toByte()) break // padding reached
@@ -596,6 +673,17 @@ object AudioTagMetadataExtractor {
                         bestLyrics = lyrics
                     }
                 }
+                "TPE1" -> {
+                    tpe1Artists.addAll(parseId3TextFrameValues(payloadData, payloadOffset, payloadSize))
+                }
+                "TPE2" -> {
+                    if (albumArtist == null) {
+                        val vals = parseId3TextFrameValues(payloadData, payloadOffset, payloadSize)
+                        if (vals.isNotEmpty()) {
+                            albumArtist = vals.joinToString(", ")
+                        }
+                    }
+                }
                 "TXXX" -> {
                     val (desc, text) = parseTxxxFrame(payloadData, payloadOffset, payloadSize)
                     if (!desc.isNullOrBlank() && !text.isNullOrBlank()) {
@@ -606,6 +694,10 @@ object AudioTagMetadataExtractor {
                                 bestScore = 7
                                 bestLyrics = text
                             }
+                        } else if (desc.equals("ARTISTS", ignoreCase = true)) {
+                            txxxArtists.addAll(parseTxxxMultiValues(payloadData, payloadOffset, payloadSize))
+                        } else if ((desc.equals("ALBUMARTIST", ignoreCase = true) || desc.equals("ALBUM ARTIST", ignoreCase = true)) && albumArtist == null) {
+                            albumArtist = text
                         }
                         rg.acceptTag(desc, text)
                     }
@@ -619,7 +711,19 @@ object AudioTagMetadataExtractor {
             offset += frameSize
         }
 
-        return ExtractedTagMetadata(lyrics = bestLyrics, replayGain = rg.build())
+        val resolvedArtists = when {
+            txxxArtists.size > 1 -> txxxArtists
+            tpe1Artists.size > 1 -> tpe1Artists
+            txxxArtists.isNotEmpty() -> txxxArtists
+            else -> tpe1Artists
+        }
+
+        return ExtractedTagMetadata(
+            lyrics = bestLyrics,
+            replayGain = rg.build(),
+            artists = resolvedArtists,
+            albumArtist = albumArtist
+        )
     }
 
     private fun extractRiffWavId3FromChannel(channel: FileChannel, fileSize: Long): ExtractedTagMetadata {
@@ -733,6 +837,38 @@ object AudioTagMetadataExtractor {
             }
         }
         return sb.toString().takeIf { it.isNotBlank() }
+    }
+
+    private fun parseId3TextFrameValues(data: ByteArray, offset: Int, size: Int): List<String> {
+        if (size < 2) return emptyList()
+        val encodingByte = data[offset].toInt() and 0xFF
+        val charset = getCharset(encodingByte)
+        val raw = try {
+            String(data, offset + 1, size - 1, charset)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return raw.split('\u0000')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+    }
+
+    private fun parseTxxxMultiValues(data: ByteArray, offset: Int, size: Int): List<String> {
+        if (size < 2) return emptyList()
+        val encodingByte = data[offset].toInt() and 0xFF
+        val charset = getCharset(encodingByte)
+        val cursor = offset + 1
+        val descEnd = skipTerminatedString(data, cursor, offset + size, encodingByte)
+        val textLen = (offset + size) - descEnd
+        if (textLen <= 0) return emptyList()
+        val raw = try {
+            String(data, descEnd, textLen, charset)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return raw.split('\u0000')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
     }
 
     private fun parseTxxxFrame(data: ByteArray, offset: Int, size: Int): Pair<String?, String?> {
@@ -995,6 +1131,9 @@ object AudioTagMetadataExtractor {
     private fun parseMp4IlstBytes(data: ByteArray, start: Int, end: Int): ExtractedTagMetadata {
         var lyrics: String? = null
         val rg = ReplayGainAccumulator()
+        val artistValues = mutableListOf<String>()
+        val freeformArtists = mutableListOf<String>()
+        var albumArtist: String? = null
         var pos = start
 
         while (pos + 8 <= end) {
@@ -1006,16 +1145,22 @@ object AudioTagMetadataExtractor {
                 data[pos + 5] == 'l'.code.toByte() &&
                 data[pos + 6] == 'y'.code.toByte() &&
                 data[pos + 7] == 'r'.code.toByte()
+            val isArtistAtom = data[pos + 4] == 0xA9.toByte() &&
+                data[pos + 5] == 'A'.code.toByte() &&
+                data[pos + 6] == 'R'.code.toByte() &&
+                data[pos + 7] == 'T'.code.toByte()
             val type = String(data, pos + 4, 4, StandardCharsets.ISO_8859_1)
 
             if (isLyricsAtom) {
-                val dataBox = findMp4BoxInBytes(data, contentStart, boxEnd, "data")
-                if (dataBox != null && dataBox.first + 8 <= dataBox.second) {
-                    val textStart = dataBox.first + 8
-                    val textLen = dataBox.second - textStart
-                    if (textLen > 0) {
-                        lyrics = String(data, textStart, textLen, StandardCharsets.UTF_8).trim()
-                    }
+                val values = parseMp4DataBoxStrings(data, contentStart, boxEnd)
+                if (values.isNotEmpty()) {
+                    lyrics = values.first()
+                }
+            } else if (isArtistAtom) {
+                artistValues.addAll(parseMp4DataBoxStrings(data, contentStart, boxEnd))
+            } else if (type == "aART") {
+                if (albumArtist == null) {
+                    albumArtist = parseMp4DataBoxStrings(data, contentStart, boxEnd).firstOrNull()
                 }
             } else if (type == "----") {
                 val nameBox = findMp4BoxInBytes(data, contentStart, boxEnd, "name")
@@ -1030,20 +1175,58 @@ object AudioTagMetadataExtractor {
                         nameBox.second - (nameBox.first + 4),
                         StandardCharsets.UTF_8
                     ).trim()
-                    val valueStr = String(
-                        data,
-                        dataBox.first + 8,
-                        dataBox.second - (dataBox.first + 8),
-                        StandardCharsets.UTF_8
-                    ).trim()
-                    rg.acceptTag(nameStr, valueStr)
+                    val allDataValues = parseMp4DataBoxStrings(data, contentStart, boxEnd)
+                    val valueStr = allDataValues.firstOrNull().orEmpty()
+                    if (valueStr.isNotEmpty()) {
+                        if (nameStr.equals("ARTISTS", ignoreCase = true)) {
+                            freeformArtists.addAll(allDataValues.flatMap { it.split('\u0000') }.map { it.trim() }.filter { it.isNotEmpty() })
+                        } else if ((nameStr.equals("ALBUMARTIST", ignoreCase = true) || nameStr.equals("ALBUM ARTIST", ignoreCase = true)) && albumArtist == null) {
+                            albumArtist = valueStr
+                        }
+                        rg.acceptTag(nameStr, valueStr)
+                    }
                 }
             }
 
             pos = boxEnd
         }
 
-        return ExtractedTagMetadata(lyrics = lyrics, replayGain = rg.build())
+        val resolvedArtists = when {
+            freeformArtists.size > 1 -> freeformArtists
+            artistValues.size > 1 -> artistValues
+            freeformArtists.isNotEmpty() -> freeformArtists
+            else -> artistValues
+        }
+
+        return ExtractedTagMetadata(
+            lyrics = lyrics,
+            replayGain = rg.build(),
+            artists = resolvedArtists,
+            albumArtist = albumArtist
+        )
+    }
+
+    private fun parseMp4DataBoxStrings(data: ByteArray, start: Int, end: Int): List<String> {
+        val values = mutableListOf<String>()
+        var pos = start
+        while (pos + 8 <= end) {
+            val size32 = decodeBigEndianUInt(data, pos)
+            if (size32 < 8L || pos + size32 > end) break
+            val boxEnd = (pos + size32).toInt()
+            val type = String(data, pos + 4, 4, StandardCharsets.ISO_8859_1)
+            if (type == "data" && pos + 16 <= boxEnd) {
+                val typeIndicator = data[pos + 11].toInt() and 0xFF
+                val charset = if (typeIndicator == 2) StandardCharsets.UTF_16BE else StandardCharsets.UTF_8
+                val textStart = pos + 16
+                val textLen = boxEnd - textStart
+                if (textLen > 0) {
+                    val str = String(data, textStart, textLen, charset).trim().trim('\u0000')
+                    if (str.isNotEmpty()) values.add(str)
+                }
+            }
+            pos = boxEnd
+        }
+        return values
     }
 
     private fun findMp4BoxInBytes(data: ByteArray, start: Int, end: Int, targetType: String): Pair<Int, Int>? {

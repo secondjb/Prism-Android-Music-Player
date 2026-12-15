@@ -14,6 +14,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.secondjb.prism.domain.model.Track
 import java.io.File
+import java.util.UUID
 
 @Serializable
 data class PairedDevice(
@@ -23,7 +24,8 @@ data class PairedDevice(
     val port: Int,
     val token: String,
     val isFamilyMember: Boolean = false,
-    val lastConnectedTimeMs: Long = System.currentTimeMillis()
+    val lastConnectedTimeMs: Long = System.currentTimeMillis(),
+    val deviceId: String? = null
 )
 
 @Serializable
@@ -102,6 +104,7 @@ data class PrismPreferences(
     val autoSyncStats: Boolean = true,
     val preventDoubleCounting: Boolean = true,
     val isStatsCollectionEnabled: Boolean = true,
+    val statsOnlySync: Boolean = false,
     val isDeviceFamilyEnabled: Boolean = false,
     val simultaneousConflictMode: String = "DESYNC", // "DESYNC", "REMOTE", "LOCAL"
 
@@ -153,6 +156,7 @@ class PrismPreferencesRepository internal constructor(
             autoSyncStats = prefs.getBoolean(KEY_AUTO_SYNC_STATS, true),
             preventDoubleCounting = prefs.getBoolean(KEY_PREVENT_DOUBLE_COUNTING, true),
             isStatsCollectionEnabled = prefs.getBoolean(KEY_STATS_COLLECTION_ENABLED, true),
+            statsOnlySync = prefs.getBoolean(KEY_STATS_ONLY_SYNC, false),
             isDeviceFamilyEnabled = prefs.getBoolean(KEY_DEVICE_FAMILY_ENABLED, false),
             simultaneousConflictMode = prefs.getString(KEY_SIMULTANEOUS_CONFLICT_MODE, "DESYNC") ?: "DESYNC",
             checkUpdatesOnStartup = prefs.getBoolean(KEY_CHECK_UPDATES_ON_STARTUP, true),
@@ -317,12 +321,28 @@ class PrismPreferencesRepository internal constructor(
     }
 
     fun savePairedDevice(device: PairedDevice) {
-        val current = _pairedDevices.value.filterNot {
-            (device.token.isNotBlank() && it.token == device.token) ||
-            (device.id.isNotBlank() && it.id == device.id) ||
-            (it.host == device.host && it.port == device.port)
+        val stableDeviceId = device.deviceId?.takeIf { it.isNotBlank() }
+        val normalized = if (stableDeviceId != null) {
+            device.copy(id = stableDeviceId, deviceId = stableDeviceId)
+        } else {
+            device
+        }
+
+        val current = _pairedDevices.value.filterNot { existing ->
+            val existingStableId = existing.deviceId?.takeIf { it.isNotBlank() }
+            val matchesStableId = stableDeviceId != null && (
+                existingStableId == stableDeviceId || existing.id == stableDeviceId
+            )
+            val matchesToken = normalized.token.isNotBlank() && existing.token == normalized.token
+            val matchesLegacyId = normalized.id.isNotBlank() && (
+                existing.id == normalized.id || existingStableId == normalized.id
+            )
+            val matchesHostPort = existing.host == normalized.host && existing.port == normalized.port && (
+                stableDeviceId == null || existingStableId == null || existingStableId == stableDeviceId
+            )
+            matchesStableId || matchesToken || matchesLegacyId || matchesHostPort
         }.toMutableList()
-        current.add(0, device) // most recent at top
+        current.add(0, normalized) // most recent at top
         val serialized = json.encodeToString(current)
         prefs.edit().putString(KEY_PAIRED_DEVICES, serialized).apply()
         _pairedDevices.value = current
@@ -330,7 +350,10 @@ class PrismPreferencesRepository internal constructor(
 
     fun removePairedDevice(deviceIdOrHost: String) {
         val updated = _pairedDevices.value.filter {
-            it.id != deviceIdOrHost && it.host != deviceIdOrHost && it.token != deviceIdOrHost
+            it.id != deviceIdOrHost &&
+                it.deviceId != deviceIdOrHost &&
+                it.host != deviceIdOrHost &&
+                it.token != deviceIdOrHost
         }
         val serialized = json.encodeToString(updated)
         prefs.edit().putString(KEY_PAIRED_DEVICES, serialized).apply()
@@ -383,6 +406,28 @@ class PrismPreferencesRepository internal constructor(
     fun setStatsCollectionEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_STATS_COLLECTION_ENABLED, enabled).apply()
         _preferences.value = _preferences.value.copy(isStatsCollectionEnabled = enabled)
+    }
+
+    fun setStatsOnlySync(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STATS_ONLY_SYNC, enabled).apply()
+        _preferences.value = _preferences.value.copy(statsOnlySync = enabled)
+    }
+
+    @Volatile
+    private var cachedLocalDeviceId: String? = null
+
+    @Synchronized
+    fun getOrCreateLocalDeviceId(): String {
+        cachedLocalDeviceId?.let { return it }
+        val existing = prefs.getString(KEY_LOCAL_DEVICE_ID, null)?.trim()
+        if (!existing.isNullOrBlank()) {
+            cachedLocalDeviceId = existing
+            return existing
+        }
+        val generated = UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_LOCAL_DEVICE_ID, generated).apply()
+        cachedLocalDeviceId = generated
+        return generated
     }
 
     fun setLyricsRomanizationMode(mode: String) {
@@ -507,6 +552,8 @@ class PrismPreferencesRepository internal constructor(
         private const val KEY_AUTO_SYNC_STATS = "key_auto_sync_stats"
         private const val KEY_PREVENT_DOUBLE_COUNTING = "key_prevent_double_counting"
         private const val KEY_STATS_COLLECTION_ENABLED = "key_stats_collection_enabled"
+        private const val KEY_STATS_ONLY_SYNC = "key_stats_only_sync"
+        private const val KEY_LOCAL_DEVICE_ID = "key_local_device_id"
         private const val KEY_DEVICE_FAMILY_ENABLED = "key_device_family_enabled"
         private const val KEY_SIMULTANEOUS_CONFLICT_MODE = "key_simultaneous_conflict_mode"
         private const val KEY_PERSISTED_QUEUE = "key_persisted_queue"
