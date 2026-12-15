@@ -188,7 +188,9 @@ class MainActivity : ComponentActivity() {
 									userQueue = matchedUserQueue,
 									positionMs = remoteState.positionMs,
 									isPlaying = remoteState.isPlaying,
-									loadToPlayer = isLocalOut
+									loadToPlayer = isLocalOut,
+									remoteIsShuffled = remoteState.isShuffled,
+									remoteRepeatMode = remoteState.repeatMode
 								)
 							}
 						}
@@ -254,11 +256,15 @@ class MainActivity : ComponentActivity() {
 							val remotePos = syncViewModel.remotePositionMsFlow.value.takeIf { it > 0L } ?: lastRemote.positionMs
 							val matchedTrack = syncViewModel.findLocalMatch(lastRemote.currentTrack) ?: lastRemote.currentTrack
 							val matchedQueue = lastRemote.queue.map { syncViewModel.findLocalMatch(it) ?: it }
+							val matchedUserQueue = lastRemote.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
 							playbackEngine.handoffFromRemote(
 								track = matchedTrack,
 								queue = if (matchedQueue.isNotEmpty()) matchedQueue else listOf(matchedTrack),
 								positionMs = remotePos,
-								isPlaying = lastRemote.isPlaying
+								isPlaying = lastRemote.isPlaying,
+								userQueue = matchedUserQueue,
+								remoteIsShuffled = lastRemote.isShuffled,
+								remoteRepeatMode = lastRemote.repeatMode
 							)
 						}
 					}
@@ -359,11 +365,15 @@ class MainActivity : ComponentActivity() {
 				if (!isSameTrack) {
 					val match = syncViewModel.findLocalMatch(remoteTrack) ?: remoteTrack
 					val matchedQueue = remote.queue.map { syncViewModel.findLocalMatch(it) ?: it }
+					val matchedUserQueue = remote.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
 					playbackEngine.handoffFromRemote(
 						track = match,
 						queue = if (matchedQueue.isNotEmpty()) matchedQueue else listOf(match),
 						positionMs = remote.positionMs,
-						isPlaying = remote.isPlaying
+						isPlaying = remote.isPlaying,
+						userQueue = matchedUserQueue,
+						remoteIsShuffled = remote.isShuffled,
+						remoteRepeatMode = remote.repeatMode
 					)
 				} else {
 					if (remote.isPlaying && !localState.isPlaying) {
@@ -410,6 +420,44 @@ class MainActivity : ComponentActivity() {
 				if (localActive || !isDesktopConnected) {
 					playbackEngine.restoreLocalOutput()
 					playbackEngine.playTrack(track, queue, activePlaylistId)
+				}
+			}
+
+			val handleShuffleAll: (List<Track>) -> Unit = { tracks ->
+				if (tracks.isNotEmpty()) {
+					val activePlaylistId = libraryViewModel.uiState.value.activePlaylist?.id
+					val desktopActive = isDesktopConnected && isDesktopOutputEnabled
+					val localActive = isLocalOutputEnabled
+
+					val queueToSync: List<Track>
+					val firstTrack: Track
+					if (localActive || !isDesktopConnected) {
+						playbackEngine.restoreLocalOutput()
+						playbackEngine.shufflePlay(tracks, activePlaylistId)
+						val st = playbackEngine.playbackState.value
+						queueToSync = st.queue.ifEmpty { tracks }
+						firstTrack = st.currentTrack ?: queueToSync.first()
+					} else {
+						queueToSync = tracks.shuffled()
+						firstTrack = queueToSync.first()
+					}
+
+					if (isDesktopConnected) {
+						val filename = (firstTrack.filePath ?: firstTrack.uri).substringAfterLast('/').substringAfterLast('\\')
+						val queueFns = queueToSync.take(500).map {
+							(it.filePath ?: it.uri).substringAfterLast('/').substringAfterLast('\\')
+						}
+						syncViewModel.sendPlayTrackCommand(
+							trackTitle = firstTrack.title,
+							trackArtist = firstTrack.artist,
+							trackFilename = filename,
+							trackUri = firstTrack.uri,
+							queueFilenames = queueFns
+						)
+						if (!desktopActive) {
+							syncViewModel.sendRemoteCommand(CommandAction.PAUSE)
+						}
+					}
 				}
 			}
 
@@ -549,11 +597,15 @@ class MainActivity : ComponentActivity() {
 					if (remote != null && remoteTrack != null) {
 						val localMatch = syncViewModel.findLocalMatch(remoteTrack) ?: remoteTrack
 						val matchedQueue = remote.queue.map { syncViewModel.findLocalMatch(it) ?: it }.ifEmpty { listOf(localMatch) }
+						val matchedUserQueue = remote.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
 						playbackEngine.handoffFromRemote(
 							track = localMatch,
 							queue = matchedQueue,
 							positionMs = syncViewModel.remotePositionMsFlow.value,
-							isPlaying = remote.isPlaying
+							isPlaying = remote.isPlaying,
+							userQueue = matchedUserQueue,
+							remoteIsShuffled = remote.isShuffled,
+							remoteRepeatMode = remote.repeatMode
 						)
 					}
 				}
@@ -572,11 +624,15 @@ class MainActivity : ComponentActivity() {
 					if (remote != null && remoteTrack != null) {
 						val localMatch = syncViewModel.findLocalMatch(remoteTrack) ?: remoteTrack
 						val matchedQueue = remote.queue.map { syncViewModel.findLocalMatch(it) ?: it }.ifEmpty { listOf(localMatch) }
+						val matchedUserQueue = remote.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
 						playbackEngine.handoffFromRemote(
 							track = localMatch,
 							queue = matchedQueue,
 							positionMs = syncViewModel.remotePositionMsFlow.value,
-							isPlaying = remote.isPlaying
+							isPlaying = remote.isPlaying,
+							userQueue = matchedUserQueue,
+							remoteIsShuffled = remote.isShuffled,
+							remoteRepeatMode = remote.repeatMode
 						)
 						if (!syncViewModel.isDesktopOutputEnabled.value) {
 							syncViewModel.sendRemoteCommand(CommandAction.PAUSE)
@@ -763,8 +819,7 @@ class MainActivity : ComponentActivity() {
 						onSkipPrevious = handleSkipPrevious,
 						onShuffleAll = {
 							val tracks = libraryViewModel.uiState.value.tracks.ifEmpty { DemoDataProvider.demoTracks }
-							val shuffled = tracks.shuffled()
-							handlePlayTrack(shuffled.first(), shuffled)
+							handleShuffleAll(tracks)
 						},
 						onExpandNowPlaying = {
 							isNowPlayingExpanded = true
@@ -977,11 +1032,15 @@ class MainActivity : ComponentActivity() {
 								if (currentRemote?.currentTrack != null) {
 									val matchedTrack = syncViewModel.findLocalMatch(currentRemote.currentTrack) ?: currentRemote.currentTrack
 									val matchedQueue = currentRemote.queue.map { syncViewModel.findLocalMatch(it) ?: it }
+									val matchedUserQueue = currentRemote.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
 									playbackEngine.handoffFromRemote(
 										track = matchedTrack,
 										queue = if (matchedQueue.isNotEmpty()) matchedQueue else listOf(matchedTrack),
 										positionMs = syncViewModel.remotePositionMsFlow.value,
-										isPlaying = currentRemote.isPlaying
+										isPlaying = currentRemote.isPlaying,
+										userQueue = matchedUserQueue,
+										remoteIsShuffled = currentRemote.isShuffled,
+										remoteRepeatMode = currentRemote.repeatMode
 									)
 								}
 								lastKnownRemoteState = null

@@ -11,10 +11,10 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
@@ -25,6 +25,14 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.secondjb.prism.MainActivity
 import com.secondjb.prism.R
+import com.secondjb.prism.core.data.PrismPreferencesRepository
+import com.secondjb.prism.core.playback.PrismRenderersFactory
+import com.secondjb.prism.core.playback.ReplayGainRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Global bridge coordinating Android System Media Notification / Lock Screen controls
@@ -64,8 +72,10 @@ class PrismPlaybackService : MediaSessionService() {
         private const val TAG = "PrismPlaybackService"
     }
 
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
+    private var replayGainRenderersFactory: PrismRenderersFactory? = null
     private var audioManager: AudioManager? = null
     private var focusRequest: android.media.AudioFocusRequest? = null
     private var focusListener: AudioManager.OnAudioFocusChangeListener? = null
@@ -87,11 +97,17 @@ class PrismPlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
+        // Ensure ReplayGain mode is initialized even if playback service is started before UI/engine
+        val initialReplayGainMode = PrismPreferencesRepository(applicationContext).preferences.value.replayGainMode
+        ReplayGainRegistry.setMode(initialReplayGainMode)
+
         // Enable 32-bit float PCM output for lossless hi-res (24-bit/32-bit) playback without 16-bit truncation,
-        // and tune LoadControl buffers for local/LAN audio to cut RAM footprint on large FLAC/WAV files.
-        val renderersFactory = DefaultRenderersFactory(this)
-            .setEnableAudioFloatOutput(true)
-            .setEnableAudioTrackPlaybackParams(true)
+        // apply ReplayGain PCM scaling ahead of DefaultAudioSink, and tune LoadControl buffers for local/LAN audio.
+        val renderersFactory = PrismRenderersFactory(this).apply {
+            setEnableAudioFloatOutput(true)
+            setEnableAudioTrackPlaybackParams(true)
+        }
+        replayGainRenderersFactory = renderersFactory
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -154,6 +170,24 @@ class PrismPlaybackService : MediaSessionService() {
         }
 
         player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (mediaItem == null) return
+                val trackKey = mediaItem.mediaId.takeIf { it.isNotBlank() }
+                    ?: mediaItem.localConfiguration?.uri?.toString()
+                    ?: return
+                // Fallback initialization if AudioSink hasn't received onProcessedStreamChange yet
+                val sink = replayGainRenderersFactory?.replayGainAudioSink
+                if (sink != null && sink.activeTrackId == null) {
+                    sink.setActiveTrackId(trackKey)
+                }
+                val uri = mediaItem.localConfiguration?.uri ?: return
+                if (ReplayGainRegistry.getCachedTags(trackKey) == null) {
+                    serviceScope.launch {
+                        ReplayGainRegistry.resolveAndCacheByUri(applicationContext, trackKey, uri)
+                    }
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -448,6 +482,8 @@ class PrismPlaybackService : MediaSessionService() {
             mediaSession = null
         }
         exoPlayer = null
+        replayGainRenderersFactory = null
+        serviceScope.cancel()
         super.onDestroy()
     }
 }

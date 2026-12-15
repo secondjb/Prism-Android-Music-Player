@@ -25,7 +25,11 @@ data class Track(
     val year: Int? = null,
     val trackNumber: Int? = null,
     val discNumber: Int? = null,
-    val dateAdded: Long = System.currentTimeMillis()
+    val dateAdded: Long = System.currentTimeMillis(),
+    val replayGainTrackDb: Float? = null,
+    val replayGainTrackPeak: Float? = null,
+    val replayGainAlbumDb: Float? = null,
+    val replayGainAlbumPeak: Float? = null
 ) {
     val durationSecs: Long
         get() = durationMs / 1000

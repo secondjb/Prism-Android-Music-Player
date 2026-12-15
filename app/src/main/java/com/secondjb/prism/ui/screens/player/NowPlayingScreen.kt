@@ -72,10 +72,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.secondjb.prism.core.data.PairedDevice
 import com.secondjb.prism.core.lyrics.PrismLyricsEngine
@@ -274,19 +281,24 @@ fun NowPlayingScreen(
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(
                         text = "PLAYING FROM LIBRARY",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.7f),
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
+                    StableSingleLineTextSlot(
                         text = track.album,
                         style = MaterialTheme.typography.bodySmall,
+                        slotHeightSp = 18.sp,
                         color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        enableMarquee = false
                     )
                 }
 
@@ -314,35 +326,28 @@ fun NowPlayingScreen(
                 )
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // Track Title & Artist
-            Text(
+            // Track Title & Artist in fixed-height slots so CJK/non-Latin font metrics
+            // never shift downstream elements vertically across track transitions.
+            StableSingleLineTextSlot(
                 text = track.title,
                 style = MaterialTheme.typography.headlineMedium,
+                slotHeightSp = 44.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .basicMarquee(iterations = Int.MAX_VALUE)
+                modifier = Modifier.fillMaxWidth(0.92f)
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
+            Spacer(Modifier.height(2.dp))
+            StableSingleLineTextSlot(
                 text = track.artist,
                 style = MaterialTheme.typography.titleMedium,
+                slotHeightSp = 26.sp,
                 color = Color.White.copy(alpha = 0.8f),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth(0.85f)
-                    .basicMarquee(iterations = Int.MAX_VALUE)
+                modifier = Modifier.fillMaxWidth(0.85f)
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
             // Audio Format Badge
             Surface(
@@ -774,4 +779,49 @@ private fun NowPlayingLyricsCardSection(
             .fillMaxWidth()
             .height(420.dp)
     )
+}
+
+/**
+ * Renders a single-line metadata label inside a fixed font-scaled vertical slot so
+ * non-Latin / CJK fallback font metrics cannot alter container height across tracks.
+ */
+@Composable
+private fun StableSingleLineTextSlot(
+    text: String,
+    style: TextStyle,
+    slotHeightSp: TextUnit,
+    color: Color,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null,
+    enableMarquee: Boolean = true
+) {
+    val slotHeight: Dp = with(LocalDensity.current) { slotHeightSp.toDp() }
+    val normalizedStyle = style.copy(
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.Both
+        )
+    )
+    Box(
+        modifier = modifier.height(slotHeight),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = normalizedStyle,
+            fontWeight = fontWeight,
+            color = color,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (enableMarquee) {
+                Modifier
+                    .fillMaxWidth()
+                    .basicMarquee(iterations = Int.MAX_VALUE)
+            } else {
+                Modifier.fillMaxWidth()
+            }
+        )
+    }
 }

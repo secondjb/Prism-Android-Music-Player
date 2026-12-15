@@ -60,17 +60,15 @@ class LocalPlaybackEngine(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
 
-    // Two-tier queue matching Prism Windows desktop logic
-    private var userQueue: MutableList<Track> = mutableListOf()
-    private var contextQueue: MutableList<Track> = mutableListOf()
-    private var originalQueue: MutableList<Track> = mutableListOf()
-    private var currentQueueIndex: Int = -1
-    private var activePlaylistId: String? = null
+    // Two-tier queue & shuffle state machine matching Prism Windows desktop logic
+    private val queueManager = PlaybackQueueManager()
+    val customQueueIds: MutableSet<String>
+        get() = queueManager.customQueueIds
 
-    val customQueueIds = mutableSetOf<String>()
     private var positionTickerJob: Job? = null
     private var persistQueueJob: Job? = null
     private val statsScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val replayGainScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val _positionMsFlow = MutableStateFlow(0L)
     val positionMsFlow: StateFlow<Long> = _positionMsFlow.asStateFlow()
     @Volatile
@@ -121,9 +119,44 @@ class LocalPlaybackEngine(
     private var lyricsPublishJob: Job? = null
 
     init {
+        ReplayGainRegistry.setMode(preferencesRepository?.preferences?.value?.replayGainMode)
         initializeController()
         hydratePersistedQueue()
         observeTrackChangesForLyrics()
+        observeReplayGainPreferences()
+    }
+
+    private fun observeReplayGainPreferences() {
+        val repo = preferencesRepository ?: return
+        scope.launch {
+            repo.preferences
+                .map { it.replayGainMode }
+                .distinctUntilChanged()
+                .collect { mode ->
+                    ReplayGainRegistry.setMode(mode)
+                }
+        }
+    }
+
+    private fun preloadReplayGain(primaryTrack: Track?) {
+        val candidates = buildList {
+            if (primaryTrack != null) add(primaryTrack)
+            queueManager.peekNext()?.let(::add)
+            queueManager.userQueue.take(3).forEach(::add)
+            val ctxStart = (queueManager.currentQueueIndex + 1).coerceAtLeast(0)
+            queueManager.contextQueue.drop(ctxStart).take(3).forEach(::add)
+        }.distinctBy { it.id }
+
+        if (candidates.isEmpty()) return
+        candidates.forEach { ReplayGainRegistry.seedFromTrack(it) }
+        val uncached = candidates.filter { ReplayGainRegistry.getCachedTags(it.id) == null }
+        if (uncached.isNotEmpty()) {
+            replayGainScope.launch {
+                uncached.forEach { track ->
+                    ReplayGainRegistry.resolveAndCache(context, track)
+                }
+            }
+        }
     }
 
     private fun observeTrackChangesForLyrics() {
@@ -257,32 +290,76 @@ class LocalPlaybackEngine(
         }
     }
 
+    private fun parseRepeatMode(raw: String?): RepeatMode {
+        return try {
+            if (raw.isNullOrBlank()) RepeatMode.OFF else RepeatMode.valueOf(raw)
+        } catch (_: Exception) {
+            RepeatMode.OFF
+        }
+    }
+
     private fun hydratePersistedQueue() {
-        val persisted = preferencesRepository?.loadPersistedQueueState() ?: return
-        if (persisted.contextQueue.isNotEmpty() || persisted.userQueue.isNotEmpty()) {
-            userQueue = persisted.userQueue.toMutableList()
-            contextQueue = persisted.contextQueue.toMutableList()
-            originalQueue = persisted.contextQueue.toMutableList()
-            currentQueueIndex = persisted.currentIndex
-            activePlaylistId = persisted.activePlaylistId
-            val activeTrack = if (currentQueueIndex in contextQueue.indices) contextQueue[currentQueueIndex] else contextQueue.firstOrNull()
-            val restoredRepeat = try {
-                RepeatMode.valueOf(persisted.repeatMode)
-            } catch (e: Exception) {
-                RepeatMode.OFF
+        val prefs = preferencesRepository?.preferences?.value
+        val prefRepeat = parseRepeatMode(prefs?.repeatMode)
+        val prefShuffle = prefs?.isShuffleEnabled ?: false
+        val persisted = preferencesRepository?.loadPersistedQueueState()
+
+        if (persisted == null) {
+            queueManager.hydrate(
+                persistedUserQueue = emptyList(),
+                persistedContextQueue = emptyList(),
+                persistedOriginalQueue = emptyList(),
+                persistedIndex = -1,
+                persistedCurrentTrackId = null,
+                persistedActivePlaylistId = null,
+                persistedIsShuffled = null,
+                persistedRepeatMode = null,
+                prefIsShuffled = prefShuffle,
+                prefRepeatMode = prefRepeat
+            )
+            _playbackState.update {
+                it.copy(
+                    isShuffled = queueManager.isShuffled,
+                    repeatMode = queueManager.repeatMode
+                )
             }
+            return
+        }
+
+        val hasData = queueManager.hydrate(
+            persistedUserQueue = persisted.userQueue,
+            persistedContextQueue = persisted.contextQueue,
+            persistedOriginalQueue = persisted.originalQueue,
+            persistedIndex = persisted.currentIndex,
+            persistedCurrentTrackId = persisted.currentTrackId,
+            persistedActivePlaylistId = persisted.activePlaylistId,
+            persistedIsShuffled = persisted.isShuffled,
+            persistedRepeatMode = parseRepeatMode(persisted.repeatMode),
+            prefIsShuffled = prefShuffle,
+            prefRepeatMode = prefRepeat
+        )
+        if (hasData) {
             _positionMsFlow.value = persisted.positionMs
             _playbackState.update {
                 it.copy(
-                    currentTrack = activeTrack,
-                    queue = contextQueue.toList(),
-                    userQueue = userQueue.toList(),
-                    queueIndex = currentQueueIndex,
-                    activePlaylistId = activePlaylistId,
+                    currentTrack = queueManager.currentTrack,
+                    queue = queueManager.contextQueue.toList(),
+                    userQueue = queueManager.userQueue.toList(),
+                    queueIndex = queueManager.currentQueueIndex,
+                    activePlaylistId = queueManager.activePlaylistId,
                     positionMs = persisted.positionMs,
-                    isShuffled = persisted.isShuffled,
-                    repeatMode = restoredRepeat,
+                    durationMs = queueManager.currentTrack?.durationMs ?: it.durationMs,
+                    isShuffled = queueManager.isShuffled,
+                    repeatMode = queueManager.repeatMode,
                     isPlaying = false
+                )
+            }
+            preloadReplayGain(queueManager.currentTrack)
+        } else {
+            _playbackState.update {
+                it.copy(
+                    isShuffled = queueManager.isShuffled,
+                    repeatMode = queueManager.repeatMode
                 )
             }
         }
@@ -311,14 +388,15 @@ class LocalPlaybackEngine(
             _playbackState.value.positionMs
         }
         preferencesRepository?.saveQueueState(
-            userQueue = userQueue.toList(),
-            contextQueue = contextQueue.toList(),
-            currentIndex = currentQueueIndex,
-            currentTrackId = _playbackState.value.currentTrack?.id,
-            activePlaylistId = activePlaylistId,
+            userQueue = queueManager.userQueue.toList(),
+            contextQueue = queueManager.contextQueue.toList(),
+            originalQueue = queueManager.originalQueue.toList(),
+            currentIndex = queueManager.currentQueueIndex,
+            currentTrackId = _playbackState.value.currentTrack?.id ?: queueManager.currentTrack?.id,
+            activePlaylistId = queueManager.activePlaylistId,
             positionMs = curPos,
-            isShuffled = _playbackState.value.isShuffled,
-            repeatMode = _playbackState.value.repeatMode.name
+            isShuffled = queueManager.isShuffled,
+            repeatMode = queueManager.repeatMode.name
         )
     }
 
@@ -387,9 +465,7 @@ class LocalPlaybackEngine(
                     activeListeningMs = 0L
                     currentScrobbleTrack = null
 
-                    val hasMore = userQueue.isNotEmpty() ||
-                        (_playbackState.value.repeatMode == RepeatMode.ONE) ||
-                        (contextQueue.isNotEmpty() && (currentQueueIndex + 1 < contextQueue.size || _playbackState.value.repeatMode == RepeatMode.ALL))
+                    val hasMore = queueManager.hasMoreAfterEnded()
 
                     if (hasMore) {
                         advanceNextTrack(isUserInitiated = false)
@@ -471,15 +547,15 @@ class LocalPlaybackEngine(
         _playbackState.update {
             it.copy(
                 currentTrack = activeTrack,
-                queueIndex = currentQueueIndex,
+                queueIndex = queueManager.currentQueueIndex,
                 isPlaying = controller.isPlaying,
                 positionMs = pos,
                 durationMs = if (controller.duration > 0) controller.duration else it.durationMs,
                 repeatMode = repeatMode,
                 volume = controller.volume,
-                queue = contextQueue.toList(),
-                userQueue = userQueue.toList(),
-                activePlaylistId = activePlaylistId
+                queue = queueManager.contextQueue.toList(),
+                userQueue = queueManager.userQueue.toList(),
+                activePlaylistId = queueManager.activePlaylistId
             )
         }
     }
@@ -569,6 +645,41 @@ class LocalPlaybackEngine(
         loadTrackInternal(track, queue, startIndex, playlistId = null, playWhenReady = false)
     }
 
+    override fun shufflePlay(tracks: List<Track>, playlistId: String?) {
+        if (tracks.isEmpty()) return
+        flushActiveListeningTime()
+        val prevTrack = currentScrobbleTrack
+        val prevMs = activeListeningMs
+        commitActiveListeningEvent(prevTrack, prevMs, isCompleted = false)
+
+        val firstTrack = queueManager.shufflePlay(tracks, playlistId) ?: return
+        currentScrobbleTrack = firstTrack
+        activeListeningMs = 0L
+        lastPlayTickRealtime = SystemClock.elapsedRealtime()
+        _positionMsFlow.value = 0L
+
+        preloadReplayGain(firstTrack)
+        preferencesRepository?.setShuffleEnabled(true)
+
+        _playbackState.update {
+            it.copy(
+                currentTrack = firstTrack,
+                queue = queueManager.contextQueue.toList(),
+                userQueue = emptyList(),
+                queueIndex = 0,
+                activePlaylistId = playlistId,
+                isShuffled = true,
+                positionMs = 0L,
+                durationMs = firstTrack.durationMs,
+                isPlaying = true,
+                lastActionTimestampMs = System.currentTimeMillis()
+            )
+        }
+
+        playSingleTrack(firstTrack, playWhenReady = true)
+        persistQueue()
+    }
+
     private fun loadTrackInternal(
         track: Track,
         queue: List<Track>,
@@ -581,37 +692,28 @@ class LocalPlaybackEngine(
         val prevMs = activeListeningMs
         commitActiveListeningEvent(prevTrack, prevMs, isCompleted = false)
 
-        userQueue.clear()
-        customQueueIds.clear()
-        contextQueue = queue.toMutableList()
-        originalQueue = queue.toMutableList()
-        activePlaylistId = playlistId
+        queueManager.loadTrack(
+            track = track,
+            queue = queue,
+            startIndex = startIndex,
+            playlistId = playlistId
+        )
 
-        var targetIndex = if (startIndex != -1 && startIndex in contextQueue.indices) {
-            startIndex
-        } else {
-            contextQueue.indexOfFirst { it.id == track.id }.takeIf { it != -1 } ?: 0
-        }
-
-        if (_playbackState.value.isShuffled && contextQueue.size > 1) {
-            val otherTracks = contextQueue.filterIndexed { idx, _ -> idx != targetIndex }.shuffled()
-            contextQueue = (listOf(track) + otherTracks).toMutableList()
-            targetIndex = 0
-        }
-
-        currentQueueIndex = targetIndex
         currentScrobbleTrack = track
         activeListeningMs = 0L
         lastPlayTickRealtime = if (playWhenReady) SystemClock.elapsedRealtime() else 0L
         _positionMsFlow.value = 0L
 
+        preloadReplayGain(track)
+
         _playbackState.update {
             it.copy(
                 currentTrack = track,
-                queue = contextQueue.toList(),
+                queue = queueManager.contextQueue.toList(),
                 userQueue = emptyList(),
-                queueIndex = targetIndex,
+                queueIndex = queueManager.currentQueueIndex,
                 activePlaylistId = playlistId,
+                isShuffled = queueManager.isShuffled,
                 positionMs = 0L,
                 durationMs = track.durationMs,
                 isPlaying = playWhenReady,
@@ -623,44 +725,38 @@ class LocalPlaybackEngine(
         persistQueue()
     }
 
-    private fun peekNextTrack(): Track? {
-        if (_playbackState.value.repeatMode == RepeatMode.ONE) {
-            return _playbackState.value.currentTrack
-        }
-        if (userQueue.isNotEmpty()) return userQueue[0]
-        if (contextQueue.isEmpty()) return null
-        val nextIdx = currentQueueIndex + 1
-        return if (nextIdx < contextQueue.size) {
-            contextQueue[nextIdx]
-        } else if (_playbackState.value.repeatMode == RepeatMode.ALL) {
-            contextQueue[0]
-        } else {
-            null
-        }
-    }
+    private fun peekNextTrack(): Track? = queueManager.peekNext()
 
     fun syncUpcomingTrackToPlayer() {
         val controller = mediaController ?: return
-        if (controller.mediaItemCount == 0) return
+        val initialCount = controller.mediaItemCount
+        if (initialCount == 0) return
+
+        val currIdx = controller.currentMediaItemIndex
+        if (currIdx > 0 && currIdx < initialCount) {
+            controller.removeMediaItems(0, currIdx)
+        }
 
         val isGapless = preferencesRepository?.preferences?.value?.isGaplessEnabled ?: true
-        val upcoming = if (isGapless) peekNextTrack() else null
+        val upcoming = if (isGapless) queueManager.peekNext() else null
 
         if (upcoming != null) {
+            val count = controller.mediaItemCount
+            if (count > 2) {
+                controller.removeMediaItems(2, count)
+            }
             if (controller.mediaItemCount > 1) {
                 val currentNextItem = controller.getMediaItemAt(1)
                 if (currentNextItem.mediaId != upcoming.id) {
-                    controller.removeMediaItem(1)
-                    controller.addMediaItem(1, upcoming.toMediaItem())
+                    controller.replaceMediaItem(1, upcoming.toMediaItem())
                 }
             } else {
-                controller.addMediaItem(upcoming.toMediaItem())
+                controller.addMediaItem(1, upcoming.toMediaItem())
             }
         } else {
-            if (controller.mediaItemCount > 1) {
-                for (i in (controller.mediaItemCount - 1) downTo 1) {
-                    controller.removeMediaItem(i)
-                }
+            val count = controller.mediaItemCount
+            if (count > 1) {
+                controller.removeMediaItems(1, count)
             }
         }
     }
@@ -673,51 +769,42 @@ class LocalPlaybackEngine(
         activeListeningMs = 0L
         currentScrobbleTrack = null
 
-        val nextTrack: Track?
-        if (userQueue.isNotEmpty()) {
-            val userTrack = userQueue.removeAt(0)
-            customQueueIds.remove(userTrack.id)
-            nextTrack = userTrack
-        } else if (_playbackState.value.repeatMode == RepeatMode.ONE) {
-            nextTrack = _playbackState.value.currentTrack
-        } else if (contextQueue.isNotEmpty()) {
-            val nextIdx = currentQueueIndex + 1
-            if (nextIdx < contextQueue.size) {
-                currentQueueIndex = nextIdx
-                nextTrack = contextQueue[nextIdx]
-            } else if (_playbackState.value.repeatMode == RepeatMode.ALL) {
-                currentQueueIndex = 0
-                nextTrack = contextQueue[0]
-            } else {
-                nextTrack = null
-            }
-        } else {
-            nextTrack = null
-        }
+        val nextTrack = queueManager.advanceNext(isUserInitiated = false)
 
         if (nextTrack != null) {
             currentScrobbleTrack = nextTrack
             activeListeningMs = 0L
             lastPlayTickRealtime = if (controller.isPlaying) SystemClock.elapsedRealtime() else 0L
 
-            if (controller.mediaItemCount > 1) {
-                controller.removeMediaItem(0)
+            preloadReplayGain(nextTrack)
+
+            val currIdx = controller.currentMediaItemIndex
+            if (currIdx > 0 && currIdx < controller.mediaItemCount) {
+                controller.removeMediaItems(0, currIdx)
+            }
+            val playerCurrentId = controller.currentMediaItem?.mediaId
+            val pos: Long
+            if (playerCurrentId != nextTrack.id) {
+                playSingleTrack(nextTrack, playWhenReady = controller.playWhenReady)
+                pos = 0L
+            } else {
+                syncUpcomingTrackToPlayer()
+                pos = controller.currentPosition.coerceAtLeast(0L)
             }
 
-            val pos = controller.currentPosition.coerceAtLeast(0L)
             _positionMsFlow.value = pos
             _playbackState.update {
                 it.copy(
                     currentTrack = nextTrack,
-                    queueIndex = currentQueueIndex,
-                    userQueue = userQueue.toList(),
+                    queue = queueManager.contextQueue.toList(),
+                    queueIndex = queueManager.currentQueueIndex,
+                    userQueue = queueManager.userQueue.toList(),
                     isPlaying = controller.isPlaying,
                     positionMs = pos,
                     durationMs = if (controller.duration > 0) controller.duration else nextTrack.durationMs,
                     lastActionTimestampMs = System.currentTimeMillis()
                 )
             }
-            syncUpcomingTrackToPlayer()
             persistQueue()
         } else {
             _positionMsFlow.value = 0L
@@ -732,10 +819,11 @@ class LocalPlaybackEngine(
 
     private fun playSingleTrack(track: Track, playWhenReady: Boolean) {
         val controller = mediaController
+        preloadReplayGain(track)
         val currentMediaItem = track.toMediaItem()
         val isGapless = preferencesRepository?.preferences?.value?.isGaplessEnabled ?: true
         val nextTrack = if (isGapless) peekNextTrack() else null
-        val items = if (nextTrack != null && nextTrack.id != track.id) {
+        val items = if (nextTrack != null) {
             listOf(currentMediaItem, nextTrack.toMediaItem())
         } else {
             listOf(currentMediaItem)
@@ -788,11 +876,13 @@ class LocalPlaybackEngine(
                 if (targetPos > 0) {
                     controller.seekTo(targetPos)
                 }
+                preloadReplayGain(currentTrack)
                 currentScrobbleTrack = currentTrack
                 activeListeningMs = 0L
                 lastPlayTickRealtime = SystemClock.elapsedRealtime()
                 syncUpcomingTrackToPlayer()
             } else if (currentTrack != null && currentScrobbleTrack == null) {
+                preloadReplayGain(currentTrack)
                 currentScrobbleTrack = currentTrack
                 activeListeningMs = 0L
                 lastPlayTickRealtime = SystemClock.elapsedRealtime()
@@ -830,95 +920,39 @@ class LocalPlaybackEngine(
         activeListeningMs = 0L
         currentScrobbleTrack = null
 
-        if (_playbackState.value.repeatMode == RepeatMode.ONE) {
-            if (isUserInitiated) {
-                setRepeatMode(RepeatMode.ALL)
-            } else {
-                _playbackState.value.currentTrack?.let { track ->
-                    currentScrobbleTrack = track
-                    activeListeningMs = 0L
-                    lastPlayTickRealtime = SystemClock.elapsedRealtime()
-                    playSingleTrack(track, playWhenReady = true)
-                }
-                return
-            }
+        val prevRepeat = queueManager.repeatMode
+        val nextTrack = queueManager.advanceNext(isUserInitiated = isUserInitiated)
+        if (queueManager.repeatMode != prevRepeat) {
+            preferencesRepository?.setRepeatMode(queueManager.repeatMode.name)
         }
 
-        // 1. Priority User Queue ("Next Up") takes precedence over context queue
-        if (userQueue.isNotEmpty()) {
-            val nextUserTrack = userQueue.removeAt(0)
-            customQueueIds.remove(nextUserTrack.id)
-            currentScrobbleTrack = nextUserTrack
+        if (nextTrack != null) {
+            currentScrobbleTrack = nextTrack
             activeListeningMs = 0L
             lastPlayTickRealtime = SystemClock.elapsedRealtime()
             _positionMsFlow.value = 0L
-            playSingleTrack(nextUserTrack, playWhenReady = true)
+            playSingleTrack(nextTrack, playWhenReady = true)
             _playbackState.update {
                 it.copy(
-                    currentTrack = nextUserTrack,
-                    userQueue = userQueue.toList(),
+                    currentTrack = nextTrack,
+                    queue = queueManager.contextQueue.toList(),
+                    userQueue = queueManager.userQueue.toList(),
+                    queueIndex = queueManager.currentQueueIndex,
+                    repeatMode = queueManager.repeatMode,
                     positionMs = 0L,
-                    durationMs = nextUserTrack.durationMs,
+                    durationMs = nextTrack.durationMs,
                     isPlaying = true,
                     lastActionTimestampMs = System.currentTimeMillis()
                 )
             }
             persistQueue()
-            return
-        }
-
-        // 2. Context Queue
-        if (contextQueue.isEmpty()) return
-
-        val effectiveRepeat = if (_playbackState.value.repeatMode == RepeatMode.ONE) RepeatMode.ALL else _playbackState.value.repeatMode
-        val nextIdx = currentQueueIndex + 1
-        if (nextIdx >= contextQueue.size) {
-            if (effectiveRepeat == RepeatMode.ALL) {
-                currentQueueIndex = 0
-                val next = contextQueue[0]
-                currentScrobbleTrack = next
-                activeListeningMs = 0L
-                lastPlayTickRealtime = SystemClock.elapsedRealtime()
-                _positionMsFlow.value = 0L
-                playSingleTrack(next, playWhenReady = true)
-                _playbackState.update {
-                    it.copy(
-                        currentTrack = next,
-                        queueIndex = 0,
-                        positionMs = 0L,
-                        durationMs = next.durationMs,
-                        isPlaying = true,
-                        lastActionTimestampMs = System.currentTimeMillis()
-                    )
-                }
-                persistQueue()
-            } else {
-                _positionMsFlow.value = 0L
-                _playbackState.update {
-                    it.copy(isPlaying = false, positionMs = 0L, lastActionTimestampMs = System.currentTimeMillis())
-                }
-                mediaController?.pause()
-                persistQueue(immediate = true)
-            }
         } else {
-            currentQueueIndex = nextIdx
-            val next = contextQueue[nextIdx]
-            currentScrobbleTrack = next
-            activeListeningMs = 0L
-            lastPlayTickRealtime = SystemClock.elapsedRealtime()
             _positionMsFlow.value = 0L
-            playSingleTrack(next, playWhenReady = true)
             _playbackState.update {
-                it.copy(
-                    currentTrack = next,
-                    queueIndex = nextIdx,
-                    positionMs = 0L,
-                    durationMs = next.durationMs,
-                    isPlaying = true,
-                    lastActionTimestampMs = System.currentTimeMillis()
-                )
+                it.copy(isPlaying = false, positionMs = 0L, lastActionTimestampMs = System.currentTimeMillis())
             }
-            persistQueue()
+            mediaController?.pause()
+            persistQueue(immediate = true)
         }
     }
 
@@ -929,19 +963,18 @@ class LocalPlaybackEngine(
             seekTo(0L)
             return
         }
-        if (_playbackState.value.repeatMode == RepeatMode.ONE) {
-            setRepeatMode(RepeatMode.ALL)
-        }
-        if (contextQueue.isEmpty()) return
-
+        val prevRepeat = queueManager.repeatMode
         flushActiveListeningTime()
         commitActiveListeningEvent(currentScrobbleTrack, activeListeningMs, isCompleted = false)
         activeListeningMs = 0L
         currentScrobbleTrack = null
 
-        val prevIdx = if (currentQueueIndex > 0) currentQueueIndex - 1 else contextQueue.lastIndex
-        currentQueueIndex = prevIdx
-        val prevTrack = contextQueue[prevIdx]
+        val prevTrack = queueManager.moveToPrevious()
+        if (queueManager.repeatMode != prevRepeat) {
+            preferencesRepository?.setRepeatMode(queueManager.repeatMode.name)
+        }
+        if (prevTrack == null) return
+
         currentScrobbleTrack = prevTrack
         activeListeningMs = 0L
         lastPlayTickRealtime = SystemClock.elapsedRealtime()
@@ -950,9 +983,12 @@ class LocalPlaybackEngine(
         _playbackState.update {
             it.copy(
                 currentTrack = prevTrack,
-                queueIndex = prevIdx,
+                queue = queueManager.contextQueue.toList(),
+                queueIndex = queueManager.currentQueueIndex,
+                repeatMode = queueManager.repeatMode,
                 isPlaying = true,
                 positionMs = 0L,
+                durationMs = prevTrack.durationMs,
                 lastActionTimestampMs = System.currentTimeMillis()
             )
         }
@@ -960,6 +996,7 @@ class LocalPlaybackEngine(
     }
 
     override fun setRepeatMode(mode: RepeatMode) {
+        queueManager.setRepeatMode(mode)
         _playbackState.update { it.copy(repeatMode = mode, lastActionTimestampMs = System.currentTimeMillis()) }
         preferencesRepository?.setRepeatMode(mode.name)
         syncUpcomingTrackToPlayer()
@@ -967,66 +1004,33 @@ class LocalPlaybackEngine(
     }
 
     override fun toggleShuffle() {
-        val newShuffle = !_playbackState.value.isShuffled
-        if (newShuffle) {
-            originalQueue = contextQueue.toMutableList()
-            val current = _playbackState.value.currentTrack
-            val currentIdx = currentQueueIndex
-            if (current != null && contextQueue.isNotEmpty()) {
-                val others = contextQueue.filterIndexed { idx, _ -> idx != currentIdx }.shuffled()
-                contextQueue = (listOf(current) + others).toMutableList()
-                currentQueueIndex = 0
-            } else {
-                contextQueue = contextQueue.shuffled().toMutableList()
-            }
-        } else {
-            val current = _playbackState.value.currentTrack
-            if (originalQueue.isNotEmpty()) {
-                contextQueue = originalQueue.toMutableList()
-                currentQueueIndex = if (current != null) {
-                    contextQueue.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
-                } else 0
-                originalQueue.clear()
-            }
-        }
+        val newShuffle = queueManager.toggleShuffle()
         _playbackState.update {
             it.copy(
                 isShuffled = newShuffle,
-                queue = contextQueue.toList(),
-                queueIndex = currentQueueIndex,
+                queue = queueManager.contextQueue.toList(),
+                queueIndex = queueManager.currentQueueIndex,
                 lastActionTimestampMs = System.currentTimeMillis()
             )
         }
         preferencesRepository?.setShuffleEnabled(newShuffle)
+        preloadReplayGain(_playbackState.value.currentTrack)
         syncUpcomingTrackToPlayer()
         persistQueue()
     }
 
     override fun reshuffleUpcomingContext() {
-        val currIdx = if (currentQueueIndex in contextQueue.indices) {
-            currentQueueIndex
-        } else {
-            val currTrack = _playbackState.value.currentTrack
-            if (currTrack != null) contextQueue.indexOfFirst { it.id == currTrack.id } else -1
+        queueManager.reshuffleUpcoming()
+        _playbackState.update {
+            it.copy(
+                queue = queueManager.contextQueue.toList(),
+                queueIndex = queueManager.currentQueueIndex,
+                lastActionTimestampMs = System.currentTimeMillis()
+            )
         }
-        if (currIdx in 0 until contextQueue.lastIndex) {
-            val head = contextQueue.take(currIdx + 1)
-            val upcoming = contextQueue.drop(currIdx + 1).shuffled()
-            contextQueue = (head + upcoming).toMutableList()
-            currentQueueIndex = currIdx
-            _playbackState.update {
-                it.copy(queue = contextQueue.toList(), queueIndex = currIdx, lastActionTimestampMs = System.currentTimeMillis())
-            }
-            syncUpcomingTrackToPlayer()
-            persistQueue()
-        } else if (contextQueue.size > 1 && currIdx < 0) {
-            contextQueue = contextQueue.shuffled().toMutableList()
-            _playbackState.update {
-                it.copy(queue = contextQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
-            }
-            syncUpcomingTrackToPlayer()
-            persistQueue()
-        }
+        preloadReplayGain(_playbackState.value.currentTrack)
+        syncUpcomingTrackToPlayer()
+        persistQueue()
     }
 
     override fun setVolume(volume: Float) {
@@ -1037,33 +1041,29 @@ class LocalPlaybackEngine(
     }
 
     override fun addToQueue(track: Track) {
-        userQueue.add(track)
-        customQueueIds.add(track.id)
+        queueManager.addToQueue(track)
         _playbackState.update {
-            it.copy(userQueue = userQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
+            it.copy(userQueue = queueManager.userQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
         }
+        preloadReplayGain(_playbackState.value.currentTrack)
         syncUpcomingTrackToPlayer()
         persistQueue()
     }
 
     override fun playNext(track: Track) {
-        userQueue.add(0, track)
-        customQueueIds.add(track.id)
+        queueManager.playNext(track)
         _playbackState.update {
-            it.copy(userQueue = userQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
+            it.copy(userQueue = queueManager.userQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
         }
+        preloadReplayGain(_playbackState.value.currentTrack)
         syncUpcomingTrackToPlayer()
         persistQueue()
     }
 
     override fun removeFromUserQueue(index: Int) {
-        if (index in userQueue.indices) {
-            val removed = userQueue.removeAt(index)
-            if (userQueue.none { it.id == removed.id }) {
-                customQueueIds.remove(removed.id)
-            }
+        if (queueManager.removeFromUserQueue(index)) {
             _playbackState.update {
-                it.copy(userQueue = userQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
+                it.copy(userQueue = queueManager.userQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
             }
             syncUpcomingTrackToPlayer()
             persistQueue()
@@ -1071,17 +1071,11 @@ class LocalPlaybackEngine(
     }
 
     override fun removeFromQueue(index: Int) {
-        if (index in contextQueue.indices) {
-            contextQueue.removeAt(index)
-            if (index < currentQueueIndex) {
-                currentQueueIndex = (currentQueueIndex - 1).coerceAtLeast(0)
-            } else if (index == currentQueueIndex) {
-                currentQueueIndex = currentQueueIndex.coerceAtMost(contextQueue.lastIndex)
-            }
+        if (queueManager.removeFromQueue(index)) {
             _playbackState.update {
                 it.copy(
-                    queue = contextQueue.toList(),
-                    queueIndex = currentQueueIndex,
+                    queue = queueManager.contextQueue.toList(),
+                    queueIndex = queueManager.currentQueueIndex,
                     lastActionTimestampMs = System.currentTimeMillis()
                 )
             }
@@ -1091,53 +1085,49 @@ class LocalPlaybackEngine(
     }
 
     override fun reorderQueue(fromIndex: Int, toIndex: Int) {
-        if (fromIndex in contextQueue.indices && toIndex in contextQueue.indices) {
-            val item = contextQueue.removeAt(fromIndex)
-            contextQueue.add(toIndex, item)
+        if (queueManager.reorderQueue(fromIndex, toIndex)) {
             _playbackState.update {
-                it.copy(queue = contextQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
+                it.copy(
+                    queue = queueManager.contextQueue.toList(),
+                    queueIndex = queueManager.currentQueueIndex,
+                    lastActionTimestampMs = System.currentTimeMillis()
+                )
             }
+            preloadReplayGain(_playbackState.value.currentTrack)
             syncUpcomingTrackToPlayer()
             persistQueue()
         }
     }
 
     override fun reorderUserQueue(fromIndex: Int, toIndex: Int) {
-        if (fromIndex in userQueue.indices && toIndex in userQueue.indices) {
-            val item = userQueue.removeAt(fromIndex)
-            userQueue.add(toIndex, item)
+        if (queueManager.reorderUserQueue(fromIndex, toIndex)) {
             _playbackState.update {
-                it.copy(userQueue = userQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
+                it.copy(userQueue = queueManager.userQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
             }
+            preloadReplayGain(_playbackState.value.currentTrack)
             syncUpcomingTrackToPlayer()
             persistQueue()
         }
     }
 
     override fun reorderContextQueue(fromOffset: Int, toOffset: Int) {
-        val base = if (currentQueueIndex in contextQueue.indices) currentQueueIndex + 1 else 0
-        val fromIndex = base + fromOffset
-        val toIndex = base + toOffset
-        if (fromIndex in contextQueue.indices && toIndex in contextQueue.indices) {
-            val item = contextQueue.removeAt(fromIndex)
-            contextQueue.add(toIndex, item)
+        if (queueManager.reorderContextQueue(fromOffset, toOffset)) {
             _playbackState.update {
-                it.copy(queue = contextQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
+                it.copy(queue = queueManager.contextQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
             }
+            preloadReplayGain(_playbackState.value.currentTrack)
             syncUpcomingTrackToPlayer()
             persistQueue()
         }
     }
 
     override fun playQueueIndex(index: Int) {
-        if (index !in contextQueue.indices) return
+        val track = queueManager.playQueueIndex(index) ?: return
         flushActiveListeningTime()
-        val track = contextQueue[index]
         val prevTrack = currentScrobbleTrack
         val prevMs = activeListeningMs
         commitActiveListeningEvent(prevTrack, prevMs, isCompleted = false)
 
-        currentQueueIndex = index
         currentScrobbleTrack = track
         activeListeningMs = 0L
         lastPlayTickRealtime = SystemClock.elapsedRealtime()
@@ -1148,7 +1138,7 @@ class LocalPlaybackEngine(
         _playbackState.update {
             it.copy(
                 currentTrack = track,
-                queueIndex = index,
+                queueIndex = queueManager.currentQueueIndex,
                 isPlaying = true,
                 positionMs = 0L,
                 durationMs = track.durationMs,
@@ -1159,9 +1149,8 @@ class LocalPlaybackEngine(
     }
 
     override fun playUserQueueIndex(index: Int) {
-        if (index !in userQueue.indices) return
+        val track = queueManager.playUserQueueIndex(index) ?: return
         flushActiveListeningTime()
-        val track = userQueue.removeAt(index)
         val prevTrack = currentScrobbleTrack
         val prevMs = activeListeningMs
         commitActiveListeningEvent(prevTrack, prevMs, isCompleted = false)
@@ -1176,7 +1165,7 @@ class LocalPlaybackEngine(
         _playbackState.update {
             it.copy(
                 currentTrack = track,
-                userQueue = userQueue.toList(),
+                userQueue = queueManager.userQueue.toList(),
                 isPlaying = true,
                 positionMs = 0L,
                 durationMs = track.durationMs,
@@ -1187,11 +1176,7 @@ class LocalPlaybackEngine(
     }
 
     override fun clearQueue() {
-        userQueue.clear()
-        contextQueue.clear()
-        originalQueue.clear()
-        currentQueueIndex = -1
-        activePlaylistId = null
+        queueManager.clearQueue()
         mediaController?.clearMediaItems()
         _playbackState.update {
             it.copy(
@@ -1207,21 +1192,9 @@ class LocalPlaybackEngine(
     }
 
     override fun addTrackToActivePlaylist(track: Track, playlistId: String) {
-        if (activePlaylistId == playlistId) {
-            if (_playbackState.value.isShuffled) {
-                val minIdx = (currentQueueIndex + 1).coerceAtMost(contextQueue.size)
-                val insertIdx = if (minIdx < contextQueue.size) {
-                    minIdx + (0..(contextQueue.size - minIdx)).random()
-                } else {
-                    contextQueue.size
-                }
-                contextQueue.add(insertIdx.coerceIn(0, contextQueue.size), track)
-            } else {
-                contextQueue.add(track)
-            }
-            originalQueue.add(track)
+        if (queueManager.addTrackToActivePlaylist(track, playlistId)) {
             _playbackState.update {
-                it.copy(queue = contextQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
+                it.copy(queue = queueManager.contextQueue.toList(), lastActionTimestampMs = System.currentTimeMillis())
             }
             syncUpcomingTrackToPlayer()
             persistQueue()
@@ -1234,13 +1207,20 @@ class LocalPlaybackEngine(
         userQueue: List<Track>,
         positionMs: Long,
         isPlaying: Boolean,
-        loadToPlayer: Boolean = false
+        loadToPlayer: Boolean = false,
+        remoteIsShuffled: Boolean? = null,
+        remoteRepeatMode: RepeatMode? = null
     ) {
         if (currentTrack == null && queue.isEmpty()) return
-        this.contextQueue = queue.toMutableList()
-        this.userQueue = userQueue.toMutableList()
-        this.originalQueue = queue.toMutableList()
-        this.currentQueueIndex = if (currentTrack != null) queue.indexOfFirst { it.id == currentTrack.id } else -1
+        queueManager.syncFromRemote(
+            currentTrack = currentTrack,
+            queue = queue,
+            userQueue = userQueue,
+            remoteIsShuffled = remoteIsShuffled,
+            remoteRepeatMode = remoteRepeatMode
+        )
+
+        preloadReplayGain(currentTrack)
 
         val controller = mediaController
         if (loadToPlayer && currentTrack != null && controller != null) {
@@ -1248,7 +1228,7 @@ class LocalPlaybackEngine(
             if (currentMediaId != currentTrack.id) {
                 val isGapless = preferencesRepository?.preferences?.value?.isGaplessEnabled ?: true
                 val upcoming = if (isGapless) peekNextTrack() else null
-                val items = if (upcoming != null && upcoming.id != currentTrack.id) {
+                val items = if (upcoming != null) {
                     listOf(currentTrack.toMediaItem(), upcoming.toMediaItem())
                 } else {
                     listOf(currentTrack.toMediaItem())
@@ -1278,9 +1258,11 @@ class LocalPlaybackEngine(
         _playbackState.update {
             it.copy(
                 currentTrack = currentTrack,
-                queue = queue,
-                userQueue = userQueue,
-                queueIndex = currentQueueIndex,
+                queue = queueManager.contextQueue.toList(),
+                userQueue = queueManager.userQueue.toList(),
+                queueIndex = queueManager.currentQueueIndex,
+                isShuffled = queueManager.isShuffled,
+                repeatMode = queueManager.repeatMode,
                 positionMs = positionMs,
                 durationMs = currentTrack?.durationMs ?: it.durationMs,
                 isPlaying = if (isRemoteOnlyActive) false else isPlaying,
@@ -1294,20 +1276,28 @@ class LocalPlaybackEngine(
         track: Track,
         queue: List<Track>,
         positionMs: Long,
-        isPlaying: Boolean
+        isPlaying: Boolean,
+        userQueue: List<Track> = emptyList(),
+        remoteIsShuffled: Boolean? = null,
+        remoteRepeatMode: RepeatMode? = null
     ) {
         val controller = mediaController ?: return
-        this.contextQueue = queue.toMutableList()
-        this.originalQueue = queue.toMutableList()
-        val targetIdx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        this.currentQueueIndex = targetIdx
+        val targetIdx = queueManager.handoffFromRemote(
+            track = track,
+            queue = queue,
+            userQueue = userQueue,
+            remoteIsShuffled = remoteIsShuffled,
+            remoteRepeatMode = remoteRepeatMode
+        )
         this.currentScrobbleTrack = track
         this.activeListeningMs = 0L
         this.lastPlayTickRealtime = if (isPlaying) SystemClock.elapsedRealtime() else 0L
 
+        preloadReplayGain(track)
+
         val isGapless = preferencesRepository?.preferences?.value?.isGaplessEnabled ?: true
         val upcoming = if (isGapless) peekNextTrack() else null
-        val items = if (upcoming != null && upcoming.id != track.id) {
+        val items = if (upcoming != null) {
             listOf(track.toMediaItem(), upcoming.toMediaItem())
         } else {
             listOf(track.toMediaItem())
@@ -1325,8 +1315,11 @@ class LocalPlaybackEngine(
         _playbackState.update {
             it.copy(
                 currentTrack = track,
-                queue = queue,
+                queue = queueManager.contextQueue.toList(),
+                userQueue = queueManager.userQueue.toList(),
                 queueIndex = targetIdx,
+                isShuffled = queueManager.isShuffled,
+                repeatMode = queueManager.repeatMode,
                 positionMs = positionMs,
                 durationMs = track.durationMs,
                 isPlaying = isPlaying,
@@ -1355,6 +1348,7 @@ class LocalPlaybackEngine(
         mediaController = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
+        replayGainScope.cancel()
         scope.cancel()
     }
 
