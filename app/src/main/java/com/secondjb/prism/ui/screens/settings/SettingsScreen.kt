@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.Info
@@ -89,6 +92,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.secondjb.prism.core.data.AllSongsQuickAction
 import com.secondjb.prism.core.data.PairedDevice
 import com.secondjb.prism.core.data.PrismPreferences
 import com.secondjb.prism.core.data.PrismPreferencesRepository
@@ -554,6 +558,43 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(10.dp))
+
+                // All Songs Quick Action
+                Text("All Songs Quick Action", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Choose the trailing action icon shown on songs in All Songs",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                val currentQuickAction = AllSongsQuickAction.fromKey(prefs.allSongsQuickAction)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AllSongsQuickAction.entries.forEach { action ->
+                        val actionIcon = when (action) {
+                            AllSongsQuickAction.FAVORITE -> Icons.Default.FavoriteBorder
+                            AllSongsQuickAction.ADD_TO_QUEUE -> Icons.AutoMirrored.Filled.QueueMusic
+                            AllSongsQuickAction.PLAY_NEXT -> Icons.AutoMirrored.Filled.PlaylistPlay
+                        }
+                        FilterChip(
+                            selected = currentQuickAction == action,
+                            onClick = { preferencesRepository.setAllSongsQuickAction(action.key) },
+                            label = { Text(action.label) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = actionIcon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Spacer(Modifier.height(8.dp))
 
@@ -651,6 +692,43 @@ fun SettingsScreen(
                                 Text("File Sync", maxLines = 1)
                             }
                         }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // All Songs Quick Action
+                Text("All Songs Quick Action", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Choose the trailing action icon shown on songs in All Songs",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                val currentQuickAction = AllSongsQuickAction.fromKey(prefs.allSongsQuickAction)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AllSongsQuickAction.entries.forEach { action ->
+                        val actionIcon = when (action) {
+                            AllSongsQuickAction.FAVORITE -> Icons.Default.FavoriteBorder
+                            AllSongsQuickAction.ADD_TO_QUEUE -> Icons.AutoMirrored.Filled.QueueMusic
+                            AllSongsQuickAction.PLAY_NEXT -> Icons.AutoMirrored.Filled.PlaylistPlay
+                        }
+                        FilterChip(
+                            selected = currentQuickAction == action,
+                            onClick = { preferencesRepository.setAllSongsQuickAction(action.key) },
+                            label = { Text(action.label) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = actionIcon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
                     }
                 }
 

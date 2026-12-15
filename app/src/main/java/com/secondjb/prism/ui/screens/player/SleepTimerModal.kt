@@ -52,16 +52,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.secondjb.prism.core.playback.SleepTimerMode
 import com.secondjb.prism.core.playback.SleepTimerState
 import com.secondjb.prism.core.playback.calculateCustomQueueRemainingSeconds
+import com.secondjb.prism.core.playback.calculateTimeBasedSleepTimerSeconds
+import com.secondjb.prism.core.playback.calculateTracksSleepTimerRemainingSeconds
 import com.secondjb.prism.core.playback.formatSleepTimerEstimate
+import com.secondjb.prism.domain.model.RepeatMode
 import com.secondjb.prism.domain.model.Track
-import com.secondjb.prism.ui.theme.PillShape
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,6 +76,9 @@ fun SleepTimerModal(
     userQueue: List<Track> = emptyList(),
     currentTrackDurationMs: Long = 0L,
     currentTrackPositionMs: Long = 0L,
+    repeatMode: RepeatMode = RepeatMode.OFF,
+    defaultFinishLastSong: Boolean = timerState.finishLastSong,
+    onFinishLastSongChanged: (Boolean) -> Unit = {},
     onStartMinutes: (Int, Boolean, Boolean) -> Unit,
     onStartTracks: (Int, Boolean, Boolean) -> Unit,
     onCancelTimer: () -> Unit,
@@ -81,46 +87,45 @@ fun SleepTimerModal(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var isTrackMode by remember { mutableStateOf(timerState.mode == SleepTimerMode.TRACKS) }
 
-    // Defaults: 5 mins for time (1-60 mins range with 1-min steps), 3 tracks for tracks (1-20 tracks)
-    var minutesSlider by remember { mutableFloatStateOf(5f) }
-    var tracksSlider by remember { mutableFloatStateOf(3f) }
+    // Defaults: 5 mins for time (0-60 where 0 = end of song), 3 tracks for tracks (1-20 where 1 = finish this track)
+    var minutesSlider by remember {
+        mutableFloatStateOf(
+            if (timerState.isActive && timerState.mode == SleepTimerMode.TIME) {
+                if (timerState.waitingForLastSongToFinish) 0f
+                else ((timerState.remainingSeconds + 59) / 60).toFloat().coerceIn(1f, 60f)
+            } else {
+                5f
+            }
+        )
+    }
+    var tracksSlider by remember {
+        mutableFloatStateOf(
+            if (timerState.isActive && timerState.mode == SleepTimerMode.TRACKS) {
+                timerState.remainingTracks.toFloat().coerceIn(1f, 20f)
+            } else {
+                3f
+            }
+        )
+    }
 
-    var finishLastSong by remember { mutableStateOf(timerState.finishLastSong) }
+    var finishLastSong by remember {
+        mutableStateOf(if (timerState.isActive) timerState.finishLastSong else defaultFinishLastSong)
+    }
     var playToEndOfQueue by remember { mutableStateOf(timerState.playToEndOfQueue) }
 
     var showCustomInputDialog by remember { mutableStateOf(false) }
     var customMinutesInput by remember { mutableStateOf("") }
 
     fun estimateTrackDuration(count: Int): String {
-        if (count <= 0) return "0m"
-        var totalSecs = 0L
-        val currentTrackRemainingSecs = ((currentTrackDurationMs - currentTrackPositionMs).coerceAtLeast(0L) / 1000L).coerceAtLeast(0L)
-
-        if (count == 1) {
-            totalSecs = if (currentTrackRemainingSecs > 0) currentTrackRemainingSecs else 210L
-        } else {
-            totalSecs = if (currentTrackRemainingSecs > 0) currentTrackRemainingSecs else 210L
-            val upcomingNeeded = count - 1
-            if (currentQueue.isNotEmpty() && currentQueueIndex >= 0) {
-                val upcomingTracks = currentQueue.drop(currentQueueIndex + 1).take(upcomingNeeded)
-                totalSecs += upcomingTracks.sumOf { it.durationSecs }
-                if (upcomingTracks.size < upcomingNeeded) {
-                    val missing = upcomingNeeded - upcomingTracks.size
-                    totalSecs += missing * 210L
-                }
-            } else {
-                totalSecs += upcomingNeeded * 210L
-            }
-        }
-
-        val mins = (totalSecs + 30) / 60
-        return if (mins < 60) {
-            "~${mins}m"
-        } else {
-            val hrs = mins / 60
-            val rem = mins % 60
-            if (rem == 0L) "~${hrs}h" else "~${hrs}h ${rem}m"
-        }
+        val totalSecs = calculateTracksSleepTimerRemainingSeconds(
+            remainingTracks = count,
+            userQueue = userQueue,
+            queue = currentQueue,
+            queueIndex = currentQueueIndex,
+            currentTrackDurationMs = currentTrackDurationMs,
+            currentTrackPositionMs = currentTrackPositionMs
+        )
+        return formatSleepTimerEstimate(totalSecs, includeTilde = true, minimumOneMinuteWhenPositive = true)
     }
 
     // Custom Queue estimation (strictly userQueue tracks PLUS current track progress, NOT the general playlist)
@@ -150,9 +155,8 @@ fun SleepTimerModal(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Header Row: Title, Mode toggle switch ("Time" vs "Tracks"), Action icon button (check or trash), Close icon
@@ -241,275 +245,359 @@ fun SleepTimerModal(
                 }
             }
 
-            // Status Banner if active
-            if (timerState.isActive) {
-                ElevatedCard(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            val activeMsg = when (timerState.mode) {
-                                SleepTimerMode.TIME -> {
-                                    val mins = (timerState.remainingSeconds + 59) / 60
-                                    if (mins == 1L) "Stops in 1 minute" else "Stops in $mins minutes"
-                                }
-                                SleepTimerMode.TRACKS -> {
-                                    val count = timerState.remainingTracks
-                                    if (count == 1) "Stops after 1 track" else "Stops after $count tracks"
-                                }
-                                SleepTimerMode.END_OF_QUEUE -> "Stops at end of custom queue"
-                            }
-                            Text(
-                                text = "Active Timer",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            )
-                            Text(
-                                text = activeMsg,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            if (timerState.finishLastSong) {
-                                Text(
-                                    text = "Will finish current song",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = onCancelTimer,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Cancel Timer", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                }
-            }
-
-            // Discrete Slider Section with fixed minHeight to eliminate layout shift when toggling
-            Surface(
+            // Scrollable body capped so only the seekbar (plus active banner if active) shows initially,
+            // and the user scrolls to reveal the additional options below.
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 162.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer
+                    .heightIn(max = if (timerState.isActive) 292.dp else 200.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (isTrackMode) {
-                        val currentTracks = tracksSlider.roundToInt()
-                        Text(
-                            text = "$currentTracks ${if (currentTracks == 1) "track" else "tracks"}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        )
-                        Text(
-                            text = "Estimated duration: ${estimateTrackDuration(currentTracks)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Slider(
-                            value = tracksSlider,
-                            onValueChange = { tracksSlider = it },
-                            onValueChangeFinished = {
-                                onStartTracks(tracksSlider.roundToInt(), finishLastSong, playToEndOfQueue)
-                            },
-                            valueRange = 1f..20f,
-                            steps = 18, // 1 track increments from 1 to 20
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
+                // Status Banner if active
+                if (timerState.isActive) {
+                    ElevatedCard(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("1 track", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("10 tracks", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("20 tracks", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
-                        val currentMins = minutesSlider.roundToInt()
-                        val formattedTime = if (currentMins == 1) {
-                            "1 minute"
-                        } else if (currentMins < 60) {
-                            "$currentMins minutes"
-                        } else {
-                            val hrs = currentMins / 60
-                            val rem = currentMins % 60
-                            if (rem == 0) if (hrs == 1) "1 hour" else "$hrs hours" else "$hrs hr $rem mins"
-                        }
-
-                        // Press time to enter custom time!
-                        Text(
-                            text = formattedTime,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
-                                .clickable {
-                                    customMinutesInput = currentMins.toString()
-                                    showCustomInputDialog = true
-                                }
-                                .padding(vertical = 2.dp)
-                        )
-                        Text(
-                            text = "Tap time to enter custom minutes",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(Modifier.height(8.dp))
-
-                        // Discrete 1-min increments from 1 to 60 mins
-                        Slider(
-                            value = minutesSlider,
-                            onValueChange = { minutesSlider = it },
-                            onValueChangeFinished = {
-                                onStartMinutes(minutesSlider.roundToInt(), finishLastSong, playToEndOfQueue)
-                            },
-                            valueRange = 1f..60f,
-                            steps = 58, // 1 min increments from 1 to 60: 60 - 1 - 1 = 58 steps
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("1m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("15m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("30m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("60m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(modifier = Modifier.weight(1f)) {
+                                val activeMsg = when (timerState.mode) {
+                                    SleepTimerMode.TIME -> {
+                                        if (timerState.waitingForLastSongToFinish) {
+                                            "Finishing current song"
+                                        } else {
+                                            val mins = maxOf(1L, (timerState.remainingSeconds + 59) / 60)
+                                            if (mins == 1L) "Stops in 1 minute" else "Stops in $mins minutes"
+                                        }
+                                    }
+                                    SleepTimerMode.TRACKS -> {
+                                        val count = timerState.remainingTracks
+                                        if (count == 1) "Stops after current track" else "Stops after $count tracks"
+                                    }
+                                    SleepTimerMode.END_OF_QUEUE -> "Stops at end of custom queue"
+                                }
+                                Text(
+                                    text = "Active Timer",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                )
+                                Text(
+                                    text = activeMsg,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                if (timerState.mode == SleepTimerMode.TIME && (timerState.finishLastSong || timerState.waitingForLastSongToFinish)) {
+                                    val estSecs = calculateTimeBasedSleepTimerSeconds(
+                                        remainingTimerSeconds = timerState.remainingSeconds,
+                                        finishLastSong = timerState.finishLastSong,
+                                        waitingForLastSongToFinish = timerState.waitingForLastSongToFinish,
+                                        userQueue = userQueue,
+                                        queue = currentQueue,
+                                        queueIndex = currentQueueIndex,
+                                        currentTrackDurationMs = currentTrackDurationMs,
+                                        currentTrackPositionMs = currentTrackPositionMs,
+                                        repeatMode = repeatMode
+                                    )
+                                    val subtitleText = when {
+                                        timerState.waitingForLastSongToFinish && estSecs > 0L ->
+                                            "Est. ${formatSleepTimerEstimate(estSecs, includeTilde = true, minimumOneMinuteWhenPositive = true)} remaining"
+                                        estSecs > timerState.remainingSeconds ->
+                                            "Will finish current song (est. ${formatSleepTimerEstimate(estSecs, includeTilde = true)} total)"
+                                        else -> "Will finish current song"
+                                    }
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = onCancelTimer,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Cancel Timer", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
                 }
-            }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            // Options: Finish Last Song & End of Custom Queue
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // Switch 1: Finish Last Song Before Stopping
+                // Discrete Slider Section with fixed minHeight to eliminate layout shift when toggling
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            finishLastSong = !finishLastSong
-                            triggerAutoStart()
-                        }
+                        .heightIn(min = 162.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        if (isTrackMode) {
+                            val currentTracks = tracksSlider.roundToInt()
+                            val estLabel = estimateTrackDuration(currentTracks)
                             Text(
-                                text = "Finish last song before stopping",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
+                                text = if (currentTracks == 1) "Finish this track" else "$currentTracks tracks",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(vertical = 2.dp)
                             )
-                            Text(
-                                text = "Let current song play out completely before turning off",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = finishLastSong,
-                            onCheckedChange = {
-                                finishLastSong = it
-                                triggerAutoStart()
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.primary,
-                                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        )
-                    }
-                }
-
-                // Switch 2: Play to End of Custom Queue (Uses userQueue!)
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            playToEndOfQueue = !playToEndOfQueue
-                            triggerAutoStart()
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "Play to end of custom queue",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            val queueText = if (userQueueCount > 0) {
-                                "Stop after custom queue ends ($userQueueCount tracks remaining, $userQueueEstimateStr)"
-                            } else {
-                                "Custom queue is empty (add songs via 'Play Next' or 'Add to Queue')"
+                            val trackSubtitle = when (currentTracks) {
+                                1 -> "Stops after current track ($estLabel)"
+                                2 -> "This + next track ($estLabel)"
+                                else -> "Estimated duration: $estLabel"
                             }
                             Text(
-                                text = queueText,
+                                text = trackSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            Slider(
+                                value = tracksSlider,
+                                onValueChange = { tracksSlider = it },
+                                onValueChangeFinished = {
+                                    onStartTracks(tracksSlider.roundToInt(), finishLastSong, playToEndOfQueue)
+                                },
+                                valueRange = 1f..20f,
+                                steps = 18, // 1 track increments from 1 to 20
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("This track", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("10 tracks", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("20 tracks", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            val currentMins = minutesSlider.roundToInt()
+                            val formattedTime = when {
+                                currentMins <= 0 -> "End of song"
+                                currentMins == 1 -> "1 minute"
+                                currentMins < 60 -> "$currentMins minutes"
+                                else -> {
+                                    val hrs = currentMins / 60
+                                    val rem = currentMins % 60
+                                    if (rem == 0) if (hrs == 1) "1 hour" else "$hrs hours" else "$hrs hr $rem mins"
+                                }
+                            }
+
+                            // Press time to enter custom time!
+                            Text(
+                                text = formattedTime,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clickable {
+                                        customMinutesInput = if (currentMins > 0) currentMins.toString() else "5"
+                                        showCustomInputDialog = true
+                                    }
+                                    .padding(vertical = 2.dp)
+                            )
+                            val timeSubtitle = if (currentMins <= 0) {
+                                "Stops after current song (${estimateTrackDuration(1)})"
+                            } else if (finishLastSong && !playToEndOfQueue && currentTrackDurationMs > 0L) {
+                                val estimatedSecs = calculateTimeBasedSleepTimerSeconds(
+                                    remainingTimerSeconds = currentMins * 60L,
+                                    finishLastSong = true,
+                                    waitingForLastSongToFinish = false,
+                                    userQueue = userQueue,
+                                    queue = currentQueue,
+                                    queueIndex = currentQueueIndex,
+                                    currentTrackDurationMs = currentTrackDurationMs,
+                                    currentTrackPositionMs = currentTrackPositionMs,
+                                    repeatMode = repeatMode
+                                )
+                                if (estimatedSecs > currentMins * 60L) {
+                                    "Est. ${formatSleepTimerEstimate(estimatedSecs, includeTilde = true)} with last song • Tap for custom"
+                                } else {
+                                    "Tap time to enter custom minutes"
+                                }
+                            } else {
+                                "Tap time to enter custom minutes"
+                            }
+                            Text(
+                                text = timeSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // Discrete 1-min increments from 0 (End of song) to 60 mins
+                            Slider(
+                                value = minutesSlider,
+                                onValueChange = { minutesSlider = it },
+                                onValueChangeFinished = {
+                                    onStartMinutes(minutesSlider.roundToInt(), finishLastSong, playToEndOfQueue)
+                                },
+                                valueRange = 0f..60f,
+                                steps = 59, // 61 positions (0..60) -> 59 intermediate steps
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("End", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("15m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("30m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("60m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
-                        Switch(
-                            checked = playToEndOfQueue,
-                            onCheckedChange = {
-                                playToEndOfQueue = it
-                                triggerAutoStart()
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.primary,
-                                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        )
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                // Options: End of Custom Queue (top) & Finish Last Song Before Stopping (bottom)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Switch 1: Play to End of Custom Queue (Uses userQueue!)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                playToEndOfQueue = !playToEndOfQueue
+                                triggerAutoStart()
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Play to end of custom queue",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                val queueText = if (userQueueCount > 0) {
+                                    "Stop after custom queue ends ($userQueueCount tracks remaining, $userQueueEstimateStr)"
+                                } else {
+                                    "Custom queue is empty (add songs via 'Play Next' or 'Add to Queue')"
+                                }
+                                Text(
+                                    text = queueText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = playToEndOfQueue,
+                                onCheckedChange = {
+                                    playToEndOfQueue = it
+                                    triggerAutoStart()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.primary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
+                                )
+                            )
+                        }
+                    }
+
+                    // Switch 2 (Bottom): Finish Last Song Before Stopping (persisted; grayed out when overridden by end of custom queue)
+                    val isFinishLastSongOverridden = playToEndOfQueue
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(if (isFinishLastSongOverridden) 0.52f else 1f)
+                            .clickable {
+                                val next = !finishLastSong
+                                finishLastSong = next
+                                onFinishLastSongChanged(next)
+                                triggerAutoStart()
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Finish last song before stopping",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (isFinishLastSongOverridden) {
+                                        "Overridden by end of custom queue"
+                                    } else {
+                                        "Let current song play out completely before turning off"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = if (isFinishLastSongOverridden) 1 else 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Switch(
+                                checked = finishLastSong,
+                                onCheckedChange = {
+                                    finishLastSong = it
+                                    onFinishLastSongChanged(it)
+                                    triggerAutoStart()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.primary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
             }
         }
     }

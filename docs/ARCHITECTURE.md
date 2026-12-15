@@ -16,7 +16,7 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |  [MainActivity.kt] App Scaffolding, Navigation Coordinator, Audio Engine Binding  |
 |     ├── [DashboardScreen.kt] Overview & Quick Actions                             |
 |     ├── [LibraryScreen.kt] Swipeable Library Tabs (Playlists, Artists, Songs, ...) |
-|     │     └── [FastScrollbar.kt] Dynamic-Themed Fast Scroller with 3s Auto-Hide    |
+|     │     └── [FastScrollbar.kt] Dynamic-Themed Fast Scroller (Sort-Aware Bubble, 3s Auto-Hide) |
 |     ├── [NowPlayingScreen.kt] Fullscreen Player (Fluid Art, WavySeekBar, Lyrics)   |
 |     │     ├── [SleepTimerModal.kt] M3 Timer (Icons.Outlined.Timer, clean action icons) |
 |     │     ├── [DeviceSwitcherSheet.kt] Local vs Desktop Output Routing & Disconnect |
@@ -72,13 +72,13 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
 
 ### 2.2 Sleep Timer (`SleepTimerManager.kt`)
 - Supports 3 modes:
-  1. **Time-Based**: Countdown by minutes.
-  2. **Track-Based**: Countdown by remaining track completions using normalized composite keys (`title|artist`) to prevent duplicate transitions across multi-room state echoes.
-  3. **End-of-Queue**: Stops playback once the active custom queue (`userQueue`) runs out; remaining duration is computed via shared `calculateCustomQueueRemainingSeconds` / `formatSleepTimerEstimate` helpers.
+  1. **Time-Based**: Countdown by minutes (with slider `0` acting as "End of song" / 1-track stop).
+  2. **Track-Based**: Countdown by remaining track completions (`1` = "Finish this track", `2+` = this + upcoming tracks) using normalized composite keys (`title|artist`) to prevent duplicate transitions across multi-room state echoes.
+  3. **End-of-Queue**: Stops playback once the active custom queue (`userQueue`) runs out; remaining duration is computed via shared `calculateCustomQueueRemainingSeconds`, `calculateTracksSleepTimerRemainingSeconds`, `calculateTimeBasedSleepTimerSeconds`, and `formatSleepTimerEstimate` helpers.
 - Options:
-  - `finishLastSong`: Waits for the currently playing track to finish before executing the pause.
+  - `finishLastSong`: Persisted via `PrismPreferencesRepository` (`sleepTimerFinishLastSong`); waits for the currently playing track to finish before executing the pause, and is factored into both modal and Now Playing stop-time estimates (visually grayed out/overridden while still toggleable when `playToEndOfQueue` is active).
 - Coordinates pause events locally and dispatches remote pause commands to the paired desktop over WebSocket with a 3-second multi-room sync latch (`sleepTimerJustPaused`) to prevent rapid pause/play oscillation, backed by a background-safe pre-end cutoff timer when the UI ticker is paused on `ON_STOP`.
-- UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); borderless action buttons tightly spaced in `SleepTimerModal.kt`.
+- UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); `SleepTimerModal.kt` defaults to a compact scrollable height showing the seekbar card first with options tucked below the fold.
 
 ### 2.3 ColorOS Live Lyrics Integration (`ColorOSLyricInfoFormatter.kt`, `LocalPlaybackEngine.kt`, `PrismPlaybackService.kt`)
 - **Direct `MediaMetadata["lyricInfo"]` Publication**:
@@ -118,6 +118,8 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
      - `preventDoubleCounting`: Prevents duplicate play count entries when both devices are linked.
      - `isStatsCollectionEnabled`: Enables/disables listening analytics logging.
      - `lyricsRomanizationMode`, `lyricsTranslationMode`, `lyricsFontScale`: Fullscreen & preview lyrics display preferences.
+     - `allSongsQuickAction`: Trailing row action in All Songs (`FAVORITE`, `ADD_TO_QUEUE`, `PLAY_NEXT`).
+     - `sleepTimerFinishLastSong`: Persisted default for "Finish last song before stopping" in the sleep timer modal.
    - Persists the active playback queue asynchronously on `Dispatchers.IO` into `persisted_queue.json` via debounced atomic temp-file writes (migrating from legacy SharedPreferences on first read).
 2. **Local SQLite (`ListeningStatsRepository.kt`)**:
    - Stores listening history in `listening_stats.db` (SQLite WAL mode with indexes on `played_at` and unique deduplication index `idx_listening_events_dedup`, using thread-safe `java.time` formatters, single-pass aggregation, and batched `INSERT OR IGNORE` sync inserts).

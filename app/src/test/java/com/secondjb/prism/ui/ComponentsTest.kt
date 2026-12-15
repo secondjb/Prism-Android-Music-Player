@@ -2,6 +2,7 @@ package com.secondjb.prism.ui
 
 import com.secondjb.prism.ui.components.calculateScrollProgress
 import com.secondjb.prism.ui.components.calculateTargetIndex
+import com.secondjb.prism.ui.components.formatScrollbarDuration
 import com.secondjb.prism.ui.components.getSectionHeader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -61,6 +62,16 @@ class ComponentsTest {
         assertEquals("#", getSectionHeader(""))
         assertEquals("#", getSectionHeader("   "))
         assertEquals("#", getSectionHeader(null))
+    }
+
+    @Test
+    fun testFastScrollbarDurationFormatting() {
+        assertEquals("0:00", formatScrollbarDuration(0L))
+        assertEquals("0:00", formatScrollbarDuration(-5000L))
+        assertEquals("0:05", formatScrollbarDuration(5000L))
+        assertEquals("3:45", formatScrollbarDuration(225_000L))
+        assertEquals("12:04", formatScrollbarDuration(724_000L))
+        assertEquals("1:01:05", formatScrollbarDuration(3_665_000L))
     }
 
     @Test

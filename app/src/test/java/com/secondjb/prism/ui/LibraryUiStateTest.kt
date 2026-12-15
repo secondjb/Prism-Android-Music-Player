@@ -1,12 +1,30 @@
 package com.secondjb.prism.ui
 
+import com.secondjb.prism.core.data.AllSongsQuickAction
 import com.secondjb.prism.domain.model.Album
 import com.secondjb.prism.domain.model.Artist
+import com.secondjb.prism.domain.model.Playlist
 import com.secondjb.prism.domain.model.Track
+import com.secondjb.prism.playback.FakePlaybackController
 import com.secondjb.prism.ui.navigation.Screen
+import com.secondjb.prism.ui.screens.library.AlbumSortOption
+import com.secondjb.prism.ui.screens.library.ArtistSortOption
 import com.secondjb.prism.ui.screens.library.LibraryFilterChip
 import com.secondjb.prism.ui.screens.library.LibraryUiState
+import com.secondjb.prism.ui.screens.library.PlaylistSortOption
+import com.secondjb.prism.ui.screens.library.SongSortOption
+import com.secondjb.prism.ui.screens.library.dispatchAllSongsQuickAction
+import com.secondjb.prism.ui.screens.library.getAlbumScrollBubbleLabel
+import com.secondjb.prism.ui.screens.library.getArtistScrollBubbleLabel
+import com.secondjb.prism.ui.screens.library.getPlaylistScrollBubbleLabel
+import com.secondjb.prism.ui.screens.library.getTrackScrollBubbleLabel
+import com.secondjb.prism.ui.screens.library.isAlbumScrollBubbleEnabled
+import com.secondjb.prism.ui.screens.library.isArtistScrollBubbleEnabled
+import com.secondjb.prism.ui.screens.library.isPlaylistScrollBubbleEnabled
+import com.secondjb.prism.ui.screens.library.isTrackScrollBubbleEnabled
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,5 +88,110 @@ class LibraryUiStateTest {
         assertEquals("Artists", LibraryFilterChip.ARTISTS.label)
         assertEquals("All Songs", LibraryFilterChip.ALL_SONGS.label)
         assertEquals("Albums", LibraryFilterChip.ALBUMS.label)
+    }
+
+    @Test
+    fun testSortAwareTrackScrollBubbleLabel() {
+        val track = Track(
+            id = "t1",
+            uri = "u1",
+            title = "Zebra Song",
+            artist = "Miles Davis",
+            album = "Kind of Blue",
+            durationMs = 225_000L, // 3:45
+            year = 1959
+        )
+
+        assertTrue(isTrackScrollBubbleEnabled(SongSortOption.TITLE_ASC))
+        assertEquals("Z", getTrackScrollBubbleLabel(track, SongSortOption.TITLE_ASC))
+        assertEquals("Z", getTrackScrollBubbleLabel(track, SongSortOption.TITLE_DESC))
+
+        // Artist sort must come from artist, not title
+        assertTrue(isTrackScrollBubbleEnabled(SongSortOption.ARTIST_ASC))
+        assertEquals("M", getTrackScrollBubbleLabel(track, SongSortOption.ARTIST_ASC))
+        assertEquals("M", getTrackScrollBubbleLabel(track, SongSortOption.ARTIST_DESC))
+
+        // Album sort must come from album, not title
+        assertTrue(isTrackScrollBubbleEnabled(SongSortOption.ALBUM_ASC))
+        assertEquals("K", getTrackScrollBubbleLabel(track, SongSortOption.ALBUM_ASC))
+        assertEquals("K", getTrackScrollBubbleLabel(track, SongSortOption.ALBUM_DESC))
+
+        // Duration sort shows formatted duration
+        assertTrue(isTrackScrollBubbleEnabled(SongSortOption.DURATION_DESC))
+        assertEquals("3:45", getTrackScrollBubbleLabel(track, SongSortOption.DURATION_DESC))
+        assertEquals("3:45", getTrackScrollBubbleLabel(track, SongSortOption.DURATION_ASC))
+
+        // Year sort shows year when present
+        assertTrue(isTrackScrollBubbleEnabled(SongSortOption.YEAR_DESC))
+        assertEquals("1959", getTrackScrollBubbleLabel(track, SongSortOption.YEAR_DESC))
+        assertNull(getTrackScrollBubbleLabel(track.copy(year = null), SongSortOption.YEAR_ASC))
+
+        // Date Added hides the bubble completely
+        assertFalse(isTrackScrollBubbleEnabled(SongSortOption.DATE_ADDED_DESC))
+        assertFalse(isTrackScrollBubbleEnabled(SongSortOption.DATE_ADDED_ASC))
+        assertNull(getTrackScrollBubbleLabel(track, SongSortOption.DATE_ADDED_DESC))
+        assertNull(getTrackScrollBubbleLabel(track, SongSortOption.DATE_ADDED_ASC))
+
+        // Device Family Order hides the bubble
+        assertFalse(isTrackScrollBubbleEnabled(SongSortOption.DEVICE_FAMILY_ORDER_DESC))
+        assertNull(getTrackScrollBubbleLabel(track, SongSortOption.DEVICE_FAMILY_ORDER_ASC))
+    }
+
+    @Test
+    fun testSortAwareAlbumArtistPlaylistScrollBubbleLabels() {
+        val album = Album(id = "a1", title = "Discovery", artist = "Daft Punk", year = 2001, trackCount = 14)
+        assertEquals("D", getAlbumScrollBubbleLabel(album, AlbumSortOption.TITLE_ASC))
+        assertEquals("D", getAlbumScrollBubbleLabel(album.copy(title = "Random"), AlbumSortOption.ARTIST_ASC))
+        assertEquals("2001", getAlbumScrollBubbleLabel(album, AlbumSortOption.YEAR_DESC))
+        assertFalse(isAlbumScrollBubbleEnabled(AlbumSortOption.TRACK_COUNT_DESC))
+        assertNull(getAlbumScrollBubbleLabel(album, AlbumSortOption.TRACK_COUNT_DESC))
+
+        val artist = Artist(id = "ar1", name = "Justice")
+        assertTrue(isArtistScrollBubbleEnabled(ArtistSortOption.NAME_ASC))
+        assertEquals("J", getArtistScrollBubbleLabel(artist, ArtistSortOption.NAME_ASC))
+        assertFalse(isArtistScrollBubbleEnabled(ArtistSortOption.TRACK_COUNT_DESC))
+        assertNull(getArtistScrollBubbleLabel(artist, ArtistSortOption.TRACK_COUNT_DESC))
+
+        val playlist = Playlist(id = "p1", name = "Workout")
+        assertTrue(isPlaylistScrollBubbleEnabled(PlaylistSortOption.NAME_ASC))
+        assertEquals("W", getPlaylistScrollBubbleLabel(playlist, PlaylistSortOption.NAME_ASC))
+        assertFalse(isPlaylistScrollBubbleEnabled(PlaylistSortOption.TRACK_COUNT_DESC))
+        assertNull(getPlaylistScrollBubbleLabel(playlist, PlaylistSortOption.TRACK_COUNT_DESC))
+    }
+
+    @Test
+    fun testAllSongsQuickActionDispatchesToCorrectControllerAction() {
+        val track1 = Track("1", "u1", "First", "Artist", "Album", 180_000L)
+        val track2 = Track("2", "u2", "Second", "Artist", "Album", 180_000L)
+        val controller = FakePlaybackController()
+        var toggledTrackId: String? = null
+
+        dispatchAllSongsQuickAction(
+            action = AllSongsQuickAction.FAVORITE,
+            track = track1,
+            onToggleLike = { toggledTrackId = it },
+            onAddToQueue = { controller.addToQueue(it) },
+            onPlayNext = { controller.playNext(it) }
+        )
+        assertEquals("1", toggledTrackId)
+        assertTrue(controller.queueList.isEmpty())
+
+        dispatchAllSongsQuickAction(
+            action = AllSongsQuickAction.ADD_TO_QUEUE,
+            track = track1,
+            onToggleLike = { toggledTrackId = it },
+            onAddToQueue = { controller.addToQueue(it) },
+            onPlayNext = { controller.playNext(it) }
+        )
+        assertEquals(listOf(track1), controller.queueList)
+
+        dispatchAllSongsQuickAction(
+            action = AllSongsQuickAction.PLAY_NEXT,
+            track = track2,
+            onToggleLike = { toggledTrackId = it },
+            onAddToQueue = { controller.addToQueue(it) },
+            onPlayNext = { controller.playNext(it) }
+        )
+        assertEquals(listOf(track2, track1), controller.queueList)
     }
 }
