@@ -120,7 +120,14 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 			val sleepTimerState by sleepTimerManager.timerState.collectAsState()
-			val discoveryManager = remember { NsdDiscoveryManager(appContext) }
+			val discoveryManager = remember {
+				NsdDiscoveryManager(
+					context = appContext,
+					localDeviceIdProvider = { preferencesRepository.getOrCreateLocalDeviceId() },
+					localDeviceName = android.os.Build.MODEL?.takeIf { it.isNotBlank() }?.let { "Prism Android ($it)" }
+						?: "Prism Android Companion"
+				)
+			}
 			val syncViewModel = remember {
 				SyncViewModel(
 					discoveryManager = discoveryManager,
@@ -158,40 +165,44 @@ class MainActivity : ComponentActivity() {
 					playbackEngine.addTrackToActivePlaylist(track, playlistId)
 				}
 				libraryViewModel.onPlaylistsChanged = {
-					syncViewModel.sendPlaylistSync()
+					if (!syncViewModel.effectiveStatsOnly.value) {
+						syncViewModel.sendPlaylistSync()
+					}
 				}
 				syncViewModel.onRemoteStateReconciled = { remoteState ->
-					val localState = playbackEngine.playbackState.value
-					val isDesktopConnectedNow = syncViewModel.connectionState.value is TransportConnectionState.Connected
-					val isDesktopOut = syncViewModel.isDesktopOutputEnabled.value
-					val isLocalOut = syncViewModel.isLocalOutputEnabled.value
-					val desktopIsAuthority = isDesktopConnectedNow && isDesktopOut
-					val phoneIsMoreRecent = localState.isPlaying || (localState.lastActionTimestampMs > remoteState.lastActionTimestampMs && localState.currentTrack != null)
+					if (!syncViewModel.effectiveStatsOnly.value) {
+						val localState = playbackEngine.playbackState.value
+						val isDesktopConnectedNow = syncViewModel.connectionState.value is TransportConnectionState.Connected
+						val isDesktopOut = syncViewModel.isDesktopOutputEnabled.value
+						val isLocalOut = syncViewModel.isLocalOutputEnabled.value
+						val desktopIsAuthority = isDesktopConnectedNow && isDesktopOut
+						val phoneIsMoreRecent = localState.isPlaying || (localState.lastActionTimestampMs > remoteState.lastActionTimestampMs && localState.currentTrack != null)
 
-					if ((desktopIsAuthority || !phoneIsMoreRecent) && remoteState.currentTrack != null) {
-						lifecycleScope.launch(Dispatchers.Default) {
-							val localMatch = syncViewModel.findLocalMatch(remoteState.currentTrack) ?: remoteState.currentTrack
-							val matchedQueue = if (isLocalOut) {
-								remoteState.queue.map { syncViewModel.findLocalMatch(it) ?: it }
-							} else {
-								remoteState.queue
-							}
-							val matchedUserQueue = if (isLocalOut) {
-								remoteState.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
-							} else {
-								remoteState.userQueue
-							}
-							kotlinx.coroutines.withContext(Dispatchers.Main) {
-								playbackEngine.syncFromRemoteQueue(
-									currentTrack = localMatch,
-									queue = matchedQueue,
-									userQueue = matchedUserQueue,
-									positionMs = remoteState.positionMs,
-									isPlaying = remoteState.isPlaying,
-									loadToPlayer = isLocalOut,
-									remoteIsShuffled = remoteState.isShuffled,
-									remoteRepeatMode = remoteState.repeatMode
-								)
+						if ((desktopIsAuthority || !phoneIsMoreRecent) && remoteState.currentTrack != null) {
+							lifecycleScope.launch(Dispatchers.Default) {
+								val localMatch = syncViewModel.findLocalMatch(remoteState.currentTrack) ?: remoteState.currentTrack
+								val matchedQueue = if (isLocalOut) {
+									remoteState.queue.map { syncViewModel.findLocalMatch(it) ?: it }
+								} else {
+									remoteState.queue
+								}
+								val matchedUserQueue = if (isLocalOut) {
+									remoteState.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
+								} else {
+									remoteState.userQueue
+								}
+								kotlinx.coroutines.withContext(Dispatchers.Main) {
+									playbackEngine.syncFromRemoteQueue(
+										currentTrack = localMatch,
+										queue = matchedQueue,
+										userQueue = matchedUserQueue,
+										positionMs = remoteState.positionMs,
+										isPlaying = remoteState.isPlaying,
+										loadToPlayer = isLocalOut,
+										remoteIsShuffled = remoteState.isShuffled,
+										remoteRepeatMode = remoteState.repeatMode
+									)
+								}
 							}
 						}
 					}
@@ -205,7 +216,10 @@ class MainActivity : ComponentActivity() {
 			val activeDeviceId by syncViewModel.activeDeviceId.collectAsState()
 
 			val connectionState by syncViewModel.connectionState.collectAsState()
-			val isDesktopConnected = connectionState is TransportConnectionState.Connected
+			val effectiveStatsOnly by syncViewModel.effectiveStatsOnly.collectAsState()
+			val statsOnlyStatusMessage by syncViewModel.statsOnlyStatusMessage.collectAsState()
+			val isTransportConnected = connectionState is TransportConnectionState.Connected
+			val isDesktopConnected = isTransportConnected && !effectiveStatsOnly
 			val isDesktopOutputEnabled by syncViewModel.isDesktopOutputEnabled.collectAsState()
 			val isLocalOutputEnabled by syncViewModel.isLocalOutputEnabled.collectAsState()
 			val connectedServerName by syncViewModel.connectedServerName.collectAsState()
@@ -236,8 +250,19 @@ class MainActivity : ComponentActivity() {
 
 			var lastKnownRemoteState by remember { mutableStateOf<PlaybackState?>(null) }
 			var skipNextDisconnectHandoff by remember { mutableStateOf(false) }
-			LaunchedEffect(remotePlaybackState) {
-				if (remotePlaybackState != null) {
+			LaunchedEffect(effectiveStatsOnly) {
+				if (effectiveStatsOnly) {
+					lastKnownRemoteState = null
+					skipNextDisconnectHandoff = false
+					playbackEngine.isRemoteOnlyActive = false
+					playbackEngine.restoreLocalOutput()
+					com.secondjb.prism.core.service.MediaSessionBridge.isRemoteActive = false
+					com.secondjb.prism.core.service.MediaSessionBridge.isRemotePlaying = false
+					com.secondjb.prism.core.service.MediaSessionBridge.onStateChanged?.invoke()
+				}
+			}
+			LaunchedEffect(remotePlaybackState, effectiveStatsOnly) {
+				if (!effectiveStatsOnly && remotePlaybackState != null) {
 					lastKnownRemoteState = remotePlaybackState
 				}
 			}
@@ -835,9 +860,13 @@ class MainActivity : ComponentActivity() {
 						isRemoteActive = isRemoteOnlyActive,
 						isBluetoothActive = isBluetoothConnected && !isRemoteOnlyActive,
 						bluetoothDeviceName = bluetoothDeviceName,
-						remoteDeviceName = connectedServerName?.ifBlank { "Desktop" } ?: "Desktop",
+						remoteDeviceName = if (effectiveStatsOnly) "Desktop" else (connectedServerName?.ifBlank { "Desktop" } ?: "Desktop"),
 						connectedDeviceName = connectedServerName,
-						isDesktopConnected = isDesktopConnected,
+						connectedDeviceId = connectedEndpoint?.deviceId,
+						isDesktopConnected = isTransportConnected,
+						isStatsOnlyActive = effectiveStatsOnly,
+						statsOnlyStatusMessage = statsOnlyStatusMessage,
+						onToggleStatsOnlySync = { syncViewModel.setStatsOnlySync(it) },
 						pairedDevices = pairedDevices,
 						onConnectToPairedDevice = { syncViewModel.connectToPairedDevice(it) },
 						onDeletePairedDevice = { syncViewModel.deletePairing(it) },
@@ -1012,14 +1041,15 @@ class MainActivity : ComponentActivity() {
 								showQrPairingDialog = true
 							},
 							isDesktopConnected = isDesktopConnected,
-							isDesktopOutputEnabled = isDesktopOutputEnabled,
-							isLocalOutputEnabled = isLocalOutputEnabled,
+							isDesktopOutputEnabled = if (effectiveStatsOnly) false else isDesktopOutputEnabled,
+							isLocalOutputEnabled = if (effectiveStatsOnly) true else isLocalOutputEnabled,
 							isBluetoothConnected = isBluetoothConnected,
 							bluetoothDeviceName = bluetoothDeviceName,
-							connectedDeviceName = connectedServerName,
-							connectedEndpointInfo = connectedEndpoint?.let { "ws://${it.host}:${it.port}" },
-							availableDiscoveredDevices = discoveredDevices,
-							pairedDevices = pairedDevices,
+							isStatsOnlyMode = effectiveStatsOnly,
+							connectedDeviceName = if (effectiveStatsOnly) null else connectedServerName,
+							connectedEndpointInfo = if (effectiveStatsOnly) null else connectedEndpoint?.let { "ws://${it.host}:${it.port}" },
+							availableDiscoveredDevices = if (effectiveStatsOnly) emptyList() else discoveredDevices,
+							pairedDevices = if (effectiveStatsOnly) emptyList() else pairedDevices,
 							starredDeviceId = starredDeviceId,
 							onSetStarredDevice = { syncViewModel.setStarredDevice(it) },
 							onToggleDesktopOutput = handleToggleDesktopOutput,
@@ -1073,39 +1103,41 @@ class MainActivity : ComponentActivity() {
 						)
 					}
 
-					// Device Family First-Pairing Invitation Dialog
+					// Device Family First-Pairing Invitation Dialog (suppressed in Stats-Only Sync mode)
 					val pendingFamilyDevice by syncViewModel.pendingFamilyPairingDevice.collectAsState()
-					pendingFamilyDevice?.let { dev ->
-						AlertDialog(
-							onDismissRequest = { syncViewModel.dismissFamilyPairingPrompt() },
-							title = {
-								Text(
-									text = "Add to Device Family?",
-									style = MaterialTheme.typography.titleMedium,
-									fontWeight = FontWeight.Bold
-								)
-							},
-							text = {
-								Text(
-									text = "Would you like to add '${dev.name}' to your Device Family? Playlists, queues, and listening statistics will automatically synchronize between both devices.",
-									style = MaterialTheme.typography.bodyMedium
-								)
-							},
-							confirmButton = {
-								Button(
-									onClick = { syncViewModel.confirmAddToDeviceFamily(dev, true) }
-								) {
-									Text("Add to Family")
+					if (!effectiveStatsOnly) {
+						pendingFamilyDevice?.let { dev ->
+							AlertDialog(
+								onDismissRequest = { syncViewModel.dismissFamilyPairingPrompt() },
+								title = {
+									Text(
+										text = "Add to Device Family?",
+										style = MaterialTheme.typography.titleMedium,
+										fontWeight = FontWeight.Bold
+									)
+								},
+								text = {
+									Text(
+										text = "Would you like to add '${dev.name}' to your Device Family? Playlists, queues, and listening statistics will automatically synchronize between both devices.",
+										style = MaterialTheme.typography.bodyMedium
+									)
+								},
+								confirmButton = {
+									Button(
+										onClick = { syncViewModel.confirmAddToDeviceFamily(dev, true) }
+									) {
+										Text("Add to Family")
+									}
+								},
+								dismissButton = {
+									TextButton(
+										onClick = { syncViewModel.confirmAddToDeviceFamily(dev, false) }
+									) {
+										Text("Not Now")
+									}
 								}
-							},
-							dismissButton = {
-								TextButton(
-									onClick = { syncViewModel.confirmAddToDeviceFamily(dev, false) }
-								) {
-									Text("Not Now")
-								}
-							}
-						)
+							)
+						}
 					}
 
 					// Smart Library File Sync Dialog
@@ -1321,7 +1353,11 @@ fun PrismAppRoot(
 	bluetoothDeviceName: String? = null,
 	remoteDeviceName: String = "Desktop",
 	connectedDeviceName: String? = null,
+	connectedDeviceId: String? = null,
 	isDesktopConnected: Boolean = false,
+	isStatsOnlyActive: Boolean = false,
+	statsOnlyStatusMessage: String? = null,
+	onToggleStatsOnlySync: (Boolean) -> Unit = { preferencesRepository.setStatsOnlySync(it) },
 	pairedDevices: List<com.secondjb.prism.core.data.PairedDevice> = emptyList(),
 	onConnectToPairedDevice: (com.secondjb.prism.core.data.PairedDevice) -> Unit = {},
 	onDeletePairedDevice: (com.secondjb.prism.core.data.PairedDevice) -> Unit = {},
@@ -1509,13 +1545,17 @@ fun PrismAppRoot(
 						onRescanLibrary = onRescanLibrary,
 						onScanQrClick = onOpenQrPairing,
 						connectedDeviceName = connectedDeviceName,
+						connectedDeviceId = connectedDeviceId,
 						isDesktopConnected = isDesktopConnected,
+						isStatsOnlyActive = isStatsOnlyActive,
+						statsOnlyStatusMessage = statsOnlyStatusMessage,
 						pairedDevices = pairedDevices,
 						onConnectToPairedDevice = onConnectToPairedDevice,
 						onDeletePairedDevice = onDeletePairedDevice,
 						onStartFileSync = onOpenSmartFileSync,
 						onSyncStatsNow = onSyncStatsNow,
-						onClearStatsHistory = onClearStatsHistory
+						onClearStatsHistory = onClearStatsHistory,
+						onToggleStatsOnlySync = onToggleStatsOnlySync
 					)
 				}
 			}

@@ -29,6 +29,7 @@ import com.secondjb.prism.core.sync.transport.SyncTransport
 import com.secondjb.prism.core.sync.transport.TransportConnectionState
 import com.secondjb.prism.domain.model.PlaybackState
 import com.secondjb.prism.domain.model.Track
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,9 +37,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -80,16 +86,51 @@ class SyncViewModel(
     private val statsRepository: com.secondjb.prism.core.stats.ListeningStatsRepository? = null,
     private val playlistRepository: com.secondjb.prism.core.data.PlaylistRepository? = null,
     private val cacheDir: File? = null,
-    private val context: Context? = null
+    private val context: Context? = null,
+    discoveredDevicesFlow: StateFlow<List<DeviceNode>>? = discoveryManager?.discoveredDevices,
+    private val endpointResolverOverride: DeviceEndpointResolver? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
+    private val localDeviceId: String by lazy {
+        preferencesRepository?.getOrCreateLocalDeviceId() ?: ""
+    }
+
+    private val localDeviceName: String by lazy {
+        val model = try {
+            android.os.Build.MODEL?.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+        if (model != null) "Prism Android ($model)" else "Prism Android Companion"
+    }
+
     private val endpointResolver by lazy {
-        context?.let { DeviceEndpointResolver(it, discoveryManager) }
+        endpointResolverOverride ?: context?.let {
+            DeviceEndpointResolver(
+                context = it,
+                discoveryManager = discoveryManager,
+                localDeviceIdProvider = { localDeviceId },
+                localDeviceName = localDeviceName
+            )
+        }
     }
 
     val connectionState: StateFlow<TransportConnectionState> = transport.connectionState
-    val discoveredDevices: StateFlow<List<DeviceNode>> = discoveryManager?.discoveredDevices ?: MutableStateFlow(emptyList())
+    val discoveredDevices: StateFlow<List<DeviceNode>> = discoveredDevicesFlow ?: MutableStateFlow(emptyList())
     val pairedDevices: StateFlow<List<PairedDevice>> = preferencesRepository?.pairedDevices ?: MutableStateFlow(emptyList())
+
+    private val _localStatsOnly = MutableStateFlow(preferencesRepository?.preferences?.value?.statsOnlySync ?: false)
+    val localStatsOnly: StateFlow<Boolean> = _localStatsOnly.asStateFlow()
+
+    private val _peerStatsOnly = MutableStateFlow(false)
+    val peerStatsOnly: StateFlow<Boolean> = _peerStatsOnly.asStateFlow()
+
+    private val _effectiveStatsOnly = MutableStateFlow(_localStatsOnly.value)
+    val effectiveStatsOnly: StateFlow<Boolean> = _effectiveStatsOnly.asStateFlow()
+
+    private val _statsOnlyStatusMessage = MutableStateFlow<String?>(null)
+    val statsOnlyStatusMessage: StateFlow<String?> = _statsOnlyStatusMessage.asStateFlow()
 
     private val _pendingFamilyPairingDevice = MutableStateFlow<PairedDevice?>(null)
     val pendingFamilyPairingDevice: StateFlow<PairedDevice?> = _pendingFamilyPairingDevice.asStateFlow()
@@ -183,8 +224,14 @@ class SyncViewModel(
     private var incomingFramesJob: Job? = null
     private var connectionStateJob: Job? = null
     private var discoveryObserverJob: Job? = null
+    private var statsOnlyPrefObserverJob: Job? = null
+    private var statsAutoPushObserverJob: Job? = null
+    private var livenessVerifyJob: Job? = null
+    private val connectMutex = Mutex()
     @Volatile
     private var isConnectingOrResolving: Boolean = false
+    @Volatile
+    private var rejectedTokenForSession: String? = null
 
     private fun updateLocalTrackCache(tracks: List<Track>) {
         cachedLocalTracks = tracks
@@ -195,6 +242,8 @@ class SyncViewModel(
         triggerBurstDiscovery()
         observeIncomingFrames()
         observeConnectionState()
+        observeStatsOnlyPreference()
+        observeLocalStatsEvents()
         preloadLocalTracks()
         startPositionTicker()
         registerNetworkCallback()
@@ -203,20 +252,198 @@ class SyncViewModel(
         observeDiscoveredDevices()
     }
 
-    private fun observeDiscoveredDevices() {
-        val dm = discoveryManager ?: return
-        discoveryObserverJob = viewModelScope.launch {
-            dm.discoveredDevices.collect { nodes ->
-                val currentConn = connectionState.value
-                val isBusy = isConnectingOrResolving || currentConn is TransportConnectionState.Connected || currentConn is TransportConnectionState.Connecting
-                if (!isBusy && !isManuallyDisconnected && nodes.isNotEmpty()) {
-                    val paired = preferencesRepository?.pairedDevices?.value ?: emptyList()
-                    val match = paired.firstOrNull { p ->
-                        nodes.any { n -> n.ipAddress == p.host || n.name.equals(p.name, ignoreCase = true) }
+    private fun buildEndpointWithIdentity(
+        host: String,
+        port: Int,
+        authToken: String? = null,
+        fingerprint: String? = null,
+        deviceId: String? = null
+    ): ConnectionEndpoint = ConnectionEndpoint(
+        host = host,
+        port = port,
+        authToken = authToken,
+        fingerprint = fingerprint,
+        deviceId = deviceId,
+        localDeviceId = localDeviceId.takeIf { it.isNotBlank() },
+        localDeviceName = localDeviceName,
+        localStatsOnly = _localStatsOnly.value
+    )
+
+    private fun observeStatsOnlyPreference() {
+        val repo = preferencesRepository ?: return
+        statsOnlyPrefObserverJob = viewModelScope.launch {
+            repo.preferences
+                .map { it.statsOnlySync }
+                .distinctUntilChanged()
+                .collect { prefEnabled ->
+                    if (prefEnabled != _localStatsOnly.value) {
+                        applyLocalStatsOnlyChange(prefEnabled, sendFrames = true)
                     }
-                    if (match != null) {
-                        Log.i("PrismSync", "Discovered paired device via mDNS! Triggering immediate connect: ${match.name}")
-                        connectToPairedDevice(match)
+                }
+        }
+    }
+
+    private fun observeLocalStatsEvents() {
+        val repo = statsRepository ?: return
+        statsAutoPushObserverJob = viewModelScope.launch(ioDispatcher) {
+            repo.localEventLoggedTrigger
+                .drop(1)
+                .collect {
+                    if (connectionState.value is TransportConnectionState.Connected &&
+                        preferencesRepository?.preferences?.value?.autoSyncStats != false
+                    ) {
+                        val events = repo.fetchAllEventsForSync()
+                        if (events.isNotEmpty()) {
+                            transport.sendFrame(SyncFrame.StatsSync(events))
+                        }
+                    }
+                }
+        }
+    }
+
+    fun setStatsOnlySync(enabled: Boolean) {
+        preferencesRepository?.setStatsOnlySync(enabled)
+        applyLocalStatsOnlyChange(enabled, sendFrames = true)
+    }
+
+    private fun applyLocalStatsOnlyChange(enabled: Boolean, sendFrames: Boolean) {
+        _localStatsOnly.value = enabled
+        recomputeEffectiveStatsOnly()
+
+        if (sendFrames && connectionState.value is TransportConnectionState.Connected) {
+            viewModelScope.launch(ioDispatcher) {
+                val senderId = localDeviceId.takeIf { it.isNotBlank() }
+                if (enabled) {
+                    transport.sendFrame(
+                        SyncFrame.SyncModeUpdate(
+                            statsOnly = true,
+                            senderDeviceId = senderId
+                        )
+                    )
+                } else {
+                    transport.sendFrame(
+                        SyncFrame.SyncModeUpdate(
+                            statsOnly = false,
+                            senderDeviceId = senderId
+                        )
+                    )
+                    transport.sendFrame(
+                        SyncFrame.SyncModeQuery(
+                            senderDeviceId = senderId
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun recomputeEffectiveStatsOnly() {
+        val effective = _localStatsOnly.value || _peerStatsOnly.value
+        val wasEffective = _effectiveStatsOnly.value
+        _effectiveStatsOnly.value = effective
+        _statsOnlyStatusMessage.value = if (_peerStatsOnly.value && !_localStatsOnly.value) {
+            "Peer has Stats-Only Sync enabled"
+        } else {
+            null
+        }
+        if (effective && !wasEffective) {
+            enterStatsOnlyIsolation()
+        } else if (effective) {
+            enterStatsOnlyIsolation()
+        }
+    }
+
+    private fun enterStatsOnlyIsolation() {
+        _isDesktopOutputEnabled.value = false
+        _isLocalOutputEnabled.value = true
+        _activeDeviceId.value = "local"
+        _remotePlaybackState.value = null
+        _remotePositionMsFlow.value = 0L
+        _trackNotFoundPrompt.value = null
+    }
+
+    private fun matchesPairedDeviceNode(node: DeviceNode, paired: PairedDevice): Boolean {
+        val pairedStableId = paired.deviceId?.takeIf { it.isNotBlank() }
+            ?: paired.id.takeIf { it.isNotBlank() && !it.contains(':') }
+        val nodeHasStableId = !node.id.contains(':')
+        if (pairedStableId != null && nodeHasStableId) {
+            return node.id == pairedStableId
+        }
+        return node.ipAddress == paired.host || DeviceEndpointResolver.matchesDeviceName(node.name, paired.name)
+    }
+
+    private fun observeDiscoveredDevices() {
+        discoveryObserverJob = viewModelScope.launch {
+            discoveredDevices.collect { nodes ->
+                if (nodes.isEmpty()) return@collect
+                val pairedList = preferencesRepository?.pairedDevices?.value ?: emptyList()
+
+                // Update stored IP/port/deviceId for any discovered paired device whose address changed
+                var matchedForConnect: Pair<PairedDevice, DeviceNode>? = null
+                for (paired in pairedList) {
+                    val node = nodes.firstOrNull { matchesPairedDeviceNode(it, paired) } ?: continue
+                    val resolvedDeviceId = node.id.takeIf { !it.contains(':') } ?: paired.deviceId
+                    val needsUpdate = node.ipAddress != paired.host ||
+                        node.port != paired.port ||
+                        (resolvedDeviceId != null && resolvedDeviceId != paired.deviceId)
+                    val updatedPaired = if (needsUpdate) {
+                        val copy = paired.copy(
+                            id = resolvedDeviceId ?: paired.id,
+                            deviceId = resolvedDeviceId,
+                            host = node.ipAddress,
+                            port = node.port
+                        )
+                        preferencesRepository?.savePairedDevice(copy)
+                        copy
+                    } else {
+                        paired
+                    }
+                    if (matchedForConnect == null) {
+                        matchedForConnect = updatedPaired to node
+                    }
+                }
+
+                val currentConn = connectionState.value
+                val currentEndpoint = _connectedEndpoint.value
+                val target = matchedForConnect
+                if (!isManuallyDisconnected && target != null) {
+                    val (pairedMatch, node) = target
+                    val isConnectingToStaleIp = currentConn is TransportConnectionState.Connecting &&
+                        currentEndpoint != null &&
+                        (currentEndpoint.host != node.ipAddress || currentEndpoint.port != node.port)
+                    val shouldConnect = (!isConnectingOrResolving &&
+                        currentConn !is TransportConnectionState.Connected &&
+                        currentConn !is TransportConnectionState.Connecting) || isConnectingToStaleIp
+
+                    if (shouldConnect && (pairedMatch.token.isBlank() || pairedMatch.token != rejectedTokenForSession)) {
+                        Log.i("PrismSync", "Discovered paired device (${pairedMatch.name}) at ${node.ipAddress}:${node.port}! Connecting...")
+                        if (isConnectingToStaleIp) {
+                            connectJob?.cancel()
+                        }
+                        connectJob = viewModelScope.launch(ioDispatcher) {
+                            connectMutex.withLock {
+                                val latestConn = connectionState.value
+                                val latestEndpoint = _connectedEndpoint.value
+                                val stillStaleConnecting = latestConn is TransportConnectionState.Connecting &&
+                                    latestEndpoint != null &&
+                                    (latestEndpoint.host != node.ipAddress || latestEndpoint.port != node.port)
+                                if (!isManuallyDisconnected &&
+                                    latestConn !is TransportConnectionState.Connected &&
+                                    (latestConn !is TransportConnectionState.Connecting || stillStaleConnecting)
+                                ) {
+                                    connectToResolvedEndpoint(
+                                        endpoint = buildEndpointWithIdentity(
+                                            host = node.ipAddress,
+                                            port = node.port,
+                                            authToken = pairedMatch.token,
+                                            deviceId = node.id.takeIf { !it.contains(':') } ?: pairedMatch.deviceId
+                                        ),
+                                        displayName = pairedMatch.name,
+                                        token = pairedMatch.token
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -227,16 +454,40 @@ class SyncViewModel(
         val ctx = context ?: return
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
             .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                Log.i("PrismSync", "Wi-Fi/Network available! Triggering auto-reconnect...")
+                Log.i("PrismSync", "Wi-Fi/LAN network available! Checking sync connection...")
                 reconnectAttempt = 0
-                autoConnectRecentPairedDevice()
-                if (isAppForeground) {
+                if (connectionState.value is TransportConnectionState.Connected) {
+                    verifyConnectionLivenessAndRecover()
+                } else if (!isManuallyDisconnected) {
+                    autoConnectRecentPairedDevice()
+                    if (isAppForeground) {
+                        triggerBurstDiscovery()
+                        startAutoReconnectLoop()
+                    }
+                }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+                reconnectAttempt = 0
+                if (connectionState.value is TransportConnectionState.Connected) {
+                    verifyConnectionLivenessAndRecover()
+                } else if (!isManuallyDisconnected && isAppForeground) {
                     triggerBurstDiscovery()
-                    startAutoReconnectLoop()
+                    autoConnectRecentPairedDevice()
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (connectionState.value is TransportConnectionState.Connected) {
+                    val host = _connectedEndpoint.value?.host
+                    if (host != "127.0.0.1" && host != "localhost") {
+                        verifyConnectionLivenessAndRecover()
+                    }
                 }
             }
         }
@@ -264,13 +515,37 @@ class SyncViewModel(
             reconnectAttempt = 0
             startPositionTicker()
             startAutoReconnectLoop()
-            triggerBurstDiscovery()
-            autoConnectRecentPairedDevice()
+            if (connectionState.value is TransportConnectionState.Connected) {
+                verifyConnectionLivenessAndRecover()
+            } else if (!isManuallyDisconnected) {
+                triggerBurstDiscovery()
+                autoConnectRecentPairedDevice()
+            }
         } else {
             burstDiscoveryJob?.cancel()
             discoveryManager?.stopDiscovery()
             positionTickerJob?.cancel()
             autoReconnectJob?.cancel()
+        }
+    }
+
+    private fun verifyConnectionLivenessAndRecover() {
+        livenessVerifyJob?.cancel()
+        livenessVerifyJob = viewModelScope.launch(ioDispatcher) {
+            val alive = try {
+                transport.verifyLiveness()
+            } catch (_: Exception) {
+                false
+            }
+            if (!alive && !isManuallyDisconnected) {
+                Log.w("PrismSync", "Detected stale WebSocket after idle/network change; tearing down and reconnecting")
+                disconnectTransportAndReset(manual = false, cancelLivenessJob = false)
+                if (isAppForeground) {
+                    triggerBurstDiscovery()
+                    startAutoReconnectLoop()
+                }
+                autoConnectRecentPairedDevice()
+            }
         }
     }
 
@@ -288,36 +563,23 @@ class SyncViewModel(
     private fun startAutoReconnectLoop() {
         autoReconnectJob?.cancel()
         if (!isAppForeground) return
-        autoReconnectJob = viewModelScope.launch(Dispatchers.IO) {
+        autoReconnectJob = viewModelScope.launch(ioDispatcher) {
             while (isActive && isAppForeground) {
                 val waitMs = computeReconnectDelayMs(reconnectAttempt)
                 delay(waitMs)
                 if (!isActive || !isAppForeground) break
                 val currentConn = connectionState.value
-                val isBusy = isConnectingOrResolving || currentConn is TransportConnectionState.Connected || currentConn is TransportConnectionState.Connecting
+                val isBusy = isConnectingOrResolving ||
+                    currentConn is TransportConnectionState.Connected ||
+                    currentConn is TransportConnectionState.Connecting
                 if (!isBusy && !isManuallyDisconnected) {
-                    isConnectingOrResolving = true
-                    try {
-                        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(10)
-                        val devices = preferencesRepository?.pairedDevices?.value ?: emptyList()
-                        if (devices.isNotEmpty()) {
-                            val mostRecent = devices.maxByOrNull { it.lastConnectedTimeMs } ?: devices.first()
-                            val resolver = endpointResolver
-                            val liveEndpoint = resolver?.resolveEndpoint(mostRecent) { updatedIp ->
-                                preferencesRepository?.savePairedDevice(
-                                    mostRecent.copy(host = updatedIp, lastConnectedTimeMs = System.currentTimeMillis())
-                                )
-                            }
-                            if (liveEndpoint != null && isActive && isAppForeground && !isManuallyDisconnected && connectionState.value !is TransportConnectionState.Connected && connectionState.value !is TransportConnectionState.Connecting) {
-                                Log.i("PrismSync", "Auto-reconnecting to ${mostRecent.name} at ${liveEndpoint.host}:${liveEndpoint.port}")
-                                _connectedEndpoint.value = liveEndpoint
-                                _connectedServerName.value = mostRecent.name
-                                lastPairingToken = mostRecent.token
-                                transport.connect(liveEndpoint)
-                            }
+                    val devices = preferencesRepository?.pairedDevices?.value ?: emptyList()
+                    if (devices.isNotEmpty()) {
+                        val mostRecent = devices.maxByOrNull { it.lastConnectedTimeMs } ?: devices.first()
+                        if (mostRecent.token.isBlank() || mostRecent.token != rejectedTokenForSession) {
+                            reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(10)
+                            attemptConnectToPairedDevice(mostRecent, userInitiated = false)
                         }
-                    } finally {
-                        isConnectingOrResolving = false
                     }
                 }
             }
@@ -326,15 +588,22 @@ class SyncViewModel(
 
     private fun autoConnectRecentPairedDevice() {
         val currentConn = connectionState.value
-        if (isConnectingOrResolving || isManuallyDisconnected || currentConn is TransportConnectionState.Connected || currentConn is TransportConnectionState.Connecting) {
+        if (isConnectingOrResolving ||
+            isManuallyDisconnected ||
+            currentConn is TransportConnectionState.Connected ||
+            currentConn is TransportConnectionState.Connecting
+        ) {
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             val devices = preferencesRepository?.pairedDevices?.value ?: return@launch
             if (devices.isNotEmpty()) {
                 val mostRecent = devices.maxByOrNull { it.lastConnectedTimeMs } ?: devices.first()
+                if (mostRecent.token.isNotBlank() && mostRecent.token == rejectedTokenForSession) {
+                    return@launch
+                }
                 Log.i("PrismSync", "Auto-connecting to previously paired device: ${mostRecent.name} (${mostRecent.host}:${mostRecent.port})")
-                connectToPairedDevice(mostRecent)
+                attemptConnectToPairedDevice(mostRecent, userInitiated = false)
             }
         }
     }
@@ -385,8 +654,9 @@ class SyncViewModel(
                         burstDiscoveryJob?.cancel()
                         discoveryManager?.stopDiscovery()
                         _lastPairingError.value = null
-                        // Default strictly to only the starred device
-                        if (_starredDeviceId.value == "desktop") {
+                        if (_effectiveStatsOnly.value) {
+                            enterStatsOnlyIsolation()
+                        } else if (_starredDeviceId.value == "desktop") {
                             _isDesktopOutputEnabled.value = true
                             _isLocalOutputEnabled.value = false
                         } else {
@@ -396,6 +666,8 @@ class SyncViewModel(
                     }
                     is TransportConnectionState.Error -> {
                         manifestRequestedThisSession = false
+                        _peerStatsOnly.value = false
+                        recomputeEffectiveStatsOnly()
                         _lastPairingError.value = state.message
                         _isDesktopOutputEnabled.value = false
                         _isLocalOutputEnabled.value = true
@@ -403,6 +675,8 @@ class SyncViewModel(
                     }
                     is TransportConnectionState.Disconnected -> {
                         manifestRequestedThisSession = false
+                        _peerStatsOnly.value = false
+                        recomputeEffectiveStatsOnly()
                         _isDesktopOutputEnabled.value = false
                         _isLocalOutputEnabled.value = true
                         _activeDeviceId.value = "local"
@@ -414,14 +688,34 @@ class SyncViewModel(
     }
 
     private fun observeIncomingFrames() {
-        incomingFramesJob = viewModelScope.launch(Dispatchers.IO) {
+        incomingFramesJob = viewModelScope.launch(ioDispatcher) {
             transport.incomingFrames.collect { frame ->
                 when (frame) {
                     is SyncFrame.Disconnect -> {
                         Log.i("PrismSync", "Received disconnect frame from server: ${frame.reason}")
-                        disconnect()
+                        if (frame.reason == "host_unpaired") {
+                            rejectedTokenForSession = lastPairingToken.takeIf { it.isNotBlank() }
+                            _lastPairingError.value = "This device was unpaired by the desktop host. Scan QR code to re-pair."
+                        }
+                        disconnectTransportOnly(manual = false)
+                    }
+                    is SyncFrame.SyncModeUpdate -> {
+                        _peerStatsOnly.value = frame.statsOnly
+                        recomputeEffectiveStatsOnly()
+                    }
+                    is SyncFrame.SyncModeQuery -> {
+                        val senderId = localDeviceId.takeIf { it.isNotBlank() }
+                        viewModelScope.launch(ioDispatcher) {
+                            transport.sendFrame(
+                                SyncFrame.SyncModeUpdate(
+                                    statsOnly = _localStatsOnly.value,
+                                    senderDeviceId = senderId
+                                )
+                            )
+                        }
                     }
                     is SyncFrame.StateSync -> {
+                        if (_effectiveStatsOnly.value) return@collect
                         val incoming = frame.playbackState
                         val reconciled = reconcilePlaybackState(incoming)
 
@@ -436,68 +730,103 @@ class SyncViewModel(
                             if (!manifestRequestedThisSession || now - lastManifestRequestRealtime > 30_000L) {
                                 manifestRequestedThisSession = true
                                 lastManifestRequestRealtime = now
-                                viewModelScope.launch(Dispatchers.IO) {
+                                viewModelScope.launch(ioDispatcher) {
                                     transport.sendFrame(SyncFrame.ManifestRequest())
                                 }
                             }
                         }
                         onRemoteStateReconciled?.invoke(reconciled)
                     }
+                    is SyncFrame.QueueSync -> {
+                        if (_effectiveStatsOnly.value) return@collect
+                    }
+                    is SyncFrame.PlaybackCommand -> {
+                        if (_effectiveStatsOnly.value) return@collect
+                    }
                     is SyncFrame.SwapDeviceTarget -> {
+                        if (_effectiveStatsOnly.value) return@collect
                         _activeDeviceId.value = frame.targetDeviceId
                     }
                     is SyncFrame.HandshakeResponse -> {
-                        Log.i("PrismSync", "HandshakeResponse: isApproved=${frame.isApproved}")
+                        Log.i("PrismSync", "HandshakeResponse: isApproved=${frame.isApproved}, statsOnly=${frame.statsOnly}, deviceId=${frame.deviceId}")
                         if (frame.isApproved) {
-                            _activeDeviceId.value = "remote"
+                            rejectedTokenForSession = null
                             _lastPairingError.value = null
-                            viewModelScope.launch(Dispatchers.IO) {
-                                transport.sendFrame(SyncFrame.ManifestRequest())
-                            }
+                            _peerStatsOnly.value = (frame.statsOnly == true)
+                            recomputeEffectiveStatsOnly()
+
                             if (frame.serverDeviceName.isNotBlank()) {
                                 _connectedServerName.value = frame.serverDeviceName
                             }
-                            if (_starredDeviceId.value == "desktop") {
-                                _isDesktopOutputEnabled.value = true
-                                _isLocalOutputEnabled.value = false
+
+                            if (_effectiveStatsOnly.value) {
+                                enterStatsOnlyIsolation()
                             } else {
-                                _isDesktopOutputEnabled.value = false
-                                _isLocalOutputEnabled.value = true
+                                _activeDeviceId.value = "remote"
+                                viewModelScope.launch(ioDispatcher) {
+                                    transport.sendFrame(SyncFrame.ManifestRequest())
+                                }
+                                if (_starredDeviceId.value == "desktop") {
+                                    _isDesktopOutputEnabled.value = true
+                                    _isLocalOutputEnabled.value = false
+                                } else {
+                                    _isDesktopOutputEnabled.value = false
+                                    _isLocalOutputEnabled.value = true
+                                }
                             }
 
-                            // Persist paired device for seamless automatic reconnection
+                            // Persist paired device by stable deviceId + token for seamless automatic reconnection
                             preferencesRepository?.let { repo ->
                                 val endpoint = _connectedEndpoint.value
-                                if (endpoint != null && lastPairingToken.isNotBlank()) {
-                                    val paired = PairedDevice(
-                                        id = "${endpoint.host}:${endpoint.port}",
-                                        name = frame.serverDeviceName.ifBlank { "Prism Desktop" },
-                                        host = endpoint.host,
-                                        port = endpoint.port,
-                                        token = lastPairingToken,
-                                        lastConnectedTimeMs = System.currentTimeMillis()
-                                    )
+                                val tokenToSave = lastPairingToken.ifBlank { endpoint?.authToken.orEmpty() }
+                                if (endpoint != null && tokenToSave.isNotBlank()) {
+                                    val resolvedDeviceId = frame.deviceId?.takeIf { it.isNotBlank() }
+                                        ?: endpoint.deviceId?.takeIf { it.isNotBlank() }
+                                    val pairedId = resolvedDeviceId ?: "${endpoint.host}:${endpoint.port}"
                                     val existing = repo.pairedDevices.value.find {
-                                        (paired.token.isNotBlank() && it.token == paired.token) ||
-                                        it.id == paired.id ||
-                                        it.host == paired.host
+                                        (resolvedDeviceId != null && (it.deviceId == resolvedDeviceId || it.id == resolvedDeviceId)) ||
+                                            (tokenToSave.isNotBlank() && it.token == tokenToSave) ||
+                                            it.id == pairedId ||
+                                            (it.host == endpoint.host && it.port == endpoint.port)
+                                    }
+                                    val resolvedName = frame.serverDeviceName.ifBlank {
+                                        existing?.name?.ifBlank { "Prism Desktop" } ?: "Prism Desktop"
                                     }
                                     if (existing == null) {
-                                        _pendingFamilyPairingDevice.value = paired
-                                        repo.savePairedDevice(paired.copy(isFamilyMember = false))
+                                        val newPaired = PairedDevice(
+                                            id = pairedId,
+                                            deviceId = resolvedDeviceId,
+                                            name = resolvedName,
+                                            host = endpoint.host,
+                                            port = endpoint.port,
+                                            token = tokenToSave,
+                                            isFamilyMember = false,
+                                            lastConnectedTimeMs = System.currentTimeMillis()
+                                        )
+                                        _pendingFamilyPairingDevice.value = newPaired
+                                        repo.savePairedDevice(newPaired)
                                     } else {
-                                        repo.savePairedDevice(existing.copy(host = endpoint.host, port = endpoint.port, lastConnectedTimeMs = System.currentTimeMillis()))
-                                        if (existing.isFamilyMember) {
+                                        val updated = existing.copy(
+                                            id = resolvedDeviceId ?: existing.id,
+                                            deviceId = resolvedDeviceId ?: existing.deviceId,
+                                            name = resolvedName,
+                                            host = endpoint.host,
+                                            port = endpoint.port,
+                                            token = tokenToSave,
+                                            lastConnectedTimeMs = System.currentTimeMillis()
+                                        )
+                                        repo.savePairedDevice(updated)
+                                        if (updated.isFamilyMember && !_effectiveStatsOnly.value) {
                                             sendPlaylistSync()
                                         }
                                     }
                                 }
                             }
 
-                            // Automatically synchronize listening stats if enabled
+                            // Automatically synchronize listening stats if enabled (kept active even in stats-only mode!)
                             if (preferencesRepository?.preferences?.value?.autoSyncStats != false) {
                                 statsRepository?.let { repo ->
-                                    viewModelScope.launch(Dispatchers.IO) {
+                                    viewModelScope.launch(ioDispatcher) {
                                         val localEvents = repo.fetchAllEventsForSync()
                                         if (localEvents.isNotEmpty()) {
                                             Log.i("PrismSync", "Auto-syncing ${localEvents.size} listening events to desktop companion")
@@ -507,10 +836,13 @@ class SyncViewModel(
                                 }
                             }
                         } else {
-                            _lastPairingError.value = "Pairing rejected by desktop: invalid token"
+                            rejectedTokenForSession = lastPairingToken.takeIf { it.isNotBlank() }
+                            _lastPairingError.value = "Pairing rejected by desktop: invalid or rotated token. Re-scan QR code to pair again."
+                            disconnectTransportOnly(manual = false)
                         }
                     }
                     is SyncFrame.TrackNotFound -> {
+                        if (_effectiveStatsOnly.value) return@collect
                         Log.w("PrismSync", "Remote track not found on desktop: ${frame.trackTitle}")
                         _trackNotFoundPrompt.value = TrackNotFoundEvent(
                             title = frame.trackTitle,
@@ -525,6 +857,7 @@ class SyncViewModel(
                         handleIncomingFileChunk(frame)
                     }
                     is SyncFrame.OutputRoutingSync -> {
+                        if (_effectiveStatsOnly.value) return@collect
                         _isDesktopOutputEnabled.value = frame.isDesktopEnabled
                         _isLocalOutputEnabled.value = frame.isCompanionEnabled
                         if (frame.starredDeviceId != null) {
@@ -533,7 +866,7 @@ class SyncViewModel(
                     }
                     is SyncFrame.StatsSync -> {
                         statsRepository?.let { repo ->
-                            viewModelScope.launch(Dispatchers.IO) {
+                            viewModelScope.launch(ioDispatcher) {
                                 val inserted = repo.insertSyncedEvents(frame.events)
                                 Log.i("PrismSync", "Received and synced ${inserted} new listening events from desktop companion")
                             }
@@ -622,6 +955,7 @@ class SyncViewModel(
     }
 
     fun toggleDesktopOutput(enabled: Boolean) {
+        if (_effectiveStatsOnly.value) return
         if (!enabled && !_isLocalOutputEnabled.value) {
             _isLocalOutputEnabled.value = true
         }
@@ -635,6 +969,7 @@ class SyncViewModel(
     }
 
     fun toggleLocalOutput(enabled: Boolean) {
+        if (_effectiveStatsOnly.value) return
         if (!enabled && !_isDesktopOutputEnabled.value) {
             return
         }
@@ -646,6 +981,7 @@ class SyncViewModel(
     }
 
     fun setStarredDevice(deviceId: String) {
+        if (_effectiveStatsOnly.value) return
         _starredDeviceId.value = deviceId
         // Default output follows the newly starred device
         if (deviceId == "desktop") {
@@ -661,7 +997,8 @@ class SyncViewModel(
     }
 
     fun sendSleepTimerCommand(mode: String, value: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (_effectiveStatsOnly.value) return
+        viewModelScope.launch(ioDispatcher) {
             val frame = SyncFrame.PlaybackCommand(
                 action = CommandAction.SET_SLEEP_TIMER,
                 sleepTimerMode = mode,
@@ -672,7 +1009,8 @@ class SyncViewModel(
     }
 
     fun sendCancelSleepTimerCommand() {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (_effectiveStatsOnly.value) return
+        viewModelScope.launch(ioDispatcher) {
             val frame = SyncFrame.PlaybackCommand(
                 action = CommandAction.CANCEL_SLEEP_TIMER
             )
@@ -681,7 +1019,8 @@ class SyncViewModel(
     }
 
     private fun sendOutputRoutingSync() {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (_effectiveStatsOnly.value) return
+        viewModelScope.launch(ioDispatcher) {
             try {
                 transport.sendFrame(
                     SyncFrame.OutputRoutingSync(
@@ -700,11 +1039,21 @@ class SyncViewModel(
         val result = QrPairingParser.parse(rawCode)
         result.onSuccess { pairing ->
             isManuallyDisconnected = false
+            rejectedTokenForSession = null
+            reconnectAttempt = 0
             _lastPairingError.value = null
-            _connectedEndpoint.value = pairing.endpoint
-            lastPairingToken = pairing.endpoint.authToken ?: ""
-            viewModelScope.launch(Dispatchers.IO) {
-                transport.connect(pairing.endpoint)
+            val enrichedEndpoint = buildEndpointWithIdentity(
+                host = pairing.endpoint.host,
+                port = pairing.endpoint.port,
+                authToken = pairing.endpoint.authToken,
+                fingerprint = pairing.endpoint.fingerprint,
+                deviceId = pairing.endpoint.deviceId
+            )
+            _connectedEndpoint.value = enrichedEndpoint
+            _connectedServerName.value = pairing.peerName
+            lastPairingToken = enrichedEndpoint.authToken ?: ""
+            viewModelScope.launch(ioDispatcher) {
+                transport.connect(enrichedEndpoint)
                     .onFailure { err ->
                         _lastPairingError.value = "Connection setup failed: ${err.message}"
                     }
@@ -715,65 +1064,163 @@ class SyncViewModel(
     }
 
     fun disconnect() {
-        isManuallyDisconnected = true
+        disconnectTransportOnly(manual = true)
+    }
+
+    private fun resetSessionUiState() {
+        _connectedEndpoint.value = null
+        _connectedServerName.value = null
+        _peerStatsOnly.value = false
+        recomputeEffectiveStatsOnly()
+        enterStatsOnlyIsolation()
+    }
+
+    private fun disconnectTransportOnly(manual: Boolean, cancelLivenessJob: Boolean = true) {
+        if (manual) {
+            isManuallyDisconnected = true
+        }
         connectJob?.cancel()
-        viewModelScope.launch(Dispatchers.IO) {
+        if (cancelLivenessJob) {
+            livenessVerifyJob?.cancel()
+        }
+        viewModelScope.launch(ioDispatcher) {
             try {
                 transport.disconnect()
             } catch (e: Exception) {
                 Log.w("PrismSync", "Error disconnecting: ${e.message}")
             }
         }
-        _connectedEndpoint.value = null
-        _connectedServerName.value = null
-        _isDesktopOutputEnabled.value = false
-        _isLocalOutputEnabled.value = true
-        _activeDeviceId.value = "local"
-        _remotePlaybackState.value = null
+        resetSessionUiState()
+    }
+
+    private suspend fun disconnectTransportAndReset(manual: Boolean, cancelLivenessJob: Boolean = true) {
+        if (manual) {
+            isManuallyDisconnected = true
+        }
+        connectJob?.cancel()
+        if (cancelLivenessJob) {
+            livenessVerifyJob?.cancel()
+        }
+        try {
+            transport.disconnect()
+        } catch (e: Exception) {
+            Log.w("PrismSync", "Error disconnecting: ${e.message}")
+        }
+        resetSessionUiState()
     }
 
     fun connectToPairedDevice(device: PairedDevice) {
-        val currentConn = connectionState.value
-        if (isConnectingOrResolving || currentConn is TransportConnectionState.Connected || currentConn is TransportConnectionState.Connecting) {
+        isManuallyDisconnected = false
+        rejectedTokenForSession = null
+        reconnectAttempt = 0
+        connectJob?.cancel()
+        connectJob = viewModelScope.launch(ioDispatcher) {
+            attemptConnectToPairedDevice(device, userInitiated = true)
+        }
+    }
+
+    private suspend fun attemptConnectToPairedDevice(device: PairedDevice, userInitiated: Boolean) {
+        if (!userInitiated && device.token.isNotBlank() && device.token == rejectedTokenForSession) {
             return
         }
-        isConnectingOrResolving = true
-        isManuallyDisconnected = false
-        connectJob?.cancel()
-        connectJob = viewModelScope.launch(Dispatchers.IO) {
+        connectMutex.withLock {
+            val currentConn = connectionState.value
+            if (!userInitiated && (currentConn is TransportConnectionState.Connected || currentConn is TransportConnectionState.Connecting)) {
+                return
+            }
+            isConnectingOrResolving = true
             try {
-                _lastPairingError.value = null
+                if (userInitiated) {
+                    _lastPairingError.value = null
+                }
                 val resolver = endpointResolver
-                val liveEndpoint = resolver?.resolveEndpoint(device) { updatedIp ->
-                    preferencesRepository?.savePairedDevice(
-                        device.copy(host = updatedIp, lastConnectedTimeMs = System.currentTimeMillis())
-                    )
-                } ?: ConnectionEndpoint(host = device.host, port = device.port, authToken = device.token)
-
-                _connectedEndpoint.value = liveEndpoint
-                _connectedServerName.value = device.name
-                lastPairingToken = device.token
-                transport.connect(liveEndpoint)
-                    .onFailure { err ->
-                        _lastPairingError.value = "Failed to connect to ${device.name}: ${err.message}"
+                val resolvedEndpoint = if (resolver != null) {
+                    val found = resolver.resolveEndpoint(device) { updatedIp, updatedPort, updatedDeviceId ->
+                        preferencesRepository?.savePairedDevice(
+                            device.copy(
+                                id = updatedDeviceId ?: device.id,
+                                deviceId = updatedDeviceId ?: device.deviceId,
+                                host = updatedIp,
+                                port = updatedPort,
+                                lastConnectedTimeMs = System.currentTimeMillis()
+                            )
+                        )
                     }
+                    if (found == null && device.host != "127.0.0.1" && device.host != "localhost") {
+                        if (userInitiated) {
+                            _lastPairingError.value = "Could not find ${device.name} on your local network."
+                        }
+                        return
+                    }
+                    found ?: ConnectionEndpoint(
+                        host = device.host,
+                        port = device.port,
+                        authToken = device.token,
+                        deviceId = device.deviceId
+                    )
+                } else {
+                    ConnectionEndpoint(
+                        host = device.host,
+                        port = device.port,
+                        authToken = device.token,
+                        deviceId = device.deviceId
+                    )
+                }
+
+                val enrichedEndpoint = buildEndpointWithIdentity(
+                    host = resolvedEndpoint.host,
+                    port = resolvedEndpoint.port,
+                    authToken = resolvedEndpoint.authToken ?: device.token,
+                    fingerprint = resolvedEndpoint.fingerprint,
+                    deviceId = resolvedEndpoint.deviceId ?: device.deviceId
+                )
+                connectToResolvedEndpoint(
+                    endpoint = enrichedEndpoint,
+                    displayName = device.name,
+                    token = device.token
+                )
             } finally {
                 isConnectingOrResolving = false
             }
         }
     }
 
+    private suspend fun connectToResolvedEndpoint(
+        endpoint: ConnectionEndpoint,
+        displayName: String,
+        token: String
+    ) {
+        _connectedEndpoint.value = endpoint
+        _connectedServerName.value = displayName
+        lastPairingToken = token
+        transport.connect(endpoint)
+            .onFailure { err ->
+                _lastPairingError.value = "Failed to connect to $displayName: ${err.message}"
+            }
+    }
+
     fun deletePairing(device: PairedDevice) {
-        preferencesRepository?.removePairedDevice(device.id)
+        preferencesRepository?.removePairedDevice(device.deviceId ?: device.id)
         disconnect()
     }
 
     fun connectToDevice(device: DeviceNode) {
         isManuallyDisconnected = false
-        val endpoint = ConnectionEndpoint(host = device.ipAddress, port = device.port)
+        rejectedTokenForSession = null
+        reconnectAttempt = 0
+        val matchedPaired = pairedDevices.value.firstOrNull { matchesPairedDeviceNode(device, it) }
+        val resolvedToken = matchedPaired?.token?.takeIf { it.isNotBlank() }
+        val resolvedDeviceId = device.id.takeIf { !it.contains(':') } ?: matchedPaired?.deviceId
+        val endpoint = buildEndpointWithIdentity(
+            host = device.ipAddress,
+            port = device.port,
+            authToken = resolvedToken,
+            deviceId = resolvedDeviceId
+        )
         _connectedEndpoint.value = endpoint
         _connectedServerName.value = device.name
-        viewModelScope.launch(Dispatchers.IO) {
+        lastPairingToken = resolvedToken ?: ""
+        viewModelScope.launch(ioDispatcher) {
             transport.connect(endpoint)
                 .onFailure { err ->
                     _lastPairingError.value = "Failed to connect to ${device.name}: ${err.message}"
@@ -782,8 +1229,9 @@ class SyncViewModel(
     }
 
     fun swapToLocalDevice() {
+        if (_effectiveStatsOnly.value) return
         _activeDeviceId.value = "local"
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             transport.sendFrame(SyncFrame.SwapDeviceTarget(targetDeviceId = "local"))
         }
     }
@@ -796,12 +1244,13 @@ class SyncViewModel(
         queueFilenames: List<String>? = null,
         seekPositionMs: Long? = null
     ) {
+        if (_effectiveStatsOnly.value) return
         lastSyncRealtime = SystemClock.elapsedRealtime()
         basePositionMs = seekPositionMs ?: 0L
         _remotePositionMsFlow.value = basePositionMs
         _remotePlaybackState.update { it?.copy(isPlaying = true, positionMs = seekPositionMs ?: 0L) }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val command = SyncFrame.PlaybackCommand(
                 action = CommandAction.PLAY_TRACK,
                 trackTitle = trackTitle,
@@ -816,6 +1265,7 @@ class SyncViewModel(
     }
 
     fun sendPlayNextCommand(track: Track) {
+        if (_effectiveStatsOnly.value) return
         val filename = (track.filePath ?: track.uri).substringAfterLast('/').substringAfterLast('\\')
         _remotePlaybackState.update { state ->
             if (state == null) null
@@ -827,7 +1277,7 @@ class SyncViewModel(
                 state.copy(queue = currentQ)
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val command = SyncFrame.PlaybackCommand(
                 action = CommandAction.PLAY_NEXT,
                 trackTitle = track.title,
@@ -840,6 +1290,7 @@ class SyncViewModel(
     }
 
     fun sendAddToQueueCommand(track: Track) {
+        if (_effectiveStatsOnly.value) return
         val filename = (track.filePath ?: track.uri).substringAfterLast('/').substringAfterLast('\\')
         _remotePlaybackState.update { state ->
             if (state == null) null
@@ -849,7 +1300,7 @@ class SyncViewModel(
                 state.copy(userQueue = currentUQ)
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val command = SyncFrame.PlaybackCommand(
                 action = CommandAction.ADD_TO_QUEUE,
                 trackTitle = track.title,
@@ -862,6 +1313,7 @@ class SyncViewModel(
     }
 
     fun sendRemoveQueueIndexCommand(index: Int) {
+        if (_effectiveStatsOnly.value) return
         _remotePlaybackState.update { state ->
             if (state == null) null
             else {
@@ -872,7 +1324,7 @@ class SyncViewModel(
                 } else state
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.REMOVE_FROM_QUEUE,
@@ -883,6 +1335,7 @@ class SyncViewModel(
     }
 
     fun sendRemoveUserQueueIndexCommand(index: Int) {
+        if (_effectiveStatsOnly.value) return
         _remotePlaybackState.update { state ->
             if (state == null) null
             else {
@@ -893,7 +1346,7 @@ class SyncViewModel(
                 } else state
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.REMOVE_FROM_USER_QUEUE,
@@ -904,6 +1357,7 @@ class SyncViewModel(
     }
 
     fun sendReorderUserQueueCommand(fromIndex: Int, toIndex: Int) {
+        if (_effectiveStatsOnly.value) return
         _remotePlaybackState.update { state ->
             if (state == null) null
             else {
@@ -915,7 +1369,7 @@ class SyncViewModel(
                 } else state
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.REORDER_USER_QUEUE,
@@ -927,6 +1381,7 @@ class SyncViewModel(
     }
 
     fun sendReorderContextQueueCommand(fromOffset: Int, toOffset: Int) {
+        if (_effectiveStatsOnly.value) return
         _remotePlaybackState.update { state ->
             if (state == null) null
             else {
@@ -941,7 +1396,7 @@ class SyncViewModel(
                 } else state
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.REORDER_CONTEXT_QUEUE,
@@ -953,10 +1408,11 @@ class SyncViewModel(
     }
 
     fun sendClearQueueCommand() {
+        if (_effectiveStatsOnly.value) return
         _remotePlaybackState.update { state ->
             state?.copy(queue = emptyList(), userQueue = emptyList())
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.CLEAR_QUEUE
@@ -972,6 +1428,7 @@ class SyncViewModel(
     fun getAllLocalTracks(): List<Track> = cachedLocalTracks
 
     fun sendRemoteCommand(action: CommandAction, seekMs: Long? = null, volume: Float? = null, repeatMode: com.secondjb.prism.domain.model.RepeatMode? = null) {
+        if (_effectiveStatsOnly.value) return
         when (action) {
             CommandAction.PAUSE -> {
                 val currentPos = _remotePositionMsFlow.value
@@ -1011,7 +1468,7 @@ class SyncViewModel(
             else -> {}
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val command = SyncFrame.PlaybackCommand(
                 action = action,
                 seekPositionMs = seekMs,
@@ -1249,14 +1706,21 @@ class SyncViewModel(
         }
     }
 
-        fun syncStatsNow() {
+    fun syncStatsNow() {
         val repo = statsRepository ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val localEvents = repo.fetchAllEventsForSync()
             if (localEvents.isNotEmpty()) {
                 Log.i("PrismSync", "Manual sync: sending ${localEvents.size} events to desktop companion")
                 transport.sendFrame(SyncFrame.StatsSync(localEvents))
             }
+        }
+    }
+
+    internal fun sendStatsEventsForTest(events: List<com.secondjb.prism.core.sync.protocol.SyncListeningEventItem>) {
+        if (events.isEmpty()) return
+        viewModelScope.launch(ioDispatcher) {
+            transport.sendFrame(SyncFrame.StatsSync(events))
         }
     }
 
@@ -1396,7 +1860,9 @@ class SyncViewModel(
                 repo.savePairedDevice(device.copy(isFamilyMember = addToFamily))
                 if (addToFamily) {
                     repo.setDeviceFamilyEnabled(true)
-                    sendPlaylistSync()
+                    if (!_effectiveStatsOnly.value) {
+                        sendPlaylistSync()
+                    }
                 }
             }
             _pendingFamilyPairingDevice.value = null
@@ -1410,11 +1876,14 @@ class SyncViewModel(
     fun cleanup() {
         autoReconnectJob?.cancel()
         connectJob?.cancel()
+        livenessVerifyJob?.cancel()
         burstDiscoveryJob?.cancel()
         positionTickerJob?.cancel()
         incomingFramesJob?.cancel()
         connectionStateJob?.cancel()
         discoveryObserverJob?.cancel()
+        statsOnlyPrefObserverJob?.cancel()
+        statsAutoPushObserverJob?.cancel()
         networkCallback?.let { cb ->
             try {
                 val cm = context?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -1423,7 +1892,7 @@ class SyncViewModel(
             networkCallback = null
         }
         discoveryManager?.stopDiscovery()
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(ioDispatcher).launch {
             try {
                 transport.disconnect()
             } catch (_: Exception) {}

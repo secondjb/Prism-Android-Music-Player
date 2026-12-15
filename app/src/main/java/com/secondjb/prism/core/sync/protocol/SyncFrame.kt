@@ -17,7 +17,9 @@ sealed class SyncFrame {
     data class HandshakeRequest(
         val clientToken: String,
         val deviceName: String,
-        val clientVersion: String = "0.1.0"
+        val clientVersion: String = "0.1.0",
+        val deviceId: String? = null,
+        val statsOnly: Boolean? = null
     ) : SyncFrame()
 
     @Serializable
@@ -25,7 +27,9 @@ sealed class SyncFrame {
     data class HandshakeResponse(
         val isApproved: Boolean,
         val serverDeviceName: String,
-        val sessionId: String
+        val sessionId: String,
+        val deviceId: String? = null,
+        val statsOnly: Boolean? = null
     ) : SyncFrame()
 
     @Serializable
@@ -128,6 +132,19 @@ sealed class SyncFrame {
     @SerialName("disconnect")
     data class Disconnect(
         val reason: String = "user_disconnect"
+    ) : SyncFrame()
+
+    @Serializable
+    @SerialName("sync_mode_update")
+    data class SyncModeUpdate(
+        val statsOnly: Boolean,
+        val senderDeviceId: String? = null
+    ) : SyncFrame()
+
+    @Serializable
+    @SerialName("sync_mode_query")
+    data class SyncModeQuery(
+        val senderDeviceId: String? = null
     ) : SyncFrame()
 }
 

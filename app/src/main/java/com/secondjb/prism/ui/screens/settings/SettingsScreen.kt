@@ -111,13 +111,17 @@ fun SettingsScreen(
     onRescanLibrary: () -> Unit = {},
     onScanQrClick: () -> Unit = {},
     connectedDeviceName: String? = null,
+    connectedDeviceId: String? = null,
     isDesktopConnected: Boolean = false,
+    isStatsOnlyActive: Boolean = false,
+    statsOnlyStatusMessage: String? = null,
     pairedDevices: List<PairedDevice> = emptyList(),
     onConnectToPairedDevice: (PairedDevice) -> Unit = {},
     onDeletePairedDevice: (PairedDevice) -> Unit = {},
     onStartFileSync: () -> Unit = {},
     onSyncStatsNow: () -> Unit = {},
     onClearStatsHistory: () -> Unit = {},
+    onToggleStatsOnlySync: (Boolean) -> Unit = { preferencesRepository.setStatsOnlySync(it) },
     modifier: Modifier = Modifier
 ) {
     val prefs by preferencesRepository.preferences.collectAsState()
@@ -673,7 +677,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (isDesktopConnected) {
+                    if (isDesktopConnected && !isStatsOnlyActive) {
                         FilledTonalButton(
                             onClick = onStartFileSync,
                             modifier = Modifier
@@ -781,6 +785,65 @@ fun SettingsScreen(
                         checked = prefs.isStatsCollectionEnabled,
                         onCheckedChange = { preferencesRepository.setStatsCollectionEnabled(it) }
                     )
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                // Stats-Only Sync switch
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Stats-Only Sync",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Sync listening stats only without showing the other device or syncing/affecting playback",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.statsOnlySync,
+                        onCheckedChange = onToggleStatsOnlySync
+                    )
+                }
+
+                val activeNotice = statsOnlyStatusMessage ?: if (prefs.statsOnlySync && isDesktopConnected) {
+                    "Stats-Only Sync active — playback sharing & remote devices hidden"
+                } else {
+                    null
+                }
+                if (activeNotice != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = activeNotice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -899,7 +962,10 @@ fun SettingsScreen(
             }
         } else {
             items(pairedDevices, key = { it.id }) { device ->
-                val isConnected = isDesktopConnected && (connectedDeviceName == device.name)
+                val isConnected = isDesktopConnected && (
+                    (!connectedDeviceId.isNullOrBlank() && (device.deviceId == connectedDeviceId || device.id == connectedDeviceId)) ||
+                        connectedDeviceName == device.name
+                    )
                 PairedDeviceItem(
                     device = device,
                     isConnected = isConnected,
