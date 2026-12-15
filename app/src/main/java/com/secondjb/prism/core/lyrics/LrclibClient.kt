@@ -18,19 +18,15 @@ object LrclibClient {
     private const val SEARCH_URL = "https://lrclib.net/api/search"
 
     fun cleanTitle(title: String): String {
-        if (title.isBlank()) return ""
-        return title
-            .replace(Regex("^\\d+[\\s.-]+"), "") // Strip leading track numbers like "01. "
-            .replace(Regex("\\s*[\\(\\[](feat|ft|with|prod\\.)[^\\)\\]]*[\\)\\]]", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\s*[\\(\\[](remaster(ed)?|deluxe|bonus|anniversary|live|explicit|official\\s*(video|audio|music\\s*video)?|mv|lyrics?|audio)[^\\)\\]]*[\\)\\]]", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\s*-\\s*(remaster(ed)?|deluxe|bonus|live|official\\s*(video|audio)?).*$", RegexOption.IGNORE_CASE), "")
-            .trim()
+        return com.secondjb.prism.core.metadata.ArtistNameParser.stripFeaturedFromTitle(title)
     }
 
     fun cleanArtist(artist: String): String {
         if (artist.isBlank()) return ""
-        return artist
-            .split(Regex("[,&/]|feat\\.|ft\\.", RegexOption.IGNORE_CASE))[0]
+        val parsed = com.secondjb.prism.core.metadata.ArtistNameParser.parseArtistString(artist)
+        val primary = parsed.firstOrNull() ?: artist
+        return primary
+            .split(Regex("[&/]"))[0]
             .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
             .trim()
     }

@@ -107,7 +107,8 @@ class MainActivity : ComponentActivity() {
 			val context = LocalContext.current
 			val appContext = context.applicationContext
 			val preferencesRepository = remember { PrismPreferencesRepository(appContext) }
-			val repository = remember { MediaStoreAudioRepository(appContext, preferencesRepository) }
+			val artistSplitRepository = remember { com.secondjb.prism.core.data.ArtistSplitRepository(appContext) }
+			val repository = remember { MediaStoreAudioRepository(appContext, preferencesRepository, artistSplitRepository) }
 			val playlistRepository = remember { PlaylistRepository(appContext) }
 			val statsRepository = remember { com.secondjb.prism.core.stats.ListeningStatsRepository(appContext) }
 			val playbackEngine = remember { LocalPlaybackEngine(appContext, statsRepository, preferencesRepository) }
@@ -149,6 +150,7 @@ class MainActivity : ComponentActivity() {
 					playlistRepository = playlistRepository,
 					artistImageRepository = artistImageRepository,
 					preferencesRepository = preferencesRepository,
+					artistSplitRepository = artistSplitRepository,
 					initialFilterChip = initialChip
 				)
 			}
@@ -805,6 +807,22 @@ class MainActivity : ComponentActivity() {
 				effectivePlaybackState.currentTrack?.artworkUri ?: lastValidArtworkUri
 			} else null
 
+			var libraryNavNonce by remember { mutableStateOf(0) }
+			val navigateToArtistInLibrary: (String) -> Unit = { artistName ->
+				isNowPlayingExpanded = false
+				val state = libraryViewModel.uiState.value
+				val match = state.artists.firstOrNull { it.name.equals(artistName, ignoreCase = true) }
+				if (match != null) {
+					libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ARTISTS)
+					libraryViewModel.openArtist(match)
+				} else {
+					libraryViewModel.openArtist(null)
+					libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ARTISTS)
+					libraryViewModel.setSearchQuery(artistName)
+				}
+				libraryNavNonce++
+			}
+
 			// Dynamic Palette Provider adapts all screens to active album art!
 			PrismDynamicThemeProvider(
 				artworkData = activeArtworkData
@@ -817,6 +835,7 @@ class MainActivity : ComponentActivity() {
 						playbackState = effectivePlaybackState,
 						playbackEngine = playbackEngine,
 						positionMsFlow = activePositionMsFlow,
+						navigateToLibraryNonce = libraryNavNonce,
 						onPlayTrack = handlePlayTrack,
 						onPlayNext = handlePlayNext,
 						onAddToQueue = handleAddToQueue,
@@ -884,9 +903,12 @@ class MainActivity : ComponentActivity() {
 						} else {
 							effectivePlaybackState
 						}
+						val artistSplitSnapshot by artistSplitRepository.snapshot.collectAsState()
 						NowPlayingScreen(
 							playbackState = stateForNowPlaying,
 							preferencesRepository = preferencesRepository,
+							artistSplitSnapshot = artistSplitSnapshot,
+							onGoToArtist = navigateToArtistInLibrary,
 							positionMsFlow = activePositionMsFlow,
 							onTogglePlayPause = handleTogglePlayPause,
 							onSeek = handleSeek,
@@ -1334,11 +1356,22 @@ fun PrismAppRoot(
 	onOpenSmartFileSync: () -> Unit = {},
 	onSyncStatsNow: () -> Unit = {},
 	onClearStatsHistory: () -> Unit = {},
+	navigateToLibraryNonce: Int = 0,
 	defaultStartupScreen: String = "Home"
 ) {
 	val navController = rememberNavController()
 	val navBackStackEntry by navController.currentBackStackEntryAsState()
 	val currentDestination = navBackStackEntry?.destination
+
+	LaunchedEffect(navigateToLibraryNonce) {
+		if (navigateToLibraryNonce > 0) {
+			navController.navigate(Screen.Library.route) {
+				popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+				launchSingleTop = true
+				restoreState = true
+			}
+		}
+	}
 
 	val startRoute = remember(defaultStartupScreen) {
 		when (defaultStartupScreen) {
@@ -1438,8 +1471,14 @@ fun PrismAppRoot(
 						onMetricChange = { mainViewModel.setLeaderboardMetric(it) },
 						onGoToArtist = { artistName ->
 							navController.popBackStack()
+							val match = libraryState.artists.firstOrNull { it.name.equals(artistName, ignoreCase = true) }
 							libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ARTISTS)
-							libraryViewModel.setSearchQuery(artistName)
+							if (match != null) {
+								libraryViewModel.openArtist(match)
+							} else {
+								libraryViewModel.openArtist(null)
+								libraryViewModel.setSearchQuery(artistName)
+							}
 							navController.navigate(Screen.Library.route) {
 								popUpTo(navController.graph.findStartDestination().id) { saveState = true }
 								launchSingleTop = true
@@ -1499,11 +1538,14 @@ fun PrismAppRoot(
 							if (match != null) {
 								libraryViewModel.openArtist(match)
 							} else {
+								libraryViewModel.openArtist(null)
 								libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ARTISTS)
 								libraryViewModel.setSearchQuery(artistName)
 							}
 						},
-						onUpdatePlaylistCover = libraryViewModel::updatePlaylistCover
+						onUpdatePlaylistCover = libraryViewModel::updatePlaylistCover,
+						onSaveArtistSplit = libraryViewModel::saveArtistSplitOverride,
+						onClearArtistSplit = libraryViewModel::clearArtistSplitOverride
 					)
 				}
 

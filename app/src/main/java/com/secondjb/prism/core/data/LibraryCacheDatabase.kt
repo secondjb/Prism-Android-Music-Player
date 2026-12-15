@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.secondjb.prism.domain.model.Track
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
  * SQLite WAL cache for local MediaStore tracks, enabling instant cold-start hydration
@@ -39,7 +41,10 @@ class LibraryCacheDatabase(context: Context) :
                 year INTEGER,
                 track_number INTEGER,
                 disc_number INTEGER,
-                date_added INTEGER NOT NULL
+                date_added INTEGER NOT NULL,
+                album_artist TEXT,
+                artists_json TEXT,
+                lyrics TEXT
             )
             """.trimIndent()
         )
@@ -53,10 +58,20 @@ class LibraryCacheDatabase(context: Context) :
     fun loadCachedTracks(): List<Track> {
         val result = mutableListOf<Track>()
         readableDatabase.rawQuery(
-            "SELECT id, uri, title, artist, album, duration_ms, sample_rate, bit_depth, channels, bit_rate_kbps, format, artwork_uri, file_path, genre, year, track_number, disc_number, date_added FROM cached_tracks ORDER BY title COLLATE NOCASE ASC",
+            "SELECT id, uri, title, artist, album, duration_ms, sample_rate, bit_depth, channels, bit_rate_kbps, format, artwork_uri, file_path, genre, year, track_number, disc_number, date_added, album_artist, artists_json, lyrics FROM cached_tracks ORDER BY title COLLATE NOCASE ASC",
             null
         ).use { cursor ->
             while (cursor.moveToNext()) {
+                val artistsJson = if (cursor.isNull(19)) null else cursor.getString(19)
+                val parsedArtists = if (!artistsJson.isNullOrBlank()) {
+                    try {
+                        cacheJson.decodeFromString<List<String>>(artistsJson)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
                 result.add(
                     Track(
                         id = cursor.getString(0),
@@ -76,7 +91,10 @@ class LibraryCacheDatabase(context: Context) :
                         year = if (cursor.isNull(14)) null else cursor.getInt(14),
                         trackNumber = if (cursor.isNull(15)) null else cursor.getInt(15),
                         discNumber = if (cursor.isNull(16)) null else cursor.getInt(16),
-                        dateAdded = cursor.getLong(17)
+                        dateAdded = cursor.getLong(17),
+                        albumArtist = if (cursor.isNull(18)) null else cursor.getString(18),
+                        artists = parsedArtists,
+                        lyrics = if (cursor.isNull(20)) null else cursor.getString(20)
                     )
                 )
             }
@@ -110,6 +128,10 @@ class LibraryCacheDatabase(context: Context) :
                 if (t.trackNumber != null) values.put("track_number", t.trackNumber) else values.putNull("track_number")
                 if (t.discNumber != null) values.put("disc_number", t.discNumber) else values.putNull("disc_number")
                 values.put("date_added", t.dateAdded)
+                if (t.albumArtist != null) values.put("album_artist", t.albumArtist) else values.putNull("album_artist")
+                if (t.artists.isNotEmpty()) values.put("artists_json", cacheJson.encodeToString(t.artists)) else values.putNull("artists_json")
+                val cachedLyrics = t.lyrics?.takeIf { it.isNotBlank() }?.take(MAX_CACHED_LYRICS_CHARS)
+                if (cachedLyrics != null) values.put("lyrics", cachedLyrics) else values.putNull("lyrics")
                 db.insertWithOnConflict("cached_tracks", null, values, SQLiteDatabase.CONFLICT_REPLACE)
             }
             db.setTransactionSuccessful()
@@ -124,7 +146,9 @@ class LibraryCacheDatabase(context: Context) :
 
     companion object {
         private const val DB_NAME = "prism_library_cache.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
+        private const val MAX_CACHED_LYRICS_CHARS = 32_768
+        private val cacheJson = Json { ignoreUnknownKeys = true; isLenient = true }
     }
 }
 
@@ -133,7 +157,19 @@ fun hasLibraryChanged(cached: List<Track>, scanned: List<Track>): Boolean {
     for (i in cached.indices) {
         val a = cached[i]
         val b = scanned[i]
-        if (a.id != b.id || a.title != b.title || a.durationMs != b.durationMs || a.filePath != b.filePath) {
+        if (a.id != b.id ||
+            a.title != b.title ||
+            a.artist != b.artist ||
+            a.album != b.album ||
+            a.albumArtist != b.albumArtist ||
+            a.artists != b.artists ||
+            a.durationMs != b.durationMs ||
+            a.filePath != b.filePath ||
+            a.dateAdded != b.dateAdded ||
+            a.year != b.year ||
+            a.trackNumber != b.trackNumber ||
+            a.lyrics != b.lyrics
+        ) {
             return true
         }
     }
