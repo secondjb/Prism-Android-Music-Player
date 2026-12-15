@@ -139,6 +139,7 @@ fun NowPlayingScreen(
     isLocalOutputEnabled: Boolean = true,
     isBluetoothConnected: Boolean = false,
     bluetoothDeviceName: String? = null,
+    isStatsOnlyMode: Boolean = false,
     connectedDeviceName: String? = null,
     connectedEndpointInfo: String? = null,
     availableDiscoveredDevices: List<DeviceNode> = emptyList(),
@@ -479,7 +480,7 @@ fun NowPlayingScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val isLocal = playbackState.activeDeviceId == "local"
+                        val isLocal = isStatsOnlyMode || playbackState.activeDeviceId == "local"
                         val icon = when {
                             isLocal && isBluetoothConnected -> Icons.Default.BluetoothAudio
                             isLocal -> Icons.Default.PhoneAndroid
@@ -608,15 +609,16 @@ fun NowPlayingScreen(
     // Device Switcher Bottom Sheet
     if (showDeviceSheet) {
         DeviceSwitcherSheet(
-            isDesktopConnected = isDesktopConnected,
-            isDesktopOutputEnabled = isDesktopOutputEnabled,
-            isLocalOutputEnabled = isLocalOutputEnabled,
+            isDesktopConnected = isDesktopConnected && !isStatsOnlyMode,
+            isDesktopOutputEnabled = if (isStatsOnlyMode) false else isDesktopOutputEnabled,
+            isLocalOutputEnabled = if (isStatsOnlyMode) true else isLocalOutputEnabled,
             isBluetoothConnected = isBluetoothConnected,
             bluetoothDeviceName = bluetoothDeviceName,
-            connectedServerName = connectedDeviceName,
-            connectedEndpointInfo = connectedEndpointInfo,
-            availableDiscoveredDevices = availableDiscoveredDevices,
-            pairedDevices = pairedDevices,
+            isStatsOnlyMode = isStatsOnlyMode,
+            connectedServerName = if (isStatsOnlyMode) null else connectedDeviceName,
+            connectedEndpointInfo = if (isStatsOnlyMode) null else connectedEndpointInfo,
+            availableDiscoveredDevices = if (isStatsOnlyMode) emptyList() else availableDiscoveredDevices,
+            pairedDevices = if (isStatsOnlyMode) emptyList() else pairedDevices,
             starredDeviceId = starredDeviceId,
             onSetStarredDevice = onSetStarredDevice,
             onToggleDesktopOutput = onToggleDesktopOutput,

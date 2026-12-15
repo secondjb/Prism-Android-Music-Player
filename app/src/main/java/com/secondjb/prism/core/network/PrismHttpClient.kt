@@ -21,11 +21,12 @@ object PrismHttpClient {
 
     /**
      * Derived client for long-lived WebSocket connections, sharing the underlying
-     * ConnectionPool and Dispatcher while disabling read timeouts and enabling heartbeats.
+     * ConnectionPool and Dispatcher while disabling read timeouts and enabling heartbeats
+     * aligned with the desktop server's 3s ping / 7s activity timeout.
      */
     val webSocketClient: OkHttpClient by lazy {
         client.newBuilder()
-            .pingInterval(10, TimeUnit.SECONDS)
+            .pingInterval(4, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .build()
     }
