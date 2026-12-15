@@ -119,10 +119,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.secondjb.prism.core.data.AllSongsQuickAction
+import com.secondjb.prism.core.data.ArtistSplitSnapshot
+import com.secondjb.prism.core.data.MediaStoreAudioRepository
+import com.secondjb.prism.core.metadata.ArtistNameParser
 import com.secondjb.prism.domain.model.Album
 import com.secondjb.prism.domain.model.Artist
 import com.secondjb.prism.domain.model.Playlist
 import com.secondjb.prism.domain.model.Track
+import com.secondjb.prism.ui.components.ClickableArtistLinks
 import com.secondjb.prism.ui.components.FastScrollbar
 import com.secondjb.prism.ui.components.getSectionHeader
 import com.secondjb.prism.ui.theme.PillShape
@@ -158,6 +162,8 @@ fun LibraryScreen(
     onGoToAlbum: (String) -> Unit = {},
     onGoToArtist: (String) -> Unit = {},
     onUpdatePlaylistCover: (String, String?) -> Unit = { _, _ -> },
+    onSaveArtistSplit: (Track, List<String>, Boolean) -> Unit = { _, _, _ -> },
+    onClearArtistSplit: (Track) -> Unit = {},
     onAddTracksToPlaylist: (String, List<String>) -> Unit = { playlistId, trackIds ->
         trackIds.forEach { onAddTrackToPlaylist(playlistId, it) }
     },
@@ -474,6 +480,8 @@ fun LibraryScreen(
                                 pinnedIds = uiState.pinnedIds,
                                 selectedTrackIds = selectedTrackIds,
                                 searchQuery = uiState.searchQuery,
+                                resolveArtists = uiState::resolvedArtistsFor,
+                                onArtistClick = onGoToArtist,
                                 onToggleSelectTrack = { id ->
                                     selectedTrackIds = if (selectedTrackIds.contains(id)) {
                                         selectedTrackIds - id
@@ -503,6 +511,8 @@ fun LibraryScreen(
                                 isDeviceFamilyOrder = isDeviceFamily,
                                 pcIndexMap = uiState.pcIndexMap,
                                 getTrackPcIndex = { track, map -> uiState.getTrackPcIndex(track, map) },
+                                resolveArtists = uiState::resolvedArtistsFor,
+                                onArtistClick = onGoToArtist,
                                 onToggleSelectTrack = { id ->
                                     selectedTrackIds = if (selectedTrackIds.contains(id)) {
                                         selectedTrackIds - id
@@ -613,6 +623,8 @@ fun LibraryScreen(
                     onUpdateCover = { uri ->
                         onUpdatePlaylistCover(uiState.activePlaylist.id, uri)
                     },
+                    resolveArtists = uiState::resolvedArtistsFor,
+                    onArtistClick = onGoToArtist,
                     onMoreClick = { track ->
                         actionTrack = track
                         actionTrackIsInPlaylist = true
@@ -644,6 +656,9 @@ fun LibraryScreen(
                             onTrackClick(shuffled.first(), shuffled)
                         }
                     },
+                    artistSplitSnapshot = uiState.artistSplitSnapshot,
+                    resolveArtists = uiState::resolvedArtistsFor,
+                    onArtistClick = onGoToArtist,
                     onMoreClick = { track ->
                         actionTrack = track
                         actionTrackIsInPlaylist = false
@@ -675,6 +690,8 @@ fun LibraryScreen(
                             onTrackClick(shuffled.first(), shuffled)
                         }
                     },
+                    resolveArtists = uiState::resolvedArtistsFor,
+                    onArtistClick = onGoToArtist,
                     onMoreClick = { track ->
                         actionTrack = track
                         actionTrackIsInPlaylist = false
@@ -813,9 +830,14 @@ fun LibraryScreen(
     }
 
     actionTrack?.let { currTrack ->
+        val snap = uiState.artistSplitSnapshot
+        val hasManualOverride = snap.trackOverrides.containsKey(currTrack.id) ||
+            snap.artistStringOverrides.containsKey(currTrack.artist.trim().lowercase())
         TrackActionsBottomSheet(
             track = currTrack,
             isInPlaylist = actionTrackIsInPlaylist,
+            resolvedArtists = uiState.resolvedArtistsFor(currTrack),
+            hasManualSplitOverride = hasManualOverride,
             onDismiss = { actionTrack = null },
             onPlayNext = { onPlayNext(currTrack) },
             onAddToQueue = { onAddToQueue(currTrack) },
@@ -825,7 +847,9 @@ fun LibraryScreen(
             } else null,
             onGoToQueue = onGoToQueue,
             onGoToAlbum = onGoToAlbum,
-            onGoToArtist = onGoToArtist
+            onGoToArtist = onGoToArtist,
+            onSaveArtistSplit = onSaveArtistSplit,
+            onClearArtistSplit = onClearArtistSplit
         )
     }
 
@@ -1031,6 +1055,8 @@ private fun PlaylistDetailScreen(
     onRemoveTrack: (String) -> Unit,
     onDeletePlaylist: () -> Unit,
     onUpdateCover: (String?) -> Unit = {},
+    resolveArtists: (Track) -> List<String> = { ArtistNameParser.resolveTrackArtists(it) },
+    onArtistClick: (String) -> Unit = {},
     onMoreClick: (Track) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -1217,8 +1243,10 @@ private fun PlaylistDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = track.artist,
+                            ClickableArtistLinks(
+                                artists = resolveArtists(track),
+                                fallbackText = track.artist,
+                                onArtistClick = onArtistClick,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1446,6 +1474,8 @@ private fun TrackListView(
     isDeviceFamilyOrder: Boolean = false,
     pcIndexMap: Map<String, Int> = emptyMap(),
     getTrackPcIndex: ((Track, Map<String, Int>) -> Int?)? = null,
+    resolveArtists: (Track) -> List<String> = { ArtistNameParser.resolveTrackArtists(it) },
+    onArtistClick: (String) -> Unit = {},
     onToggleSelectTrack: (String) -> Unit = {},
     onTogglePin: (String) -> Unit,
     onToggleLike: (String) -> Unit = {},
@@ -1557,8 +1587,10 @@ private fun TrackListView(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = track.artist,
+                                ClickableArtistLinks(
+                                    artists = resolveArtists(track),
+                                    fallbackText = track.artist,
+                                    onArtistClick = onArtistClick,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -1642,6 +1674,8 @@ private fun TrackGridView(
     pinnedIds: Set<String>,
     selectedTrackIds: Set<String> = emptySet(),
     searchQuery: String = "",
+    resolveArtists: (Track) -> List<String> = { ArtistNameParser.resolveTrackArtists(it) },
+    onArtistClick: (String) -> Unit = {},
     onToggleSelectTrack: (String) -> Unit = {},
     onTogglePin: (String) -> Unit,
     onMoreClick: (Track) -> Unit = {},
@@ -1751,8 +1785,10 @@ private fun TrackGridView(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = track.artist,
+                                ClickableArtistLinks(
+                                    artists = resolveArtists(track),
+                                    fallbackText = track.artist,
+                                    onArtistClick = onArtistClick,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -2226,6 +2262,9 @@ private fun AlbumDetailScreen(
     onPlayTrack: (Track, List<Track>) -> Unit,
     onPlayAll: (List<Track>) -> Unit,
     onShuffleAll: (List<Track>) -> Unit,
+    artistSplitSnapshot: ArtistSplitSnapshot = ArtistSplitSnapshot(),
+    resolveArtists: (Track) -> List<String> = { MediaStoreAudioRepository.resolveArtistsForTrack(it, artistSplitSnapshot) },
+    onArtistClick: (String) -> Unit = {},
     onMoreClick: (Track) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -2283,8 +2322,17 @@ private fun AlbumDetailScreen(
                             overflow = TextOverflow.Ellipsis
                         )
 
-                        Text(
-                            text = album.artist,
+                        val albumArtists = remember(album.artist, artistSplitSnapshot) {
+                            ArtistNameParser.parseArtistString(
+                                rawArtist = album.artist,
+                                extraProtectedArtists = artistSplitSnapshot.verifiedSingleArtists,
+                                manualOverride = artistSplitSnapshot.artistStringOverrides[album.artist.trim().lowercase()]
+                            )
+                        }
+                        ClickableArtistLinks(
+                            artists = albumArtists,
+                            fallbackText = album.artist,
+                            onArtistClick = onArtistClick,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
@@ -2389,11 +2437,35 @@ private fun AlbumDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = formatDuration(track.durationMs),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            val rowArtists = resolveArtists(track)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (rowArtists.size > 1 || !track.artist.equals(album.artist, ignoreCase = true)) {
+                                    ClickableArtistLinks(
+                                        artists = rowArtists,
+                                        fallbackText = track.artist,
+                                        onArtistClick = onArtistClick,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Text(
+                                        text = "• ${formatDuration(track.durationMs)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Text(
+                                        text = formatDuration(track.durationMs),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                         IconButton(onClick = { onMoreClick(track) }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
@@ -2424,6 +2496,8 @@ private fun ArtistDetailScreen(
     onPlayTrack: (Track, List<Track>) -> Unit,
     onPlayAll: (List<Track>) -> Unit,
     onShuffleAll: (List<Track>) -> Unit,
+    resolveArtists: (Track) -> List<String> = { ArtistNameParser.resolveTrackArtists(it) },
+    onArtistClick: (String) -> Unit = {},
     onMoreClick: (Track) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -2583,6 +2657,7 @@ private fun ArtistDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val rowArtists = resolveArtists(track)
                             Text(
                                 text = "${track.album} • ${formatDuration(track.durationMs)}",
                                 style = MaterialTheme.typography.bodySmall,
@@ -2590,6 +2665,17 @@ private fun ArtistDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (rowArtists.size > 1) {
+                                ClickableArtistLinks(
+                                    artists = rowArtists,
+                                    fallbackText = track.artist,
+                                    onArtistClick = onArtistClick,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         IconButton(onClick = { onMoreClick(track) }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
