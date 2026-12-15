@@ -45,8 +45,10 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |     └── Remote Output Routing & Handover                                          |
 |                                                                                   |
 |  Storage & Persistence:                                                           |
-|     ├── [MediaStoreAudioRepository.kt] Local Device Audio & Tag Extraction        |
-|     ├── [AudioTagMetadataExtractor.kt] (Lyrics, ReplayGain Vorbis/ID3v2/APEv2/MP4)  |
+|     ├── [MediaStoreAudioRepository.kt] Local Device Audio, DateAdded & Tag Extraction |
+|     ├── [AudioTagMetadataExtractor.kt] (Artists, Lyrics, ReplayGain Vorbis/ID3/APEv2/MP4) |
+|     ├── [ArtistNameParser.kt] & [ArtistSplitRepository.kt] (Multi-Artist & Overrides) |
+|     ├── [LibrarySearchRanker.kt] (Tiered Relevance Ranking: Title > Artist > Album > Lyrics) |
 |     ├── [PrismPreferencesRepository.kt] SharedPrefs & Persisted Queue (`originalQueue`) |
 |     ├── [PlaylistRepository.kt] JSON Custom Playlists                             |
 |     └── [ListeningStatsEngine.kt] SQLite Database (`listening_stats.db`)          |
@@ -137,10 +139,12 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
    - `SyncViewModel` indexes local tracks (`LocalTrackIndex`) for $O(1)$ P2P state/playlist matching, streams 512 KB file chunks via `FileInputStream`, and `LanWebSocketSyncTransport` dispatches frames sequentially with socket-identity guards.
 4. **Playlists (`PlaylistRepository.kt`)**:
    - Stores custom playlists as JSON files in app-internal private storage, loading and writing atomically on `Dispatchers.IO` (supporting single-write batch `addTracksToPlaylist`).
-5. **Library Cache (`LibraryCacheDatabase.kt`, `MediaStoreAudioRepository.kt`)**:
-   - Caches scanned `MediaStore` tracks in `prism_library_cache.db` (SQLite WAL mode) for instant cold-start hydration, coalescing concurrent loads, clearing `cacheDb` on `invalidateCache()` / `forceRefresh`, and normalizing `"M4A"` / `"AAC"` format filters.
-6. **UI Performance (`LibraryViewModel.kt`, `NowPlayingScreen.kt`, `WavySeekBar.kt`, `InstrumentalDotsIndicator.kt`, `LrcParser.kt`, `StatsScreen.kt`)**:
-   - `LibraryUiState` lazily memoizes `filteredTracks`, `pcIndexMap`, `filteredAlbums`, `filteredArtists`, `filteredPlaylists`, and active detail track lists per state instance.
+5. **Library Cache, Metadata Extraction & Artist Splitting (`LibraryCacheDatabase.kt`, `MediaStoreAudioRepository.kt`, `AudioTagMetadataExtractor.kt`, `ArtistNameParser.kt`, `ArtistSplitRepository.kt`)**:
+   - `MediaStoreAudioRepository` normalizes MediaStore timestamps to ms and takes the earliest positive timestamp across `DATE_ADDED`, `DATE_MODIFIED`, and `File.lastModified()` to avoid Syncthing/USB copy-time skew, with path-based tie-breaking in `LibraryViewModel` matching Desktop's initial scan order.
+   - `AudioTagMetadataExtractor.extractLibraryMetadata()` extracts multi-value artist tags (`ARTIST`/`ARTISTS` Vorbis, `\u0000`-separated ID3v2.4 `TPE1`/`TXXX`, MP4 `©ART`), `albumArtist` (`ALBUMARTIST`/`TPE2`/`aART`), and embedded/sidecar lyrics in a single pass, cached in `prism_library_cache.db` (v2, SQLite WAL).
+   - `ArtistNameParser` & `ArtistSplitRepository` resolve multi-artist credits (respecting multi-value tags, curated canonical comma-containing artists, `feat.`/`ft.`/`featuring` title credits, background iTunes/MusicBrainz single-artist verification persisted in `artist_split_overrides.json`, and manual user overrides via `TrackActionsBottomSheet`). `ClickableArtistLinks` renders individually clickable artist tokens across Library, Album/Artist detail, Now Playing, and Full-Screen Lyrics screens.
+6. **UI Performance & Search Ranking (`LibraryViewModel.kt`, `LibrarySearchRanker.kt`, `NowPlayingScreen.kt`, `WavySeekBar.kt`, `InstrumentalDotsIndicator.kt`, `LrcParser.kt`, `StatsScreen.kt`)**:
+   - `LibraryUiState` lazily memoizes `filteredTracks`, `pcIndexMap`, `filteredAlbums`, `filteredArtists`, `filteredPlaylists`, and active detail track lists per state instance, using `LibrarySearchRanker` when searching (strict priority: Title [exact > prefix > word-boundary > substring > fuzzy] > Artist > Album > Lyrics with LRC timestamp stripping).
    - `WavySeekBar` and `InstrumentalDotsIndicator` read animation states inside `Canvas` (gated on `isPlaying`) with reused `Path` instances for zero recompositions/frame.
    - `NowPlayingScreen`, `FloatingNowPlayingBar`, `ModernLyricsView`, and `FullScreenLyricsPage` isolate live `positionMsFlow` reads, parse/cache lyrics off-main-thread (`LrcParser` cached singleton ICU `Transliterator`), and `StatsScreen` virtualizes leaderboard rows with $O(1)$ pre-indexed track artwork lookups.
 
