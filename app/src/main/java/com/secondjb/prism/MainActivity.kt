@@ -137,19 +137,14 @@ class MainActivity : ComponentActivity() {
 			val artistImageRepository = remember { com.secondjb.prism.core.data.ArtistImageRepository(appContext, preferencesRepository) }
 			val libraryViewModel = remember {
 				val initialStartupScreen = preferencesRepository.preferences.value.defaultStartupScreen
-				val initialChip = when (initialStartupScreen) {
-					"Library: Songs" -> com.secondjb.prism.ui.screens.library.LibraryFilterChip.ALL_SONGS
-					"Library: Playlists" -> com.secondjb.prism.ui.screens.library.LibraryFilterChip.PLAYLISTS
-					"Library: Albums" -> com.secondjb.prism.ui.screens.library.LibraryFilterChip.ALBUMS
-					"Library: Artists" -> com.secondjb.prism.ui.screens.library.LibraryFilterChip.ARTISTS
-					else -> com.secondjb.prism.ui.screens.library.LibraryFilterChip.ALL_SONGS
-				}
+				val startupChip = com.secondjb.prism.ui.screens.library.startupScreenToFilterChip(initialStartupScreen)
 				LibraryViewModel(
 					repository = repository,
 					playlistRepository = playlistRepository,
 					artistImageRepository = artistImageRepository,
 					preferencesRepository = preferencesRepository,
-					initialFilterChip = initialChip
+					initialFilterChip = startupChip ?: com.secondjb.prism.ui.screens.library.LibraryFilterChip.ALL_SONGS,
+					preferInitialFilterChip = startupChip != null
 				)
 			}
 
@@ -1343,12 +1338,10 @@ fun PrismAppRoot(
 	}
 
 	LaunchedEffect(defaultStartupScreen) {
-		when (defaultStartupScreen) {
-			"Library: Songs" -> libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ALL_SONGS)
-			"Library: Playlists" -> libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.PLAYLISTS)
-			"Library: Albums" -> libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ALBUMS)
-			"Library: Artists" -> libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ARTISTS)
-			else -> {}
+		com.secondjb.prism.ui.screens.library.startupScreenToFilterChip(defaultStartupScreen)?.let { chip ->
+			if (libraryViewModel.uiState.value.selectedChip != chip) {
+				libraryViewModel.setFilterChip(chip)
+			}
 		}
 	}
 
