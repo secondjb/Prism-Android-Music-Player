@@ -97,6 +97,8 @@ import androidx.compose.material.icons.outlined.Timer
 import com.secondjb.prism.core.playback.SleepTimerMode
 import com.secondjb.prism.core.playback.SleepTimerState
 import com.secondjb.prism.core.playback.calculateCustomQueueRemainingSeconds
+import com.secondjb.prism.core.playback.calculateTimeBasedSleepTimerSeconds
+import com.secondjb.prism.core.playback.calculateTracksSleepTimerRemainingSeconds
 import com.secondjb.prism.core.playback.formatSleepTimerEstimate
 import com.secondjb.prism.ui.screens.player.SleepTimerModal
 
@@ -512,6 +514,7 @@ fun NowPlayingScreen(
                         userQueue = playbackState.userQueue,
                         queue = playbackState.queue,
                         queueIndex = playbackState.queueIndex,
+                        repeatMode = playbackState.repeatMode,
                         onClick = { showSleepTimer = true }
                     )
 
@@ -635,6 +638,9 @@ fun NowPlayingScreen(
             userQueue = playbackState.userQueue,
             currentTrackDurationMs = playbackState.durationMs,
             currentTrackPositionMs = currentPosForTimer,
+            repeatMode = playbackState.repeatMode,
+            defaultFinishLastSong = userPreferences.sleepTimerFinishLastSong,
+            onFinishLastSongChanged = { prefsRepo.setSleepTimerFinishLastSong(it) },
             onStartMinutes = onStartSleepTimerMinutes,
             onStartTracks = onStartSleepTimerTracks,
             onCancelTimer = onCancelSleepTimer,
@@ -675,24 +681,77 @@ private fun NowPlayingSleepTimerSection(
     userQueue: List<Track>,
     queue: List<Track>,
     queueIndex: Int,
+    repeatMode: com.secondjb.prism.domain.model.RepeatMode = com.secondjb.prism.domain.model.RepeatMode.OFF,
     onClick: () -> Unit
 ) {
     val sleepTimerText: String? = if (sleepTimerState.isActive) {
         when (sleepTimerState.mode) {
             SleepTimerMode.TIME -> {
-                val mins = maxOf(1, ((sleepTimerState.remainingSeconds + 59) / 60).toInt())
-                "$mins ${if (mins == 1) "minute" else "minutes"}"
+                if (sleepTimerState.waitingForLastSongToFinish) {
+                    val livePosMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
+                    val remSecs = calculateTimeBasedSleepTimerSeconds(
+                        remainingTimerSeconds = 0L,
+                        finishLastSong = true,
+                        waitingForLastSongToFinish = true,
+                        userQueue = userQueue,
+                        queue = queue,
+                        queueIndex = queueIndex,
+                        currentTrackDurationMs = durationMs,
+                        currentTrackPositionMs = livePosMs,
+                        repeatMode = repeatMode
+                    )
+                    val estStr = formatSleepTimerEstimate(
+                        totalSeconds = remSecs,
+                        includeTilde = true,
+                        minimumOneMinuteWhenPositive = true
+                    )
+                    "Last song ($estStr)"
+                } else if (sleepTimerState.finishLastSong) {
+                    val livePosMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
+                    val mins = maxOf(1, ((sleepTimerState.remainingSeconds + 59) / 60).toInt())
+                    val estSecs = calculateTimeBasedSleepTimerSeconds(
+                        remainingTimerSeconds = sleepTimerState.remainingSeconds,
+                        finishLastSong = true,
+                        waitingForLastSongToFinish = false,
+                        userQueue = userQueue,
+                        queue = queue,
+                        queueIndex = queueIndex,
+                        currentTrackDurationMs = durationMs,
+                        currentTrackPositionMs = livePosMs,
+                        repeatMode = repeatMode
+                    )
+                    if (estSecs > sleepTimerState.remainingSeconds) {
+                        val estStr = formatSleepTimerEstimate(
+                            totalSeconds = estSecs,
+                            includeTilde = true,
+                            minimumOneMinuteWhenPositive = true
+                        )
+                        "${mins}m ($estStr)"
+                    } else {
+                        "$mins ${if (mins == 1) "minute" else "minutes"}"
+                    }
+                } else {
+                    val mins = maxOf(1, ((sleepTimerState.remainingSeconds + 59) / 60).toInt())
+                    "$mins ${if (mins == 1) "minute" else "minutes"}"
+                }
             }
             SleepTimerMode.TRACKS -> {
                 val livePosMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
-                val currentRemainingMs = (durationMs - livePosMs).coerceAtLeast(0L)
-                val upcomingTracks = userQueue + queue.drop(queueIndex + 1)
-                val tracksToCount = upcomingTracks.take((sleepTimerState.remainingTracks - 1).coerceAtLeast(0))
-                val upcomingMs = tracksToCount.sumOf { if (it.durationMs > 0L) it.durationMs else 210_000L }
-                val totalMs = currentRemainingMs + upcomingMs
-                val mins = maxOf(1, ((totalMs + 59_999L) / 60_000L).toInt())
+                val totalSecs = calculateTracksSleepTimerRemainingSeconds(
+                    remainingTracks = sleepTimerState.remainingTracks,
+                    userQueue = userQueue,
+                    queue = queue,
+                    queueIndex = queueIndex,
+                    currentTrackDurationMs = durationMs,
+                    currentTrackPositionMs = livePosMs
+                )
+                val estStr = formatSleepTimerEstimate(
+                    totalSeconds = totalSecs,
+                    includeTilde = false,
+                    minimumOneMinuteWhenPositive = true
+                )
                 val tracks = sleepTimerState.remainingTracks
-                "$tracks ${if (tracks == 1) "track" else "tracks"} (${mins}m)"
+                if (tracks == 1) "End of song ($estStr)" else "$tracks tracks ($estStr)"
             }
             SleepTimerMode.END_OF_QUEUE -> {
                 val livePosMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
