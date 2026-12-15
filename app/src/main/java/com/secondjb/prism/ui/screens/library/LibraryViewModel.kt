@@ -2,16 +2,21 @@ package com.secondjb.prism.ui.screens.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.secondjb.prism.core.data.AllSongsQuickAction
 import com.secondjb.prism.core.data.MediaStoreAudioRepository
 import com.secondjb.prism.core.data.PlaylistRepository
 import com.secondjb.prism.domain.model.Album
 import com.secondjb.prism.domain.model.Artist
 import com.secondjb.prism.domain.model.Playlist
 import com.secondjb.prism.domain.model.Track
+import com.secondjb.prism.ui.components.formatScrollbarDuration
+import com.secondjb.prism.ui.components.getSectionHeader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -69,6 +74,106 @@ enum class PlaylistSortOption(val label: String) {
     TRACK_COUNT_ASC("Tracks (Least)")
 }
 
+/**
+ * Returns whether the fast-scroller bubble should be displayed for the active [SongSortOption].
+ */
+fun isTrackScrollBubbleEnabled(sortOption: SongSortOption): Boolean {
+    return when (sortOption) {
+        SongSortOption.DATE_ADDED_DESC,
+        SongSortOption.DATE_ADDED_ASC,
+        SongSortOption.DEVICE_FAMILY_ORDER_DESC,
+        SongSortOption.DEVICE_FAMILY_ORDER_ASC,
+        SongSortOption.DEVICE_FAMILY_ORDER -> false
+        else -> true
+    }
+}
+
+/**
+ * Computes an O(1) fast-scroller bubble label matching the active [SongSortOption].
+ * Uses title, artist, album, duration, or year depending on sort mode, and returns null for date added.
+ */
+fun getTrackScrollBubbleLabel(track: Track?, sortOption: SongSortOption): String? {
+    if (track == null) return null
+    return when (sortOption) {
+        SongSortOption.TITLE_ASC,
+        SongSortOption.TITLE_DESC -> getSectionHeader(track.title)
+        SongSortOption.ARTIST_ASC,
+        SongSortOption.ARTIST_DESC -> getSectionHeader(track.artist)
+        SongSortOption.ALBUM_ASC,
+        SongSortOption.ALBUM_DESC -> getSectionHeader(track.album)
+        SongSortOption.DURATION_ASC,
+        SongSortOption.DURATION_DESC -> formatScrollbarDuration(track.durationMs)
+        SongSortOption.YEAR_ASC,
+        SongSortOption.YEAR_DESC -> track.year?.takeIf { it > 0 }?.toString()
+        SongSortOption.DATE_ADDED_DESC,
+        SongSortOption.DATE_ADDED_ASC,
+        SongSortOption.DEVICE_FAMILY_ORDER_DESC,
+        SongSortOption.DEVICE_FAMILY_ORDER_ASC,
+        SongSortOption.DEVICE_FAMILY_ORDER -> null
+    }
+}
+
+fun isAlbumScrollBubbleEnabled(sortOption: AlbumSortOption): Boolean {
+    return sortOption != AlbumSortOption.TRACK_COUNT_DESC && sortOption != AlbumSortOption.TRACK_COUNT_ASC
+}
+
+fun getAlbumScrollBubbleLabel(album: Album?, sortOption: AlbumSortOption): String? {
+    if (album == null) return null
+    return when (sortOption) {
+        AlbumSortOption.TITLE_ASC,
+        AlbumSortOption.TITLE_DESC -> getSectionHeader(album.title)
+        AlbumSortOption.ARTIST_ASC,
+        AlbumSortOption.ARTIST_DESC -> getSectionHeader(album.artist)
+        AlbumSortOption.YEAR_ASC,
+        AlbumSortOption.YEAR_DESC -> album.year?.takeIf { it > 0 }?.toString()
+        AlbumSortOption.TRACK_COUNT_DESC,
+        AlbumSortOption.TRACK_COUNT_ASC -> null
+    }
+}
+
+fun isArtistScrollBubbleEnabled(sortOption: ArtistSortOption): Boolean {
+    return sortOption == ArtistSortOption.NAME_ASC || sortOption == ArtistSortOption.NAME_DESC
+}
+
+fun getArtistScrollBubbleLabel(artist: Artist?, sortOption: ArtistSortOption): String? {
+    if (artist == null) return null
+    return when (sortOption) {
+        ArtistSortOption.NAME_ASC,
+        ArtistSortOption.NAME_DESC -> getSectionHeader(artist.name)
+        else -> null
+    }
+}
+
+fun isPlaylistScrollBubbleEnabled(sortOption: PlaylistSortOption): Boolean {
+    return sortOption == PlaylistSortOption.NAME_ASC || sortOption == PlaylistSortOption.NAME_DESC
+}
+
+fun getPlaylistScrollBubbleLabel(playlist: Playlist?, sortOption: PlaylistSortOption): String? {
+    if (playlist == null) return null
+    return when (sortOption) {
+        PlaylistSortOption.NAME_ASC,
+        PlaylistSortOption.NAME_DESC -> getSectionHeader(playlist.name)
+        else -> null
+    }
+}
+
+/**
+ * Dispatches the configured trailing quick action on an All Songs row.
+ */
+fun dispatchAllSongsQuickAction(
+    action: AllSongsQuickAction,
+    track: Track,
+    onToggleLike: (String) -> Unit,
+    onAddToQueue: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit
+) {
+    when (action) {
+        AllSongsQuickAction.FAVORITE -> onToggleLike(track.id)
+        AllSongsQuickAction.ADD_TO_QUEUE -> onAddToQueue(track)
+        AllSongsQuickAction.PLAY_NEXT -> onPlayNext(track)
+    }
+}
+
 data class LibraryUiState(
     val selectedChip: LibraryFilterChip = LibraryFilterChip.ALL_SONGS,
     val isGridView: Boolean = false,
@@ -86,6 +191,7 @@ data class LibraryUiState(
     val albumSortOption: AlbumSortOption = AlbumSortOption.TITLE_ASC,
     val artistSortOption: ArtistSortOption = ArtistSortOption.NAME_ASC,
     val playlistSortOption: PlaylistSortOption = PlaylistSortOption.NAME_ASC,
+    val allSongsQuickAction: AllSongsQuickAction = AllSongsQuickAction.FAVORITE,
     val pcTrackOrderList: List<String> = emptyList(),
     val pinnedIds: Set<String> = emptySet(),
     val isLoading: Boolean = false
@@ -284,6 +390,7 @@ class LibraryViewModel(
             val playlistSort = preferencesRepository?.preferences?.value?.playlistSortOption?.let {
                 try { PlaylistSortOption.valueOf(it) } catch (e: Exception) { PlaylistSortOption.NAME_ASC }
             } ?: PlaylistSortOption.NAME_ASC
+            val quickAction = AllSongsQuickAction.fromKey(preferencesRepository?.preferences?.value?.allSongsQuickAction)
             val pcOrder = preferencesRepository?.getPcTrackOrderList() ?: emptyList()
 
             LibraryUiState(
@@ -292,6 +399,7 @@ class LibraryViewModel(
                 albumSortOption = albumSort,
                 artistSortOption = artistSort,
                 playlistSortOption = playlistSort,
+                allSongsQuickAction = quickAction,
                 pcTrackOrderList = pcOrder
             )
         }
@@ -317,6 +425,14 @@ class LibraryViewModel(
                 prefsRepo.pcTrackOrderFlow.collect { pcOrder ->
                     _uiState.update { it.copy(pcTrackOrderList = pcOrder) }
                 }
+            }
+            viewModelScope.launch {
+                prefsRepo.preferences
+                    .map { AllSongsQuickAction.fromKey(it.allSongsQuickAction) }
+                    .distinctUntilChanged()
+                    .collect { action ->
+                        _uiState.update { it.copy(allSongsQuickAction = action) }
+                    }
             }
         }
     }
