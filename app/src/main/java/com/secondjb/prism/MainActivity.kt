@@ -781,9 +781,15 @@ class MainActivity : ComponentActivity() {
 			}
 
 			// Feed effective playback state to sleepTimerManager so both local and remote tracks count down and pause properly
-			LaunchedEffect(activePositionMsFlow, effectivePlaybackState.currentTrack?.title, effectivePlaybackState.isPlaying, effectivePlaybackState.durationMs) {
+			val latestEffectivePlaybackState by androidx.compose.runtime.rememberUpdatedState(effectivePlaybackState)
+			LaunchedEffect(latestEffectivePlaybackState) {
+				sleepTimerManager.handlePlaybackStateUpdate(
+					latestEffectivePlaybackState.copy(positionMs = activePositionMsFlow.value)
+				)
+			}
+			LaunchedEffect(activePositionMsFlow) {
 				activePositionMsFlow.collect { posMs ->
-					sleepTimerManager.handlePlaybackStateUpdate(effectivePlaybackState.copy(positionMs = posMs))
+					sleepTimerManager.handlePlaybackStateUpdate(latestEffectivePlaybackState.copy(positionMs = posMs))
 				}
 			}
 
