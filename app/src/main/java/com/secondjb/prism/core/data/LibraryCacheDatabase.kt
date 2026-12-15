@@ -57,47 +57,55 @@ class LibraryCacheDatabase(context: Context) :
 
     fun loadCachedTracks(): List<Track> {
         val result = mutableListOf<Track>()
-        readableDatabase.rawQuery(
-            "SELECT id, uri, title, artist, album, duration_ms, sample_rate, bit_depth, channels, bit_rate_kbps, format, artwork_uri, file_path, genre, year, track_number, disc_number, date_added, album_artist, artists_json, lyrics FROM cached_tracks ORDER BY title COLLATE NOCASE ASC",
-            null
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val artistsJson = if (cursor.isNull(19)) null else cursor.getString(19)
-                val parsedArtists = if (!artistsJson.isNullOrBlank()) {
-                    try {
-                        cacheJson.decodeFromString<List<String>>(artistsJson)
-                    } catch (_: Exception) {
+        val db = readableDatabase
+        var offset = 0
+        while (true) {
+            var rowsInPage = 0
+            db.rawQuery(
+                "SELECT id, uri, title, artist, album, duration_ms, sample_rate, bit_depth, channels, bit_rate_kbps, format, artwork_uri, file_path, genre, year, track_number, disc_number, date_added, album_artist, artists_json, lyrics FROM cached_tracks ORDER BY title COLLATE NOCASE ASC LIMIT ? OFFSET ?",
+                arrayOf(CACHE_PAGE_SIZE.toString(), offset.toString())
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    rowsInPage++
+                    val artistsJson = if (cursor.isNull(19)) null else cursor.getString(19)
+                    val parsedArtists = if (!artistsJson.isNullOrBlank()) {
+                        try {
+                            cacheJson.decodeFromString<List<String>>(artistsJson)
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    } else {
                         emptyList()
                     }
-                } else {
-                    emptyList()
-                }
-                result.add(
-                    Track(
-                        id = cursor.getString(0),
-                        uri = cursor.getString(1),
-                        title = cursor.getString(2),
-                        artist = cursor.getString(3),
-                        album = cursor.getString(4),
-                        durationMs = cursor.getLong(5),
-                        sampleRate = cursor.getInt(6),
-                        bitDepth = cursor.getInt(7),
-                        channels = cursor.getInt(8),
-                        bitRateKbps = if (cursor.isNull(9)) null else cursor.getInt(9),
-                        format = cursor.getString(10),
-                        artworkUri = if (cursor.isNull(11)) null else cursor.getString(11),
-                        filePath = if (cursor.isNull(12)) null else cursor.getString(12),
-                        genre = if (cursor.isNull(13)) null else cursor.getString(13),
-                        year = if (cursor.isNull(14)) null else cursor.getInt(14),
-                        trackNumber = if (cursor.isNull(15)) null else cursor.getInt(15),
-                        discNumber = if (cursor.isNull(16)) null else cursor.getInt(16),
-                        dateAdded = cursor.getLong(17),
-                        albumArtist = if (cursor.isNull(18)) null else cursor.getString(18),
-                        artists = parsedArtists,
-                        lyrics = if (cursor.isNull(20)) null else cursor.getString(20)
+                    result.add(
+                        Track(
+                            id = cursor.getString(0),
+                            uri = cursor.getString(1),
+                            title = cursor.getString(2),
+                            artist = cursor.getString(3),
+                            album = cursor.getString(4),
+                            durationMs = cursor.getLong(5),
+                            sampleRate = cursor.getInt(6),
+                            bitDepth = cursor.getInt(7),
+                            channels = cursor.getInt(8),
+                            bitRateKbps = if (cursor.isNull(9)) null else cursor.getInt(9),
+                            format = cursor.getString(10),
+                            artworkUri = if (cursor.isNull(11)) null else cursor.getString(11),
+                            filePath = if (cursor.isNull(12)) null else cursor.getString(12),
+                            genre = if (cursor.isNull(13)) null else cursor.getString(13),
+                            year = if (cursor.isNull(14)) null else cursor.getInt(14),
+                            trackNumber = if (cursor.isNull(15)) null else cursor.getInt(15),
+                            discNumber = if (cursor.isNull(16)) null else cursor.getInt(16),
+                            dateAdded = cursor.getLong(17),
+                            albumArtist = if (cursor.isNull(18)) null else cursor.getString(18),
+                            artists = parsedArtists,
+                            lyrics = if (cursor.isNull(20)) null else cursor.getString(20)
+                        )
                     )
-                )
+                }
             }
+            if (rowsInPage < CACHE_PAGE_SIZE) break
+            offset += rowsInPage
         }
         return result
     }
@@ -147,6 +155,7 @@ class LibraryCacheDatabase(context: Context) :
     companion object {
         private const val DB_NAME = "prism_library_cache.db"
         private const val DB_VERSION = 2
+        private const val CACHE_PAGE_SIZE = 100
         private const val MAX_CACHED_LYRICS_CHARS = 32_768
         private val cacheJson = Json { ignoreUnknownKeys = true; isLenient = true }
     }
