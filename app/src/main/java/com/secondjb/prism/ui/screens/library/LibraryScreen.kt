@@ -4,9 +4,14 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,6 +66,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -99,11 +105,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,9 +134,52 @@ import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.components.FastScrollbar
 import com.secondjb.prism.ui.components.getSectionHeader
 import com.secondjb.prism.ui.theme.PillShape
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+
+internal fun shouldSyncPagerPageToChip(programmaticTargetPage: Int?): Boolean =
+    programmaticTargetPage == null
+
+internal fun isPagerOffsetMisaligned(
+    isScrollInProgress: Boolean,
+    currentPageOffsetFraction: Float
+): Boolean = !isScrollInProgress && abs(currentPageOffsetFraction) > 0.001f
+
+/**
+ * Tracks temporary checkmark confirmations per track row for non-toggle quick actions
+ * (Add to Queue / Play Next), resetting the timer on repeated taps so users can queue
+ * the same track multiple times consecutively.
+ */
+internal class QuickActionFeedbackTracker(
+    private val scope: CoroutineScope,
+    private val durationMs: Long = 1300L
+) {
+    val confirmedIds = mutableStateMapOf<String, Boolean>()
+    private val resetJobs = mutableMapOf<String, Job>()
+
+    fun trigger(trackId: String) {
+        resetJobs[trackId]?.cancel()
+        confirmedIds[trackId] = true
+        resetJobs[trackId] = scope.launch {
+            delay(durationMs)
+            confirmedIds.remove(trackId)
+            resetJobs.remove(trackId)
+        }
+    }
+
+    fun isConfirmed(trackId: String): Boolean = confirmedIds[trackId] == true
+
+    fun clear() {
+        resetJobs.values.forEach { it.cancel() }
+        resetJobs.clear()
+        confirmedIds.clear()
+    }
+}
 
 @Composable
 fun LibraryScreen(
@@ -214,28 +265,63 @@ fun LibraryScreen(
     }
 
     val chips = remember { LibraryFilterChip.entries.toList() }
+    val initialPageIndex = remember {
+        chips.indexOf(uiState.selectedChip).coerceAtLeast(0)
+    }
     val pagerState = rememberPagerState(
-        initialPage = chips.indexOf(uiState.selectedChip).coerceAtLeast(0),
+        initialPage = initialPageIndex,
         pageCount = { chips.size }
     )
-    val currentSelectedChip = chips.getOrElse(pagerState.currentPage) { uiState.selectedChip }
+    var programmaticTargetPage by remember { mutableStateOf<Int?>(null) }
+    val currentSelectedChip = chips.getOrElse(programmaticTargetPage ?: pagerState.currentPage) {
+        uiState.selectedChip
+    }
 
-    // Instant chip sync on page transition without waiting for settled state
-    LaunchedEffect(pagerState.currentPage) {
-        val newChip = chips.getOrElse(pagerState.currentPage) { uiState.selectedChip }
-        if (uiState.selectedChip != newChip) {
-            onFilterSelect(newChip)
-        }
-        if (newChip != LibraryFilterChip.ALL_SONGS && selectedTrackIds.isNotEmpty()) {
-            selectedTrackIds = emptySet()
+    // Snap away any residual fractional offset if the pager ever comes to rest between pages
+    // (e.g. after state restoration or an interrupted scroll).
+    LaunchedEffect(pagerState) {
+        snapshotFlow {
+            Triple(
+                pagerState.isScrollInProgress,
+                pagerState.currentPage,
+                pagerState.currentPageOffsetFraction
+            )
+        }.collect { (scrolling, page, offset) ->
+            if (isPagerOffsetMisaligned(scrolling, offset)) {
+                pagerState.scrollToPage(page)
+            }
         }
     }
 
-    // Sync external filter chip selection to pager only when not already scrolling
-    LaunchedEffect(uiState.selectedChip) {
-        val targetPage = chips.indexOf(uiState.selectedChip)
-        if (!pagerState.isScrollInProgress && targetPage >= 0 && pagerState.currentPage != targetPage) {
-            pagerState.animateScrollToPage(targetPage)
+    // Sync user swipes to the filter chip, ignoring intermediate pages during programmatic scrolls
+    // so multi-page chip jumps never cancel themselves mid-transition.
+    LaunchedEffect(pagerState.currentPage) {
+        if (shouldSyncPagerPageToChip(programmaticTargetPage)) {
+            val newChip = chips.getOrElse(pagerState.currentPage) { uiState.selectedChip }
+            if (uiState.selectedChip != newChip) {
+                onFilterSelect(newChip)
+            }
+            if (newChip != LibraryFilterChip.ALL_SONGS && selectedTrackIds.isNotEmpty()) {
+                selectedTrackIds = emptySet()
+            }
+        }
+    }
+
+    // Sync external filter chip selection to pager without letting intermediate pages cancel the animation.
+    val targetPageFromState = chips.indexOf(uiState.selectedChip).coerceAtLeast(0)
+    LaunchedEffect(targetPageFromState) {
+        if (programmaticTargetPage != targetPageFromState &&
+            (pagerState.currentPage != targetPageFromState ||
+                isPagerOffsetMisaligned(pagerState.isScrollInProgress, pagerState.currentPageOffsetFraction))
+        ) {
+            programmaticTargetPage = targetPageFromState
+            try {
+                pagerState.animateScrollToPage(targetPageFromState)
+            } finally {
+                if (programmaticTargetPage == targetPageFromState) {
+                    programmaticTargetPage = null
+                }
+            }
         }
     }
 
@@ -313,10 +399,30 @@ fun LibraryScreen(
                     FilterChip(
                         selected = currentSelectedChip == chip,
                         onClick = {
-                            coroutineScope.launch {
-                                val idx = chips.indexOf(chip)
-                                if (idx >= 0 && pagerState.currentPage != idx) {
-                                    pagerState.animateScrollToPage(idx)
+                            val idx = chips.indexOf(chip)
+                            if (idx >= 0) {
+                                if (uiState.selectedChip != chip) {
+                                    onFilterSelect(chip)
+                                }
+                                if (chip != LibraryFilterChip.ALL_SONGS && selectedTrackIds.isNotEmpty()) {
+                                    selectedTrackIds = emptySet()
+                                }
+                                if (pagerState.currentPage != idx ||
+                                    isPagerOffsetMisaligned(
+                                        pagerState.isScrollInProgress,
+                                        pagerState.currentPageOffsetFraction
+                                    )
+                                ) {
+                                    programmaticTargetPage = idx
+                                    coroutineScope.launch {
+                                        try {
+                                            pagerState.animateScrollToPage(idx)
+                                        } finally {
+                                            if (programmaticTargetPage == idx) {
+                                                programmaticTargetPage = null
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -512,26 +618,8 @@ fun LibraryScreen(
                                 },
                                 onTogglePin = onTogglePin,
                                 onToggleLike = onToggleLikeTrack,
-                                onAddToQueue = { track ->
-                                    onAddToQueue(track)
-                                    coroutineScope.launch {
-                                        snackbarHostState.currentSnackbarData?.dismiss()
-                                        snackbarHostState.showSnackbar(
-                                            message = "Added \"${track.title}\" to queue",
-                                            duration = SnackbarDuration.Short
-                                        )
-                                    }
-                                },
-                                onPlayNext = { track ->
-                                    onPlayNext(track)
-                                    coroutineScope.launch {
-                                        snackbarHostState.currentSnackbarData?.dismiss()
-                                        snackbarHostState.showSnackbar(
-                                            message = "Playing \"${track.title}\" next",
-                                            duration = SnackbarDuration.Short
-                                        )
-                                    }
-                                },
+                                onAddToQueue = onAddToQueue,
+                                onPlayNext = onPlayNext,
                                 onAddToPlaylist = { trackForPlaylistDialog = it },
                                 onMoreClick = {
                                     actionTrack = it
@@ -1459,6 +1547,14 @@ private fun TrackListView(
         tracks.sortedByDescending { pinnedIds.contains(it.id) }
     }
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val quickActionScope = rememberCoroutineScope()
+    val quickActionFeedback = remember(quickActionScope) {
+        QuickActionFeedbackTracker(quickActionScope)
+    }
+
+    LaunchedEffect(quickAction) {
+        quickActionFeedback.clear()
+    }
 
     LaunchedEffect(searchQuery) {
         if (searchQuery.isEmpty()) {
@@ -1569,6 +1665,11 @@ private fun TrackListView(
                         }
 
                         // Configurable Trailing Quick Action (Favorite, Add to Queue, or Play Next)
+                        val isQueueQuickAction =
+                            quickAction == AllSongsQuickAction.ADD_TO_QUEUE ||
+                                quickAction == AllSongsQuickAction.PLAY_NEXT
+                        val isActionConfirmed = isQueueQuickAction && quickActionFeedback.isConfirmed(track.id)
+
                         IconButton(
                             onClick = {
                                 dispatchAllSongsQuickAction(
@@ -1578,6 +1679,9 @@ private fun TrackListView(
                                     onAddToQueue = onAddToQueue,
                                     onPlayNext = onPlayNext
                                 )
+                                if (isQueueQuickAction) {
+                                    quickActionFeedback.trigger(track.id)
+                                }
                             },
                             modifier = Modifier.size(36.dp)
                         ) {
@@ -1588,18 +1692,44 @@ private fun TrackListView(
                                     tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
-                                AllSongsQuickAction.ADD_TO_QUEUE -> Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                                    contentDescription = "Add to Queue",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                AllSongsQuickAction.PLAY_NEXT -> Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                                    contentDescription = "Play Next",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                AllSongsQuickAction.ADD_TO_QUEUE,
+                                AllSongsQuickAction.PLAY_NEXT -> {
+                                    AnimatedContent(
+                                        targetState = isActionConfirmed,
+                                        transitionSpec = {
+                                            (fadeIn(tween(150)) + scaleIn(initialScale = 0.75f, animationSpec = tween(150)))
+                                                .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.75f, animationSpec = tween(120)))
+                                        },
+                                        label = "QuickActionCheckmark"
+                                    ) { confirmed ->
+                                        if (confirmed) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = if (quickAction == AllSongsQuickAction.ADD_TO_QUEUE) {
+                                                    "Added to Queue"
+                                                } else {
+                                                    "Playing Next"
+                                                },
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        } else if (quickAction == AllSongsQuickAction.ADD_TO_QUEUE) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                                contentDescription = "Add to Queue",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                                contentDescription = "Play Next",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 

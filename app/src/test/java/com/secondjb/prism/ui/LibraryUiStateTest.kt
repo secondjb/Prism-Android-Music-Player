@@ -12,6 +12,7 @@ import com.secondjb.prism.ui.screens.library.ArtistSortOption
 import com.secondjb.prism.ui.screens.library.LibraryFilterChip
 import com.secondjb.prism.ui.screens.library.LibraryUiState
 import com.secondjb.prism.ui.screens.library.PlaylistSortOption
+import com.secondjb.prism.ui.screens.library.QuickActionFeedbackTracker
 import com.secondjb.prism.ui.screens.library.SongSortOption
 import com.secondjb.prism.ui.screens.library.dispatchAllSongsQuickAction
 import com.secondjb.prism.ui.screens.library.getAlbumScrollBubbleLabel
@@ -20,8 +21,16 @@ import com.secondjb.prism.ui.screens.library.getPlaylistScrollBubbleLabel
 import com.secondjb.prism.ui.screens.library.getTrackScrollBubbleLabel
 import com.secondjb.prism.ui.screens.library.isAlbumScrollBubbleEnabled
 import com.secondjb.prism.ui.screens.library.isArtistScrollBubbleEnabled
+import com.secondjb.prism.ui.screens.library.isPagerOffsetMisaligned
 import com.secondjb.prism.ui.screens.library.isPlaylistScrollBubbleEnabled
 import com.secondjb.prism.ui.screens.library.isTrackScrollBubbleEnabled
+import com.secondjb.prism.ui.screens.library.resolveInitialFilterChip
+import com.secondjb.prism.ui.screens.library.shouldSyncPagerPageToChip
+import com.secondjb.prism.ui.screens.library.startupScreenToFilterChip
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -116,10 +125,10 @@ class LibraryUiStateTest {
         assertEquals("K", getTrackScrollBubbleLabel(track, SongSortOption.ALBUM_ASC))
         assertEquals("K", getTrackScrollBubbleLabel(track, SongSortOption.ALBUM_DESC))
 
-        // Duration sort shows formatted duration
+        // Duration sort shows rounded formatted duration (nearest 10s)
         assertTrue(isTrackScrollBubbleEnabled(SongSortOption.DURATION_DESC))
-        assertEquals("3:45", getTrackScrollBubbleLabel(track, SongSortOption.DURATION_DESC))
-        assertEquals("3:45", getTrackScrollBubbleLabel(track, SongSortOption.DURATION_ASC))
+        assertEquals("3:50", getTrackScrollBubbleLabel(track, SongSortOption.DURATION_DESC))
+        assertEquals("3:50", getTrackScrollBubbleLabel(track, SongSortOption.DURATION_ASC))
 
         // Year sort shows year when present
         assertTrue(isTrackScrollBubbleEnabled(SongSortOption.YEAR_DESC))
@@ -193,5 +202,85 @@ class LibraryUiStateTest {
             onPlayNext = { controller.playNext(it) }
         )
         assertEquals(listOf(track2, track1), controller.queueList)
+    }
+
+    @Test
+    fun testStartupFilterChipResolutionAndPagerGuards() {
+        assertEquals(LibraryFilterChip.PLAYLISTS, startupScreenToFilterChip("Library: Playlists"))
+        assertEquals(LibraryFilterChip.ALL_SONGS, startupScreenToFilterChip("Library: Songs"))
+        assertEquals(LibraryFilterChip.ALBUMS, startupScreenToFilterChip("Library: Albums"))
+        assertEquals(LibraryFilterChip.ARTISTS, startupScreenToFilterChip("Library: Artists"))
+        assertNull(startupScreenToFilterChip("Home"))
+        assertNull(startupScreenToFilterChip("Settings"))
+
+        // Explicit Library startup screen overrides stale persisted chip
+        assertEquals(
+            LibraryFilterChip.PLAYLISTS,
+            resolveInitialFilterChip(
+                persistedChipName = LibraryFilterChip.ALL_SONGS.name,
+                initialFilterChip = LibraryFilterChip.PLAYLISTS,
+                preferInitialFilterChip = true
+            )
+        )
+        // Non-Library startup screen honors persisted chip (and handles invalid strings)
+        assertEquals(
+            LibraryFilterChip.ARTISTS,
+            resolveInitialFilterChip(
+                persistedChipName = LibraryFilterChip.ARTISTS.name,
+                initialFilterChip = LibraryFilterChip.ALL_SONGS,
+                preferInitialFilterChip = false
+            )
+        )
+        assertEquals(
+            LibraryFilterChip.ALL_SONGS,
+            resolveInitialFilterChip(
+                persistedChipName = "UNKNOWN_CHIP",
+                initialFilterChip = LibraryFilterChip.ALL_SONGS,
+                preferInitialFilterChip = false
+            )
+        )
+
+        assertTrue(shouldSyncPagerPageToChip(programmaticTargetPage = null))
+        assertFalse(shouldSyncPagerPageToChip(programmaticTargetPage = 0))
+
+        assertTrue(isPagerOffsetMisaligned(isScrollInProgress = false, currentPageOffsetFraction = 0.25f))
+        assertTrue(isPagerOffsetMisaligned(isScrollInProgress = false, currentPageOffsetFraction = -0.15f))
+        assertFalse(isPagerOffsetMisaligned(isScrollInProgress = false, currentPageOffsetFraction = 0.0f))
+        assertFalse(isPagerOffsetMisaligned(isScrollInProgress = true, currentPageOffsetFraction = 0.25f))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testQuickActionFeedbackTrackerSupportsRepeatedTapsAndTimerReset() = runTest {
+        val tracker = QuickActionFeedbackTracker(scope = this, durationMs = 1300L)
+
+        assertFalse(tracker.isConfirmed("t1"))
+        tracker.trigger("t1")
+        runCurrent()
+        assertTrue(tracker.isConfirmed("t1"))
+        assertFalse(tracker.isConfirmed("t2"))
+
+        // Tap again at 800ms before expiry — timer must reset for another 1300ms
+        advanceTimeBy(800L)
+        runCurrent()
+        assertTrue(tracker.isConfirmed("t1"))
+        tracker.trigger("t1")
+        runCurrent()
+
+        // At 800 + 700 = 1500ms (past original 1300ms), checkmark must still be active
+        advanceTimeBy(700L)
+        runCurrent()
+        assertTrue(tracker.isConfirmed("t1"))
+
+        // After remaining 600ms (total 1300ms since second tap), checkmark clears
+        advanceTimeBy(600L)
+        runCurrent()
+        assertFalse(tracker.isConfirmed("t1"))
+
+        tracker.trigger("t2")
+        runCurrent()
+        assertTrue(tracker.isConfirmed("t2"))
+        tracker.clear()
+        assertFalse(tracker.isConfirmed("t2"))
     }
 }
