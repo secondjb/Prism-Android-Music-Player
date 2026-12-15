@@ -6,6 +6,8 @@ import com.secondjb.prism.core.playback.calculateCustomQueueRemainingSeconds
 import com.secondjb.prism.core.playback.calculateTimeBasedSleepTimerSeconds
 import com.secondjb.prism.core.playback.calculateTracksSleepTimerRemainingSeconds
 import com.secondjb.prism.core.playback.formatSleepTimerEstimate
+import com.secondjb.prism.core.playback.formatSleepTimerMinutes
+import com.secondjb.prism.core.playback.formatSleepTimerTracks
 import com.secondjb.prism.domain.model.PlaybackState
 import com.secondjb.prism.domain.model.RepeatMode
 import com.secondjb.prism.domain.model.Track
@@ -59,6 +61,10 @@ class FakePlaybackController : PlaybackController {
 
     fun transitionToTrack(track: Track) {
         _playbackState.value = _playbackState.value.copy(currentTrack = track)
+    }
+
+    fun updateState(transform: (PlaybackState) -> PlaybackState) {
+        _playbackState.value = transform(_playbackState.value)
     }
 }
 
@@ -247,5 +253,138 @@ class SleepTimerManagerTest {
             currentTrackPositionMs = 60_000L
         )
         assertEquals(340L, secs)
+    }
+
+    @Test
+    fun testEndOfCustomQueueTracksUserQueueAdditionsAndStopsAfterLastCustomSong() {
+        // Start with track1 playing and track2 in userQueue; context queue also has track3
+        controller.updateState {
+            it.copy(
+                currentTrack = track1,
+                queue = listOf(track1, track3),
+                queueIndex = 0,
+                userQueue = listOf(track2)
+            )
+        }
+        manager.startTimerByMinutes(5, finishLastSong = false, playToEndOfQueue = true)
+        assertEquals(SleepTimerMode.END_OF_QUEUE, manager.timerState.value.mode)
+
+        // Transition to track2 (last custom queue song, userQueue now empty) -> must NOT stop yet
+        controller.updateState {
+            it.copy(currentTrack = track2, userQueue = emptyList(), positionMs = 0L)
+        }
+        assertFalse(controller.pauseCalled)
+        assertTrue(manager.timerState.value.isActive)
+
+        // Add another song before track2 finishes, then play it -> still stays active
+        controller.updateState { it.copy(userQueue = listOf(track3)) }
+        controller.updateState {
+            it.copy(currentTrack = track3, userQueue = emptyList(), positionMs = 0L)
+        }
+        assertFalse(controller.pauseCalled)
+        assertTrue(manager.timerState.value.isActive)
+
+        // After the final custom queue track finishes and transitions back to context track1 -> stops!
+        controller.updateState {
+            it.copy(currentTrack = track1, queueIndex = 1, userQueue = emptyList(), positionMs = 0L)
+        }
+        assertTrue(controller.pauseCalled)
+        assertFalse(manager.timerState.value.isActive)
+    }
+
+    @Test
+    fun testRepeatOneSwitchesEndOfCustomQueueToFinishCurrentSongOnce() {
+        controller.updateState {
+            it.copy(
+                currentTrack = track1,
+                queue = listOf(track1, track2, track3),
+                userQueue = listOf(track2, track3),
+                durationMs = 180_000L,
+                positionMs = 30_000L,
+                repeatMode = RepeatMode.OFF
+            )
+        }
+        manager.startTimerByMinutes(5, finishLastSong = false, playToEndOfQueue = true)
+        assertEquals(SleepTimerMode.END_OF_QUEUE, manager.timerState.value.mode)
+
+        // Turning on Repeat One switches END_OF_QUEUE to finish current song once
+        controller.updateState { it.copy(repeatMode = RepeatMode.ONE) }
+
+        val updated = manager.timerState.value
+        assertTrue(updated.isActive)
+        assertEquals(SleepTimerMode.TRACKS, updated.mode)
+        assertEquals(1, updated.remainingTracks)
+        assertFalse(updated.playToEndOfQueue)
+        assertTrue(updated.switchedFromEndOfQueueByRepeatOne)
+        assertFalse(controller.pauseCalled)
+
+        // Simulate track reaching end (or wrapping on repeat one) -> stops after 1 play
+        controller.updateState { it.copy(positionMs = 179_000L) }
+        assertTrue(controller.pauseCalled)
+        assertFalse(manager.timerState.value.isActive)
+    }
+
+    @Test
+    fun testStartingEndOfCustomQueueWhileRepeatOneIsActiveSetsFinishCurrentSong() {
+        controller.updateState {
+            it.copy(
+                currentTrack = track1,
+                userQueue = listOf(track2),
+                durationMs = 180_000L,
+                positionMs = 60_000L,
+                repeatMode = RepeatMode.ONE
+            )
+        }
+
+        manager.startTimerByMinutes(10, finishLastSong = false, playToEndOfQueue = true)
+
+        val state = manager.timerState.value
+        assertTrue(state.isActive)
+        assertEquals(SleepTimerMode.TRACKS, state.mode)
+        assertEquals(1, state.remainingTracks)
+        assertFalse(state.playToEndOfQueue)
+        assertTrue(state.switchedFromEndOfQueueByRepeatOne)
+
+        // Advancing into the pre-end cutoff window (within 1200ms of end) stops playback after 1 play
+        controller.updateState { it.copy(positionMs = 179_000L, durationMs = 180_000L) }
+        assertTrue(controller.pauseCalled)
+        assertFalse(manager.timerState.value.isActive)
+    }
+
+    @Test
+    fun testRepeatOneWraparoundStopsSingleTrackTimer() {
+        controller = FakePlaybackController()
+        controller.playTrack(track1, listOf(track1))
+        controller.updateState {
+            it.copy(
+                repeatMode = RepeatMode.ONE,
+                durationMs = 180_000L,
+                positionMs = 177_500L
+            )
+        }
+        manager = SleepTimerManager(controller, CoroutineScope(Dispatchers.Unconfined))
+        manager.startTimerByTracks(1)
+        assertFalse(controller.pauseCalled)
+
+        // Simulate Repeat One wrapping position back to start without hitting the 1200ms cutoff
+        controller.updateState { it.copy(positionMs = 200L) }
+
+        assertTrue(controller.pauseCalled)
+        assertFalse(manager.timerState.value.isActive)
+    }
+
+    @Test
+    fun testSleepTimerHeaderFormattingPastSliderMax() {
+        assertEquals("End of song", formatSleepTimerMinutes(0))
+        assertEquals("1 minute", formatSleepTimerMinutes(1))
+        assertEquals("5 minutes", formatSleepTimerMinutes(5))
+        assertEquals("1 hour", formatSleepTimerMinutes(60))
+        assertEquals("1 hr 1 min", formatSleepTimerMinutes(61))
+        assertEquals("1 hr 30 mins", formatSleepTimerMinutes(90))
+        assertEquals("2 hours", formatSleepTimerMinutes(120))
+
+        assertEquals("Finish this track", formatSleepTimerTracks(1))
+        assertEquals("3 tracks", formatSleepTimerTracks(3))
+        assertEquals("35 tracks", formatSleepTimerTracks(35))
     }
 }
