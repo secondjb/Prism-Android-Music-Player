@@ -1,7 +1,10 @@
 package com.secondjb.prism
 
+import com.secondjb.prism.core.data.ArtistSplitRepositoryTest
+import com.secondjb.prism.core.data.DateAddedAndSearchRankerTest
 import com.secondjb.prism.core.data.PlaylistRepositoryTest
 import com.secondjb.prism.core.data.PrismPreferencesRepositoryTest
+import com.secondjb.prism.core.metadata.ArtistNameParserTest
 import com.secondjb.prism.core.metadata.AudioTagMetadataExtractorTest
 import com.secondjb.prism.core.update.UpdateCheckerTest
 import com.secondjb.prism.data.MediaStoreAudioRepositoryTest
@@ -41,6 +44,9 @@ import org.junit.runners.Suite
     AudioTagMetadataExtractorTest::class,
     PlaylistRepositoryTest::class,
     PrismPreferencesRepositoryTest::class,
+    ArtistNameParserTest::class,
+    ArtistSplitRepositoryTest::class,
+    DateAddedAndSearchRankerTest::class,
     SyncProtocolTest::class,
     ListeningStatsTest::class,
     UpdateCheckerTest::class
