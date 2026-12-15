@@ -2,6 +2,8 @@ package com.secondjb.prism.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +14,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -95,8 +99,8 @@ fun PrismTheme(
         else -> DefaultLightColorScheme
     }
 
-    // Smoothly animate color scheme transitions when album art changes
-    val animatedColorScheme = animateColorScheme(target = targetColorScheme)
+    // Smoothly animate only the dynamic accent tokens when album art changes
+    val animatedColorScheme = animateDynamicAccentColorScheme(target = targetColorScheme)
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -121,6 +125,42 @@ fun PrismTheme(
             content = content
         )
     }
+}
+
+/**
+ * Animates only the dynamic accent tokens modified by [buildDynamicColorScheme],
+ * avoiding 10 unnecessary surface/error animations per track transition.
+ */
+@Composable
+private fun animateDynamicAccentColorScheme(target: ColorScheme): ColorScheme {
+    val animSpec = remember { tween<Color>(350) }
+    val primary by animateColorAsState(target.primary, animSpec, label = "primary")
+    val onPrimary by animateColorAsState(target.onPrimary, animSpec, label = "onPrimary")
+    val primaryContainer by animateColorAsState(target.primaryContainer, animSpec, label = "primaryContainer")
+    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, animSpec, label = "onPrimaryContainer")
+    val secondary by animateColorAsState(target.secondary, animSpec, label = "secondary")
+    val onSecondary by animateColorAsState(target.onSecondary, animSpec, label = "onSecondary")
+    val secondaryContainer by animateColorAsState(target.secondaryContainer, animSpec, label = "secondaryContainer")
+    val onSecondaryContainer by animateColorAsState(target.onSecondaryContainer, animSpec, label = "onSecondaryContainer")
+    val tertiary by animateColorAsState(target.tertiary, animSpec, label = "tertiary")
+    val onTertiary by animateColorAsState(target.onTertiary, animSpec, label = "onTertiary")
+
+    return target.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary,
+        onTertiary = onTertiary,
+        error = primary,
+        onError = onPrimary,
+        errorContainer = primaryContainer,
+        onErrorContainer = onPrimaryContainer
+    )
 }
 
 /**

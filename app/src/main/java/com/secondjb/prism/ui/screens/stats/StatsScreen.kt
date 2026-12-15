@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -96,17 +98,61 @@ fun StatsScreen(
     val stats = uiState.aggregatedStats
     var selectedCategory by remember { mutableStateOf(LeaderboardCategoryTab.ALL) }
 
+    val trackByTitleArtist = remember(allTracks) {
+        val map = HashMap<String, Track>(allTracks.size)
+        for (t in allTracks) {
+            map.putIfAbsent("${t.title.lowercase()}\u0000${t.artist.lowercase()}", t)
+        }
+        map
+    }
+    val trackByTitle = remember(allTracks) {
+        val map = HashMap<String, Track>(allTracks.size)
+        for (t in allTracks) {
+            map.putIfAbsent(t.title.lowercase(), t)
+        }
+        map
+    }
+    val artistArtMap = remember(allTracks) {
+        val map = HashMap<String, String>()
+        for (t in allTracks) {
+            val art = t.artworkUri
+            if (!art.isNullOrBlank()) {
+                map.putIfAbsent(t.artist.lowercase(), art)
+            }
+        }
+        map
+    }
+    val albumArtMap = remember(allTracks) {
+        val map = HashMap<String, String>()
+        for (t in allTracks) {
+            val art = t.artworkUri
+            if (!art.isNullOrBlank()) {
+                map.putIfAbsent(t.album.lowercase(), art)
+            }
+        }
+        map
+    }
+
+    val displayTracks = remember(stats.topSongsList, selectedCategory) {
+        if (selectedCategory == LeaderboardCategoryTab.ALL) stats.topSongsList.take(8) else stats.topSongsList
+    }
+    val displayArtists = remember(stats.topArtistsList, selectedCategory) {
+        if (selectedCategory == LeaderboardCategoryTab.ALL) stats.topArtistsList.take(8) else stats.topArtistsList
+    }
+    val displayAlbums = remember(stats.topAlbumsList, selectedCategory) {
+        if (selectedCategory == LeaderboardCategoryTab.ALL) stats.topAlbumsList.take(8) else stats.topAlbumsList
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 120.dp)
     ) {
         // 1. Header with back button
-        item {
+        item(key = "stats_header") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 16.dp)
             ) {
                 IconButton(onClick = onBackClick) {
                     Icon(
@@ -131,10 +177,10 @@ fun StatsScreen(
         }
 
         // 2. Time Filter Range Chips
-        item {
+        item(key = "stats_time_chips") {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
             ) {
                 items(StatsFilterRange.values()) { range ->
                     val label = when (range) {
@@ -159,10 +205,11 @@ fun StatsScreen(
         }
 
         // 3. Top Summary Cards (Side by side - Equal height and width)
-        item {
+        item(key = "stats_summary_cards") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(bottom = 16.dp)
                     .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -275,11 +322,11 @@ fun StatsScreen(
         }
 
         // 4. Metric & Category Controls Header
-        item {
+        item(key = "stats_controls_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 4.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Top row: Section title on the left, Time vs Plays toggle on the right
@@ -365,44 +412,42 @@ fun StatsScreen(
             }
         }
 
-        // 5. Leaderboard Sections
+        // 5. Leaderboard Sections (flattened into LazyColumn itemsIndexed for recycling)
         // TOP TRACKS SECTION
         if (selectedCategory == LeaderboardCategoryTab.ALL || selectedCategory == LeaderboardCategoryTab.TRACKS) {
-            item {
-                LeaderboardCard(
+            item(key = "header_top_tracks") {
+                LeaderboardSectionHeader(
                     title = "TOP TRACKS",
                     count = stats.topSongsList.size,
-                    icon = Icons.Default.MusicNote
-                ) {
-                    if (stats.topSongsList.isEmpty()) {
-                        Text(
-                            text = "No track plays logged in this range",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
+                    icon = Icons.Default.MusicNote,
+                    emptyText = if (displayTracks.isEmpty()) "No track plays logged in this range" else null
+                )
+            }
+            if (displayTracks.isNotEmpty()) {
+                itemsIndexed(
+                    items = displayTracks,
+                    key = { idx, item -> "track_${idx}_${item.name}_${item.subtitle.orEmpty()}" }
+                ) { idx, item ->
+                    val matchedTrack = if (item.subtitle != null) {
+                        trackByTitleArtist["${item.name.lowercase()}\u0000${item.subtitle.lowercase()}"]
                     } else {
-                        val displayTracks = if (selectedCategory == LeaderboardCategoryTab.ALL) stats.topSongsList.take(8) else stats.topSongsList
-                        displayTracks.forEachIndexed { idx, item ->
-                            val matchedTrack = allTracks.firstOrNull {
-                                it.title.equals(item.name, ignoreCase = true) &&
-                                (item.subtitle == null || it.artist.equals(item.subtitle, ignoreCase = true))
-                            }
-                            LeaderboardRowItem(
-                                rank = idx + 1,
-                                title = item.name,
-                                subtitle = item.subtitle ?: "Unknown Artist",
-                                artworkUri = item.artworkUri ?: matchedTrack?.artworkUri,
-                                isCircle = false,
-                                primaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) formatStatsDuration(item.listenedMs) else "${item.count} plays",
-                                secondaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) "${item.count} plays" else formatStatsDuration(item.listenedMs),
-                                onClick = {
-                                    if (matchedTrack != null) {
-                                        onTrackClick(matchedTrack, allTracks)
-                                    }
+                        trackByTitle[item.name.lowercase()]
+                    }
+                    LeaderboardSectionRowContainer(isLast = idx == displayTracks.lastIndex) {
+                        LeaderboardRowItem(
+                            rank = idx + 1,
+                            title = item.name,
+                            subtitle = item.subtitle ?: "Unknown Artist",
+                            artworkUri = item.artworkUri ?: matchedTrack?.artworkUri,
+                            isCircle = false,
+                            primaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) formatStatsDuration(item.listenedMs) else "${item.count} plays",
+                            secondaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) "${item.count} plays" else formatStatsDuration(item.listenedMs),
+                            onClick = {
+                                if (matchedTrack != null) {
+                                    onTrackClick(matchedTrack, allTracks)
                                 }
-                            )
-                        }
+                            }
+                        )
                     }
                 }
             }
@@ -410,34 +455,31 @@ fun StatsScreen(
 
         // TOP ARTISTS SECTION
         if (selectedCategory == LeaderboardCategoryTab.ALL || selectedCategory == LeaderboardCategoryTab.ARTISTS) {
-            item {
-                LeaderboardCard(
+            item(key = "header_top_artists") {
+                LeaderboardSectionHeader(
                     title = "TOP ARTISTS",
                     count = stats.topArtistsList.size,
-                    icon = Icons.Default.Person
-                ) {
-                    if (stats.topArtistsList.isEmpty()) {
-                        Text(
-                            text = "No artist plays logged in this range",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
+                    icon = Icons.Default.Person,
+                    emptyText = if (displayArtists.isEmpty()) "No artist plays logged in this range" else null
+                )
+            }
+            if (displayArtists.isNotEmpty()) {
+                itemsIndexed(
+                    items = displayArtists,
+                    key = { idx, item -> "artist_${idx}_${item.name}" }
+                ) { idx, item ->
+                    val matchedArt = artistArtMap[item.name.lowercase()]
+                    LeaderboardSectionRowContainer(isLast = idx == displayArtists.lastIndex) {
+                        LeaderboardRowItem(
+                            rank = idx + 1,
+                            title = item.name,
+                            subtitle = "Artist",
+                            artworkUri = item.artworkUri ?: matchedArt,
+                            isCircle = true,
+                            primaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) formatStatsDuration(item.listenedMs) else "${item.count} plays",
+                            secondaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) "${item.count} plays" else formatStatsDuration(item.listenedMs),
+                            onClick = { onGoToArtist(item.name) }
                         )
-                    } else {
-                        val displayArtists = if (selectedCategory == LeaderboardCategoryTab.ALL) stats.topArtistsList.take(8) else stats.topArtistsList
-                        displayArtists.forEachIndexed { idx, item ->
-                            val matchedArt = allTracks.firstOrNull { it.artist.equals(item.name, ignoreCase = true) }?.artworkUri
-                            LeaderboardRowItem(
-                                rank = idx + 1,
-                                title = item.name,
-                                subtitle = "Artist",
-                                artworkUri = item.artworkUri ?: matchedArt,
-                                isCircle = true,
-                                primaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) formatStatsDuration(item.listenedMs) else "${item.count} plays",
-                                secondaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) "${item.count} plays" else formatStatsDuration(item.listenedMs),
-                                onClick = { onGoToArtist(item.name) }
-                            )
-                        }
                     }
                 }
             }
@@ -445,34 +487,31 @@ fun StatsScreen(
 
         // TOP ALBUMS SECTION
         if (selectedCategory == LeaderboardCategoryTab.ALL || selectedCategory == LeaderboardCategoryTab.ALBUMS) {
-            item {
-                LeaderboardCard(
+            item(key = "header_top_albums") {
+                LeaderboardSectionHeader(
                     title = "TOP ALBUMS",
                     count = stats.topAlbumsList.size,
-                    icon = Icons.Default.Album
-                ) {
-                    if (stats.topAlbumsList.isEmpty()) {
-                        Text(
-                            text = "No album plays logged in this range",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
+                    icon = Icons.Default.Album,
+                    emptyText = if (displayAlbums.isEmpty()) "No album plays logged in this range" else null
+                )
+            }
+            if (displayAlbums.isNotEmpty()) {
+                itemsIndexed(
+                    items = displayAlbums,
+                    key = { idx, item -> "album_${idx}_${item.name}_${item.subtitle.orEmpty()}" }
+                ) { idx, item ->
+                    val matchedArt = albumArtMap[item.name.lowercase()]
+                    LeaderboardSectionRowContainer(isLast = idx == displayAlbums.lastIndex) {
+                        LeaderboardRowItem(
+                            rank = idx + 1,
+                            title = item.name,
+                            subtitle = item.subtitle ?: "Album",
+                            artworkUri = item.artworkUri ?: matchedArt,
+                            isCircle = false,
+                            primaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) formatStatsDuration(item.listenedMs) else "${item.count} plays",
+                            secondaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) "${item.count} plays" else formatStatsDuration(item.listenedMs),
+                            onClick = { onGoToAlbum(item.name) }
                         )
-                    } else {
-                        val displayAlbums = if (selectedCategory == LeaderboardCategoryTab.ALL) stats.topAlbumsList.take(8) else stats.topAlbumsList
-                        displayAlbums.forEachIndexed { idx, item ->
-                            val matchedArt = allTracks.firstOrNull { it.album.equals(item.name, ignoreCase = true) }?.artworkUri
-                            LeaderboardRowItem(
-                                rank = idx + 1,
-                                title = item.name,
-                                subtitle = item.subtitle ?: "Album",
-                                artworkUri = item.artworkUri ?: matchedArt,
-                                isCircle = false,
-                                primaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) formatStatsDuration(item.listenedMs) else "${item.count} plays",
-                                secondaryMetric = if (uiState.leaderboardMetric == StatsMetric.TIME) "${item.count} plays" else formatStatsDuration(item.listenedMs),
-                                onClick = { onGoToAlbum(item.name) }
-                            )
-                        }
                     }
                 }
             }
@@ -481,65 +520,113 @@ fun StatsScreen(
 }
 
 @Composable
-private fun LeaderboardCard(
+private fun LeaderboardSectionHeader(
     title: String,
     count: Int,
     icon: ImageVector,
-    content: @Composable () -> Unit
+    emptyText: String? = null
 ) {
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        )
+    val isEmpty = emptyText != null
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isEmpty) Modifier.padding(bottom = 16.dp) else Modifier)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = if (isEmpty) {
+                MaterialTheme.shapes.large
+            } else {
+                RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            },
+            color = MaterialTheme.colorScheme.surfaceContainer
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 14.dp,
+                    bottom = if (isEmpty) 14.dp else 10.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                        modifier = Modifier.size(28.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = if (count > 0) "$count total" else "None",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Text(
-                    text = if (count > 0) "$count total" else "None",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
+                if (emptyText != null) {
+                    Text(
+                        text = emptyText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeaderboardSectionRowContainer(
+    isLast: Boolean,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isLast) Modifier.padding(bottom = 16.dp) else Modifier)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = if (isLast) {
+                RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
+            } else {
+                RectangleShape
+            },
+            color = MaterialTheme.colorScheme.surfaceContainer
+        ) {
+            Box(
+                modifier = Modifier.padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    bottom = if (isLast) 14.dp else 6.dp
+                )
             ) {
                 content()
             }

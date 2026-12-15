@@ -2,13 +2,18 @@ package com.secondjb.prism.core.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.secondjb.prism.domain.model.Track
+import java.io.File
 
 @Serializable
 data class PairedDevice(
@@ -89,7 +94,13 @@ data class PrismPreferences(
 
 class PrismPreferencesRepository(context: Context) {
 
-    private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val queueFileLock = Any()
+    private val persistedQueueFile: File by lazy {
+        File(appContext.filesDir, PERSISTED_QUEUE_FILE)
+    }
 
     private val _preferences = MutableStateFlow(loadPreferences())
     val preferences: StateFlow<PrismPreferences> = _preferences.asStateFlow()
@@ -379,30 +390,57 @@ class PrismPreferencesRepository(context: Context) {
         isShuffled: Boolean = false,
         repeatMode: String = "OFF"
     ) {
-        try {
-            val state = PersistedQueueState(
-                userQueue = userQueue,
-                contextQueue = contextQueue,
-                currentIndex = currentIndex,
-                currentTrackId = currentTrackId,
-                activePlaylistId = activePlaylistId,
-                positionMs = positionMs,
-                isShuffled = isShuffled,
-                repeatMode = repeatMode
-            )
-            val jsonStr = json.encodeToString(state)
-            prefs.edit().putString(KEY_PERSISTED_QUEUE, jsonStr).apply()
-        } catch (e: Exception) {
-            // Ignore serialization failure
+        val state = PersistedQueueState(
+            userQueue = userQueue,
+            contextQueue = contextQueue,
+            currentIndex = currentIndex,
+            currentTrackId = currentTrackId,
+            activePlaylistId = activePlaylistId,
+            positionMs = positionMs,
+            isShuffled = isShuffled,
+            repeatMode = repeatMode
+        )
+        ioScope.launch {
+            writePersistedQueueStateToFile(state)
+        }
+    }
+
+    private fun writePersistedQueueStateToFile(state: PersistedQueueState) {
+        synchronized(queueFileLock) {
+            try {
+                val jsonStr = json.encodeToString(state)
+                val parent = persistedQueueFile.parentFile
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs()
+                }
+                val tmpFile = File(parent, "${persistedQueueFile.name}.tmp")
+                tmpFile.writeText(jsonStr, Charsets.UTF_8)
+                if (!tmpFile.renameTo(persistedQueueFile)) {
+                    persistedQueueFile.writeText(jsonStr, Charsets.UTF_8)
+                    tmpFile.delete()
+                }
+            } catch (_: Exception) {
+                // Ignore serialization/write failure
+            }
         }
     }
 
     fun loadPersistedQueueState(): PersistedQueueState? {
-        val jsonStr = prefs.getString(KEY_PERSISTED_QUEUE, null) ?: return null
-        return try {
-            json.decodeFromString<PersistedQueueState>(jsonStr)
-        } catch (e: Exception) {
-            null
+        synchronized(queueFileLock) {
+            return try {
+                if (persistedQueueFile.exists()) {
+                    val jsonStr = persistedQueueFile.readText(Charsets.UTF_8)
+                    json.decodeFromString<PersistedQueueState>(jsonStr)
+                } else {
+                    val legacyJson = prefs.getString(KEY_PERSISTED_QUEUE, null) ?: return null
+                    val parsed = json.decodeFromString<PersistedQueueState>(legacyJson)
+                    writePersistedQueueStateToFile(parsed)
+                    prefs.edit().remove(KEY_PERSISTED_QUEUE).apply()
+                    parsed
+                }
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
@@ -413,6 +451,7 @@ class PrismPreferencesRepository(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "prism_user_preferences"
+        private const val PERSISTED_QUEUE_FILE = "persisted_queue.json"
         private const val KEY_MIN_DURATION = "key_min_duration"
         private const val KEY_FORMATS = "key_formats"
         private const val KEY_AUTO_SCAN = "key_auto_scan"

@@ -51,9 +51,18 @@ class NsdDiscoveryManager(private val context: Context) {
                 }
             }
 
-            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onDiscoveryStopped(serviceType: String) {
+                if (discoveryListener === this) {
+                    discoveryListener = null
+                }
+            }
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                nsdManager.stopServiceDiscovery(this)
+                try {
+                    nsdManager.stopServiceDiscovery(this)
+                } catch (_: Exception) {}
+                if (discoveryListener === this) {
+                    discoveryListener = null
+                }
             }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
@@ -63,6 +72,9 @@ class NsdDiscoveryManager(private val context: Context) {
             nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
         } catch (e: Exception) {
             // Service discovery may not be available on some networks
+            if (discoveryListener === listener) {
+                discoveryListener = null
+            }
         }
     }
 

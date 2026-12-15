@@ -239,6 +239,9 @@ private fun LiveCameraScannerBox(
                         setHints(hints)
                     }
 
+                    var yScratchBuffer = ByteArray(0)
+                    var rotatedScratchBuffer = ByteArray(0)
+
                     imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
                         if (hasFoundMatch) {
                             imageProxy.close()
@@ -247,8 +250,11 @@ private fun LiveCameraScannerBox(
 
                         try {
                             val buffer = imageProxy.planes[0].buffer
-                            val data = ByteArray(buffer.remaining())
-                            buffer.get(data)
+                            val dataSize = buffer.remaining()
+                            if (yScratchBuffer.size != dataSize) {
+                                yScratchBuffer = ByteArray(dataSize)
+                            }
+                            buffer.get(yScratchBuffer, 0, dataSize)
 
                             val width = imageProxy.width
                             val height = imageProxy.height
@@ -256,19 +262,21 @@ private fun LiveCameraScannerBox(
 
                             // Rotate Y-buffer if oriented vertically
                             val (rotatedData, effWidth, effHeight) = if (rotationDegrees == 90 || rotationDegrees == 270) {
-                                val rotated = ByteArray(data.size)
+                                if (rotatedScratchBuffer.size != dataSize) {
+                                    rotatedScratchBuffer = ByteArray(dataSize)
+                                }
                                 for (y in 0 until height) {
                                     for (x in 0 until width) {
                                         if (rotationDegrees == 90) {
-                                            rotated[x * height + height - y - 1] = data[x + y * width]
+                                            rotatedScratchBuffer[x * height + height - y - 1] = yScratchBuffer[x + y * width]
                                         } else {
-                                            rotated[(width - x - 1) * height + y] = data[x + y * width]
+                                            rotatedScratchBuffer[(width - x - 1) * height + y] = yScratchBuffer[x + y * width]
                                         }
                                     }
                                 }
-                                Triple(rotated, height, width)
+                                Triple(rotatedScratchBuffer, height, width)
                             } else {
-                                Triple(data, width, height)
+                                Triple(yScratchBuffer, width, height)
                             }
 
                             val source = PlanarYUVLuminanceSource(

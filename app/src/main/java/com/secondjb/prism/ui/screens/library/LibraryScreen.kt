@@ -124,7 +124,9 @@ import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.components.FastScrollbar
 import com.secondjb.prism.ui.components.getSectionHeader
 import com.secondjb.prism.ui.theme.PillShape
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LibraryScreen(
@@ -154,6 +156,9 @@ fun LibraryScreen(
     onGoToAlbum: (String) -> Unit = {},
     onGoToArtist: (String) -> Unit = {},
     onUpdatePlaylistCover: (String, String?) -> Unit = { _, _ -> },
+    onAddTracksToPlaylist: (String, List<String>) -> Unit = { playlistId, trackIds ->
+        trackIds.forEach { onAddTrackToPlaylist(playlistId, it) }
+    },
     modifier: Modifier = Modifier
 ) {
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -511,6 +516,7 @@ fun LibraryScreen(
                         PlaylistView(
                             playlists = uiState.filteredPlaylists,
                             allTracks = uiState.tracks,
+                            trackArtMap = trackArtMap,
                             pinnedIds = uiState.pinnedIds,
                             isGrid = uiState.isGridView,
                             onTogglePin = onTogglePin,
@@ -793,14 +799,13 @@ fun LibraryScreen(
 
     if (showBatchAddToPlaylistDialog) {
         val selectedTracks = uiState.filteredTracks.filter { selectedTrackIds.contains(it.id) }
+        val selectedIds = selectedTracks.map { it.id }
         BatchAddToPlaylistDialog(
             tracksCount = selectedTracks.size,
             playlists = uiState.playlists,
             onDismiss = { showBatchAddToPlaylistDialog = false },
             onSelectPlaylist = { pl ->
-                selectedTracks.forEach { track ->
-                    onAddTrackToPlaylist(pl.id, track.id)
-                }
+                onAddTracksToPlaylist(pl.id, selectedIds)
                 coroutineScope.launch {
                     snackbarHostState.showSnackbar("Added ${selectedTracks.size} tracks to ${pl.name}", duration = SnackbarDuration.Short)
                 }
@@ -844,12 +849,15 @@ private fun PlaylistCover(
                 )
             }
         } else {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val customCoverRequest = remember(context, playlist.customCoverUri) {
+                ImageRequest.Builder(context)
                     .data(playlist.customCoverUri)
                     .size(256)
                     .crossfade(true)
-                    .build(),
+                    .build()
+            }
+            AsyncImage(
+                model = customCoverRequest,
                 contentDescription = playlist.name,
                 modifier = modifier.clip(RoundedCornerShape(12.dp)),
                 contentScale = ContentScale.Crop
@@ -881,6 +889,28 @@ private fun PlaylistCover(
         arts
     }
 
+    val tileRequests = remember(context, uniqueArtworks) {
+        if (uniqueArtworks.size >= 2) {
+            listOf(
+                uniqueArtworks[0],
+                uniqueArtworks[1],
+                uniqueArtworks.getOrElse(2) { uniqueArtworks[0] },
+                uniqueArtworks.getOrElse(3) { uniqueArtworks[1] }
+            ).map { uri ->
+                ImageRequest.Builder(context).data(uri).size(160).crossfade(true).build()
+            }
+        } else {
+            emptyList()
+        }
+    }
+    val singleRequest = remember(context, uniqueArtworks) {
+        if (uniqueArtworks.size == 1) {
+            ImageRequest.Builder(context).data(uniqueArtworks[0]).size(256).crossfade(true).build()
+        } else {
+            null
+        }
+    }
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -888,17 +918,17 @@ private fun PlaylistCover(
         contentAlignment = Alignment.Center
     ) {
         when {
-            uniqueArtworks.size >= 4 -> {
+            uniqueArtworks.size >= 2 && tileRequests.size == 4 -> {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(uniqueArtworks[0]).size(160).crossfade(true).build(),
+                            model = tileRequests[0],
                             contentDescription = null,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             contentScale = ContentScale.Crop
                         )
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(uniqueArtworks[1]).size(160).crossfade(true).build(),
+                            model = tileRequests[1],
                             contentDescription = null,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             contentScale = ContentScale.Crop
@@ -906,13 +936,13 @@ private fun PlaylistCover(
                     }
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(uniqueArtworks[2]).size(160).crossfade(true).build(),
+                            model = tileRequests[2],
                             contentDescription = null,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             contentScale = ContentScale.Crop
                         )
                         AsyncImage(
-                            model = ImageRequest.Builder(context).data(uniqueArtworks[3]).size(160).crossfade(true).build(),
+                            model = tileRequests[3],
                             contentDescription = null,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             contentScale = ContentScale.Crop
@@ -920,41 +950,9 @@ private fun PlaylistCover(
                     }
                 }
             }
-            uniqueArtworks.size in 2..3 -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context).data(uniqueArtworks[0]).size(160).crossfade(true).build(),
-                            contentDescription = null,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            contentScale = ContentScale.Crop
-                        )
-                        AsyncImage(
-                            model = ImageRequest.Builder(context).data(uniqueArtworks[1]).size(160).crossfade(true).build(),
-                            contentDescription = null,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context).data(uniqueArtworks.getOrElse(2) { uniqueArtworks[0] }).size(160).crossfade(true).build(),
-                            contentDescription = null,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            contentScale = ContentScale.Crop
-                        )
-                        AsyncImage(
-                            model = ImageRequest.Builder(context).data(uniqueArtworks.getOrElse(3) { uniqueArtworks[1] }).size(160).crossfade(true).build(),
-                            contentDescription = null,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-                }
-            }
-            uniqueArtworks.size == 1 -> {
+            uniqueArtworks.size == 1 && singleRequest != null -> {
                 AsyncImage(
-                    model = ImageRequest.Builder(context).data(uniqueArtworks[0]).size(256).crossfade(true).build(),
+                    model = singleRequest,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
@@ -972,22 +970,23 @@ private fun PlaylistCover(
     }
 }
 
-private fun copyPlaylistImageToAppStorage(context: Context, uri: Uri, playlistId: String): String? {
-    return try {
-        val coversDir = File(context.filesDir, "playlist_covers")
-        if (!coversDir.exists()) coversDir.mkdirs()
-        val destFile = File(coversDir, "pl_${playlistId}.jpg")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(destFile).use { output ->
-                input.copyTo(output)
+private suspend fun copyPlaylistImageToAppStorage(context: Context, uri: Uri, playlistId: String): String? =
+    withContext(Dispatchers.IO) {
+        try {
+            val coversDir = File(context.filesDir, "playlist_covers")
+            if (!coversDir.exists()) coversDir.mkdirs()
+            val destFile = File(coversDir, "pl_${playlistId}.jpg")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output)
+                }
             }
+            "file://${destFile.absolutePath}"
+        } catch (e: Exception) {
+            Log.e("PlaylistArt", "Failed to copy playlist image to internal storage: ${e.message}")
+            null
         }
-        "file://${destFile.absolutePath}"
-    } catch (e: Exception) {
-        Log.e("PlaylistArt", "Failed to copy playlist image to internal storage: ${e.message}")
-        null
     }
-}
 
 @Composable
 private fun PlaylistDetailScreen(
@@ -1006,13 +1005,16 @@ private fun PlaylistDetailScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showCoverOptionsDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val localPath = copyPlaylistImageToAppStorage(context, uri, playlist.id)
-            if (localPath != null) {
-                onUpdateCover(localPath)
+            coroutineScope.launch {
+                val localPath = copyPlaylistImageToAppStorage(context, uri, playlist.id)
+                if (localPath != null) {
+                    onUpdateCover(localPath)
+                }
             }
         }
     }
@@ -1727,6 +1729,7 @@ private fun TrackGridView(
 private fun PlaylistView(
     playlists: List<Playlist>,
     allTracks: List<Track>,
+    trackArtMap: Map<String, String?>,
     pinnedIds: Set<String>,
     isGrid: Boolean,
     onTogglePin: (String) -> Unit,
@@ -1760,6 +1763,7 @@ private fun PlaylistView(
                                 PlaylistCover(
                                     playlist = playlist,
                                     tracks = allTracks,
+                                    trackArtMap = trackArtMap,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -1835,6 +1839,7 @@ private fun PlaylistView(
                                 PlaylistCover(
                                     playlist = playlist,
                                     tracks = allTracks,
+                                    trackArtMap = trackArtMap,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }

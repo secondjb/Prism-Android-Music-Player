@@ -44,6 +44,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.secondjb.prism.domain.model.PlaybackState
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -77,7 +80,8 @@ fun FloatingNowPlayingBar(
     isRemoteActive: Boolean = false,
     remoteDeviceName: String = "Prism Desktop",
     isBluetoothActive: Boolean = false,
-    bluetoothDeviceName: String? = null
+    bluetoothDeviceName: String? = null,
+    positionMsFlow: StateFlow<Long>? = null
 ) {
     val track = playbackState.currentTrack
     val isVisible = track != null
@@ -263,16 +267,39 @@ fun FloatingNowPlayingBar(
                     }
                 }
 
-                // Mini bottom progress indicator
-                LinearProgressIndicator(
-                    progress = { playbackState.progressFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                // Mini bottom progress indicator (isolated so position ticks do not recompose the bar)
+                FloatingNowPlayingProgressBar(
+                    positionMsFlow = positionMsFlow,
+                    durationMs = playbackState.durationMs,
+                    fallbackProgressFraction = playbackState.progressFraction
                 )
             }
         }
     }
+}
+
+@Composable
+private fun FloatingNowPlayingProgressBar(
+    positionMsFlow: StateFlow<Long>?,
+    durationMs: Long,
+    fallbackProgressFraction: Float
+) {
+    val progress = if (positionMsFlow != null) {
+        val livePositionMs by positionMsFlow.collectAsState()
+        if (durationMs > 0L) {
+            (livePositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+    } else {
+        fallbackProgressFraction
+    }
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.5.dp),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.surfaceVariant
+    )
 }

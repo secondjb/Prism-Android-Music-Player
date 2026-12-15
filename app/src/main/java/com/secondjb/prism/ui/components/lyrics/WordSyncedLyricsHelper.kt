@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.TextUnit
  * mirroring Prism Windows' `LyricLineRow.tsx` behavior for original and romanized lyrics.
  */
 object WordSyncedLyricsHelper {
+    private val WHITESPACE_REGEX = Regex("""\s+""")
 
     fun hasSyllableRomanization(line: LyricLine): Boolean =
         line.syllables.any { !it.romanizedText.isNullOrBlank() }
@@ -87,7 +88,7 @@ object WordSyncedLyricsHelper {
         fontWeightNormal: FontWeight = FontWeight.Bold,
         fontWeightCurrent: FontWeight = FontWeight.ExtraBold
     ): AnnotatedString {
-        val words = text.trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
+        val words = text.trim().split(WHITESPACE_REGEX).filter { it.isNotBlank() }
         if (words.isEmpty()) return AnnotatedString(text)
 
         val wordDurMs = lineDurationMs.coerceAtLeast(1L).toDouble() / words.size

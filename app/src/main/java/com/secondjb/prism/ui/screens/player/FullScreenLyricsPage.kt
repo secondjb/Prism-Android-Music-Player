@@ -52,11 +52,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,7 +88,9 @@ import com.secondjb.prism.ui.components.lyrics.InstrumentalDotsIndicator
 import com.secondjb.prism.ui.components.lyrics.WordSyncedLyricsHelper
 import com.secondjb.prism.ui.components.lyrics.computeLyricInterludes
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * Dedicated Full-Screen Lyrics Page matching PixelPlayer aesthetic and Prism Windows functionality:
@@ -172,23 +177,40 @@ fun FullScreenLyricsPage(
         }
     }
 
-    val parsedLines = remember(lyricsText) {
-        if (!lyricsText.isNullOrBlank()) LrcParser.parse(lyricsText) else emptyList()
+    val cachedParsed = remember(lyricsText) {
+        if (lyricsText.isNullOrBlank()) emptyList() else LrcParser.getCached(lyricsText)
     }
+    val parsedState by produceState(
+        initialValue = (cachedParsed ?: emptyList()) to (if (cachedParsed != null) lyricsText else null),
+        key1 = lyricsText
+    ) {
+        value = if (lyricsText.isNullOrBlank()) {
+            emptyList<LyricLine>() to lyricsText
+        } else {
+            withContext(Dispatchers.Default) {
+                LrcParser.parseCached(lyricsText)
+            } to lyricsText
+        }
+    }
+    val parsedLines = parsedState.first
+    val isParsingLyrics = !lyricsText.isNullOrBlank() && parsedState.second != lyricsText
 
-    val livePositionMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(playbackState.positionMs))
+    val posState = positionMsFlow?.collectAsState() ?: rememberUpdatedState(playbackState.positionMs)
 
     val interludeList = remember(parsedLines) { computeLyricInterludes(parsedLines) }
+    val interludeByInsertIndex = remember(interludeList) { interludeList.associateBy { it.insertIndex } }
 
-    val activeInterlude by remember(livePositionMs, interludeList) {
+    val activeInterlude by remember(interludeList) {
         derivedStateOf {
-            interludeList.find { livePositionMs in it.startMs until it.endMs }
+            val pos = posState.value
+            interludeList.find { pos in it.startMs until it.endMs }
         }
     }
 
-    val activeIndex by remember(livePositionMs, parsedLines) {
+    val activeIndex by remember(parsedLines) {
         derivedStateOf {
-            val idx = parsedLines.indexOfLast { it.timestampMs <= livePositionMs }
+            val pos = posState.value
+            val idx = parsedLines.indexOfLast { it.timestampMs <= pos }
             if (idx == -1 && parsedLines.isNotEmpty()) 0 else idx
         }
     }
@@ -230,7 +252,7 @@ fun FullScreenLyricsPage(
         )
 
         // Center Lyrics Stream
-        if (parsedLines.isEmpty()) {
+        if (parsedLines.isEmpty() && !isParsingLyrics) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -244,7 +266,7 @@ fun FullScreenLyricsPage(
                     InstrumentalDotsIndicator(
                         startMs = 0L,
                         endMs = playbackState.durationMs.coerceAtLeast(1000L),
-                        currentPositionMs = livePositionMs,
+                        currentPositionMs = 0L,
                         isPlaying = playbackState.isPlaying,
                         isActive = true,
                         isContinuous = true
@@ -269,7 +291,7 @@ fun FullScreenLyricsPage(
                     }
                 }
             }
-        } else {
+        } else if (parsedLines.isNotEmpty()) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -277,27 +299,25 @@ fun FullScreenLyricsPage(
                 verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 itemsIndexed(parsedLines, key = { index, line -> "$index-${line.timestampMs}" }) { index, line ->
-                    val interludeBefore = interludeList.find { it.insertIndex == index }
-                    if (interludeBefore != null) {
-                        val isInterludeActive = livePositionMs in interludeBefore.startMs until interludeBefore.endMs
-                        if (isInterludeActive || (index == 0 && livePositionMs < interludeBefore.endMs)) {
-                            InstrumentalDotsIndicator(
-                                startMs = interludeBefore.startMs,
-                                endMs = interludeBefore.endMs,
-                                currentPositionMs = livePositionMs,
-                                isPlaying = playbackState.isPlaying,
-                                isActive = true,
-                                onSeek = {
-                                    onSeek(interludeBefore.startMs)
-                                    isUserScrolled = false
-                                    resetControlsTimer()
-                                }
-                            )
-                        }
+                    val interludeBefore = interludeByInsertIndex[index]
+                    if (interludeBefore != null && activeInterlude?.key == interludeBefore.key) {
+                        InstrumentalDotsIndicator(
+                            startMs = interludeBefore.startMs,
+                            endMs = interludeBefore.endMs,
+                            currentPositionMs = 0L,
+                            isPlaying = playbackState.isPlaying,
+                            isActive = true,
+                            onSeek = {
+                                onSeek(interludeBefore.startMs)
+                                isUserScrolled = false
+                                resetControlsTimer()
+                            }
+                        )
                     }
 
                     val isActive = index == activeIndex && activeInterlude == null
                     val isPast = index < activeIndex
+                    val hasWordSync = line.hasExplicitSyllables && line.hasSyllables
 
                     val targetAlpha = when {
                         isActive -> 1.0f
@@ -308,7 +328,7 @@ fun FullScreenLyricsPage(
                     LyricLineRow(
                         line = line,
                         isActive = isActive,
-                        currentPosMs = livePositionMs,
+                        currentPosMs = if (isActive && hasWordSync) posState.value else 0L,
                         alpha = targetAlpha,
                         fontScale = fontScale,
                         romanizationMode = romanizationMode,
@@ -546,17 +566,13 @@ fun FullScreenLyricsPage(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Wavy Animated Seekbar
-                    WavySeekBar(
-                        positionMs = livePositionMs,
+                    // Wavy Animated Seekbar (isolated so position ticks do not recompose FullScreenLyricsPage)
+                    FullScreenLyricsSeekBar(
+                        posState = posState,
                         durationMs = playbackState.durationMs,
                         isPlaying = playbackState.isPlaying,
                         onSeek = { resetControlsTimer(); onSeek(it) },
-                        isTranslucent = true,
-                        trackKey = track.id,
-                        primaryColor = MaterialTheme.colorScheme.primary,
-                        secondaryColor = MaterialTheme.colorScheme.secondary,
-                        tertiaryColor = MaterialTheme.colorScheme.tertiary
+                        trackKey = track.id
                     )
 
                     Spacer(Modifier.height(12.dp))
@@ -617,6 +633,27 @@ fun FullScreenLyricsPage(
             }
         }
     }
+}
+
+@Composable
+private fun FullScreenLyricsSeekBar(
+    posState: State<Long>,
+    durationMs: Long,
+    isPlaying: Boolean,
+    onSeek: (Long) -> Unit,
+    trackKey: String
+) {
+    WavySeekBar(
+        positionMs = posState.value,
+        durationMs = durationMs,
+        isPlaying = isPlaying,
+        onSeek = onSeek,
+        isTranslucent = true,
+        trackKey = trackKey,
+        primaryColor = MaterialTheme.colorScheme.primary,
+        secondaryColor = MaterialTheme.colorScheme.secondary,
+        tertiaryColor = MaterialTheme.colorScheme.tertiary
+    )
 }
 
 @Composable

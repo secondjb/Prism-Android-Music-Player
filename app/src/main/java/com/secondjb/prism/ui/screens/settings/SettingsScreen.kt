@@ -94,6 +94,7 @@ import com.secondjb.prism.core.data.PrismPreferences
 import com.secondjb.prism.core.data.PrismPreferencesRepository
 import com.secondjb.prism.core.update.UpdateChecker
 import com.secondjb.prism.core.update.UpdateResult
+import com.secondjb.prism.ui.components.lyrics.LyricDisplayMode
 import kotlinx.coroutines.launch
 
 /**
@@ -446,9 +447,14 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Romanized Lyrics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(end = 12.dp))
+                    val isRomanizationOn = LyricDisplayMode.fromString(prefs.lyricsRomanizationMode) != LyricDisplayMode.OFF
                     Switch(
-                        checked = prefs.isRomanizationEnabled,
-                        onCheckedChange = { /* Persisted */ }
+                        checked = isRomanizationOn,
+                        onCheckedChange = { enabled ->
+                            preferencesRepository.setLyricsRomanizationMode(
+                                if (enabled) LyricDisplayMode.BELOW.name else LyricDisplayMode.OFF.name
+                            )
+                        }
                     )
                 }
 

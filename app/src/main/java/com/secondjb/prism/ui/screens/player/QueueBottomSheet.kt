@@ -20,13 +20,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,15 +61,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.secondjb.prism.domain.model.Track
@@ -91,11 +90,13 @@ private fun reconcileQueueEntries(
     newTracks: List<Track>,
     prefix: String
 ): List<QueueEntry> {
-    val remainingPool = currentEntries.toMutableList()
+    val poolByTrackId = HashMap<String, ArrayDeque<QueueEntry>>(currentEntries.size)
+    for (entry in currentEntries) {
+        poolByTrackId.getOrPut(entry.track.id) { ArrayDeque() }.addLast(entry)
+    }
     return newTracks.map { track ->
-        val existingIdx = remainingPool.indexOfFirst { it.track.id == track.id }
-        if (existingIdx != -1) {
-            val existing = remainingPool.removeAt(existingIdx)
+        val existing = poolByTrackId[track.id]?.removeFirstOrNull()
+        if (existing != null) {
             existing.copy(track = track)
         } else {
             QueueEntry(generateEntryId(prefix, track.id), track)
@@ -284,7 +285,7 @@ fun QueueBottomSheet(
             ) {
                 // 1. Now Playing Section
                 if (currentTrack != null) {
-                    item(key = "header_now_playing") {
+                    item(key = "header_now_playing", contentType = "header") {
                         Text(
                             text = "NOW PLAYING",
                             style = MaterialTheme.typography.labelMedium,
@@ -293,7 +294,7 @@ fun QueueBottomSheet(
                             modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)
                         )
                     }
-                    item(key = "track_${currentTrack.id}_current") {
+                    item(key = "track_${currentTrack.id}_current", contentType = "now_playing") {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
@@ -349,7 +350,7 @@ fun QueueBottomSheet(
 
                 // 2. Next Up Section (Priority User Queue)
                 if (localUserQueue.isNotEmpty()) {
-                    item(key = "header_user_queue") {
+                    item(key = "header_user_queue", contentType = "header") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -372,8 +373,11 @@ fun QueueBottomSheet(
                         }
                     }
 
-                    items(localUserQueue, key = { it.stableId }) { entry ->
-                        val idx = localUserQueue.indexOf(entry)
+                    itemsIndexed(
+                        items = localUserQueue,
+                        key = { _, entry -> entry.stableId },
+                        contentType = { _, _ -> "queue_track" }
+                    ) { idx, entry ->
                         QueueTrackRow(
                             entry = entry,
                             isUserQueue = true,
@@ -405,7 +409,7 @@ fun QueueBottomSheet(
 
                 // 3. Upcoming Context Queue Section
                 if (localContextTracks.isNotEmpty()) {
-                    item(key = "header_context_queue") {
+                    item(key = "header_context_queue", contentType = "header") {
                         Text(
                             text = "NEXT FROM PLAYLIST / ALBUM",
                             style = MaterialTheme.typography.labelMedium,
@@ -415,8 +419,11 @@ fun QueueBottomSheet(
                         )
                     }
 
-                    items(localContextTracks, key = { it.stableId }) { entry ->
-                        val offset = localContextTracks.indexOf(entry)
+                    itemsIndexed(
+                        items = localContextTracks,
+                        key = { _, entry -> entry.stableId },
+                        contentType = { _, _ -> "queue_track" }
+                    ) { offset, entry ->
                         val targetContextIndex = currentIndex + 1 + offset
                         QueueTrackRow(
                             entry = entry,
@@ -498,30 +505,36 @@ private fun LazyItemScope.QueueTrackRow(
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
             ) {
-                // Background Action Indicator (Only rendered during active swipe)
-                val currentOffset = offsetX.value
-                val isSwipingRight = currentOffset > 1f
-                val isSwipingLeft = currentOffset < -1f
-                val swipeProgress = (abs(currentOffset) / thresholdPx).coerceIn(0f, 1f)
+                // Background Action Indicator (Only rendered during active swipe; alpha deferred to graphicsLayer)
+                val swipeDirection by remember {
+                    derivedStateOf {
+                        val x = offsetX.value
+                        when {
+                            x > 1f -> 1
+                            x < -1f -> -1
+                            else -> 0
+                        }
+                    }
+                }
 
-                if (isSwipingRight || isSwipingLeft) {
-                    val bgColor = MaterialTheme.colorScheme.primaryContainer.copy(
-                        alpha = (swipeProgress * 0.95f).coerceIn(0.15f, 0.95f)
-                    )
-                    val iconColor = MaterialTheme.colorScheme.primary
-
+                if (swipeDirection != 0) {
+                    val isSwipingRight = swipeDirection > 0
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .clip(MaterialTheme.shapes.medium)
-                            .background(bgColor)
+                            .graphicsLayer {
+                                val progress = (abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
+                                alpha = (progress * 0.95f).coerceIn(0.15f, 0.95f)
+                            }
+                            .background(MaterialTheme.colorScheme.primaryContainer)
                             .padding(horizontal = 16.dp),
                         contentAlignment = if (isSwipingRight) Alignment.CenterStart else Alignment.CenterEnd
                     ) {
                         Icon(
                             imageVector = if (isSwipingRight) Icons.AutoMirrored.Filled.QueueMusic else Icons.Outlined.DeleteOutline,
                             contentDescription = if (isSwipingRight) "Add to Queue" else "Delete",
-                            tint = iconColor,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -541,7 +554,7 @@ private fun LazyItemScope.QueueTrackRow(
                     tonalElevation = elevation,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                        .graphicsLayer { translationX = offsetX.value }
                         .pointerInput(entry.stableId) {
                             detectHorizontalDragGestures(
                                 onDragStart = {

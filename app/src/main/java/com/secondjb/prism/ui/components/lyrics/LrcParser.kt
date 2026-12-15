@@ -24,9 +24,59 @@ data class LyricLine(
 
 object LrcParser {
     private val LRC_LINE_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{2,3}))?](.*)""")
+    private val LRC_TAG_STRIP_REGEX = Regex("""\[\d{1,2}:\d{2}(?:[.:]\d{2,3})?]""")
     private val INLINE_TAG_ONLY_REGEX = Regex("""<(\d{1,2}):(\d{2})(?:[.:](\d{2,3}))?>""")
     private val INLINE_WORD_TAG_REGEX = Regex("""<(\d{1,2}):(\d{2})(?:[.:](\d{2,3}))?>([^<]*)""")
     private val INLINE_TRANSLATION_REGEX = Regex("""^(.+?)(?:\s*(?://|／／)\s*|\s+[/|／]\s+)(.+)$""")
+    private val DECIMAL_ENTITY_REGEX = Regex("""&#(\d+);""")
+    private val HEX_ENTITY_REGEX = Regex("""&#x([0-9a-fA-F]+);""")
+    private val TTML_P_REGEX = Regex("""<p\b([^>]*)>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
+    private val TTML_SPAN_REGEX = Regex("""<span\b([^>]*)>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
+    private val TTML_BEGIN_ATTR_REGEX = Regex("""\bbegin=["']?([^"'\s>]+)""", RegexOption.IGNORE_CASE)
+    private val TTML_TRANS_REGEX = Regex("""<span\b[^>]*\bttm:role="translation"[^>]*>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
+    private val TAG_STRIP_REGEX = Regex("""<[^>]+>""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+
+    private val HANGUL_INITIALS = arrayOf("g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h")
+    private val HANGUL_VOWELS = arrayOf("a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo", "we", "wi", "yu", "eu", "ui", "i")
+    private val HANGUL_FINALS = arrayOf("", "k", "k", "ks", "n", "nj", "nh", "t", "l", "lg", "lm", "lb", "ls", "lt", "lp", "lh", "m", "p", "ps", "t", "t", "ng", "t", "t", "k", "t", "p", "h")
+
+    private val icuTransliterator: android.icu.text.Transliterator? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                android.icu.text.Transliterator.getInstance("Any-Latin; Latin-ASCII")
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+
+    private const val MAX_PARSED_CACHE_ENTRIES = 16
+    private val parsedCacheLock = Any()
+    private val parsedCache = object : LinkedHashMap<String, List<LyricLine>>(MAX_PARSED_CACHE_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<LyricLine>>?): Boolean {
+            return size > MAX_PARSED_CACHE_ENTRIES
+        }
+    }
+
+    fun getCached(content: String?): List<LyricLine>? {
+        if (content.isNullOrBlank()) return emptyList()
+        return synchronized(parsedCacheLock) { parsedCache[content] }
+    }
+
+    fun parseCached(content: String): List<LyricLine> {
+        if (content.isBlank()) return emptyList()
+        synchronized(parsedCacheLock) {
+            parsedCache[content]?.let { return it }
+        }
+        val parsed = parse(content)
+        synchronized(parsedCacheLock) {
+            parsedCache[content] = parsed
+        }
+        return parsed
+    }
 
     /**
      * Determines whether the raw text is Apple Music / TTML XML formatted.
@@ -51,11 +101,11 @@ object LrcParser {
             .replace("&#39;", "'")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
-            .replace(Regex("""&#(\d+);""")) { match ->
+            .replace(DECIMAL_ENTITY_REGEX) { match ->
                 val code = match.groupValues[1].toIntOrNull() ?: return@replace match.value
                 code.toChar().toString()
             }
-            .replace(Regex("""&#x([0-9a-fA-F]+);""")) { match ->
+            .replace(HEX_ENTITY_REGEX) { match ->
                 val code = match.groupValues[1].toIntOrNull(16) ?: return@replace match.value
                 code.toChar().toString()
             }
@@ -121,27 +171,21 @@ object LrcParser {
         val cleanTtml = ttmlStr.replace("""\"""", "\"")
         val lines = mutableListOf<String>()
 
-        val pRegex = Regex("""<p\b([^>]*)>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
-        val spanRegex = Regex("""<span\b([^>]*)>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
-        val beginAttrRegex = Regex("""\bbegin=["']?([^"'\s>]+)""", RegexOption.IGNORE_CASE)
-        val transRegex = Regex("""<span\b[^>]*\bttm:role="translation"[^>]*>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
-        val tagStripRegex = Regex("""<[^>]+>""")
-
-        for (pMatch in pRegex.findAll(cleanTtml)) {
+        for (pMatch in TTML_P_REGEX.findAll(cleanTtml)) {
             val pAttrs = pMatch.groupValues[1]
             val pContent = pMatch.groupValues[2]
 
-            val beginMatch = beginAttrRegex.find(pAttrs)
+            val beginMatch = TTML_BEGIN_ATTR_REGEX.find(pAttrs)
             val lineStartMs = if (beginMatch != null) parseTtmlTime(beginMatch.groupValues[1]) else 0L
             val lineTag = formatLrcTag(lineStartMs)
 
             var translationText = ""
-            val transMatch = transRegex.find(pContent)
+            val transMatch = TTML_TRANS_REGEX.find(pContent)
             if (transMatch != null) {
-                translationText = decodeXmlEntities(transMatch.groupValues[1].replace(tagStripRegex, "").trim())
+                translationText = decodeXmlEntities(transMatch.groupValues[1].replace(TAG_STRIP_REGEX, "").trim())
             }
 
-            val spanMatches = spanRegex.findAll(pContent).toList()
+            val spanMatches = TTML_SPAN_REGEX.findAll(pContent).toList()
             val wordBuilder = StringBuilder()
             var hasWordSpans = false
 
@@ -149,12 +193,12 @@ object LrcParser {
                 val spanAttrs = spanMatch.groupValues[1]
                 if (spanAttrs.contains("ttm:role=\"translation\"", ignoreCase = true)) continue
 
-                val rawSpanText = spanMatch.groupValues[2].replace(tagStripRegex, "")
+                val rawSpanText = spanMatch.groupValues[2].replace(TAG_STRIP_REGEX, "")
                 val spanText = decodeXmlEntities(rawSpanText).trim()
                 if (spanText.isEmpty()) continue
 
                 hasWordSpans = true
-                val spanBeginMatch = beginAttrRegex.find(spanAttrs)
+                val spanBeginMatch = TTML_BEGIN_ATTR_REGEX.find(spanAttrs)
                 val spanStartMs = if (spanBeginMatch != null) parseTtmlTime(spanBeginMatch.groupValues[1]) else lineStartMs
                 val inlineTag = formatInlineTag(spanStartMs)
 
@@ -166,7 +210,7 @@ object LrcParser {
             if (hasWordSpans && wordBuilder.isNotBlank()) {
                 lines.add("$lineTag ${wordBuilder.toString().trim()}$transSuffix")
             } else {
-                val cleanText = decodeXmlEntities(pContent.replace(tagStripRegex, "").trim())
+                val cleanText = decodeXmlEntities(pContent.replace(TAG_STRIP_REGEX, "").trim())
                 if (cleanText.isNotBlank()) {
                     lines.add("$lineTag $cleanText$transSuffix")
                 }
@@ -174,7 +218,7 @@ object LrcParser {
         }
 
         if (lines.isEmpty()) {
-            return decodeXmlEntities(ttmlStr.replace(tagStripRegex, " ").replace(Regex("""\s+"""), " ").trim())
+            return decodeXmlEntities(ttmlStr.replace(TAG_STRIP_REGEX, " ").replace(WHITESPACE_REGEX, " ").trim())
         }
 
         return lines.joinToString("\n")
@@ -247,7 +291,7 @@ object LrcParser {
                 if (Math.abs(nextEntry.first - timeMs) <= 150L && nextEntry.second.trim() != rawText.trim()) {
                     var trans = nextEntry.second
                         .replace(INLINE_TAG_ONLY_REGEX, "")
-                        .replace(Regex("""\[\d{1,2}:\d{2}(?:[.:]\d{2,3})?]"""), "")
+                        .replace(LRC_TAG_STRIP_REGEX, "")
                         .trim()
                     if (trans.startsWith("//") || trans.startsWith("／／")) {
                         trans = trans.removePrefix("//").removePrefix("／／").trim()
@@ -335,7 +379,7 @@ object LrcParser {
     }
 
     private fun inferLineSyllables(lineText: String, lineStartMs: Long, lineDurMs: Long): List<LyricSyllable> {
-        val words = lineText.trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
+        val words = lineText.trim().split(WHITESPACE_REGEX).filter { it.isNotBlank() }
         if (words.isEmpty()) return emptyList()
 
         val singSpanMs = minOf(
@@ -389,10 +433,9 @@ object LrcParser {
         if (!hasCjk) return null
 
         // 1. Android ICU Transliterator (Android 10+ / API 29+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        icuTransliterator?.let { transliterator ->
             try {
                 // Try Any-Latin or Han-Latin for Chinese and Japanese
-                val transliterator = android.icu.text.Transliterator.getInstance("Any-Latin; Latin-ASCII")
                 val result = transliterator.transliterate(text).trim()
                 if (result.isNotBlank() && result != text.trim()) {
                     return result
@@ -414,13 +457,9 @@ object LrcParser {
                 val vowelIdx = (syIdx / 28) % 21
                 val finalIdx = syIdx % 28
 
-                val initials = arrayOf("g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h")
-                val vowels = arrayOf("a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo", "we", "wi", "yu", "eu", "ui", "i")
-                val finals = arrayOf("", "k", "k", "ks", "n", "nj", "nh", "t", "l", "lg", "lm", "lb", "ls", "lt", "lp", "lh", "m", "p", "ps", "t", "t", "ng", "t", "t", "k", "t", "p", "h")
-
-                sb.append(initials.getOrElse(initialIdx) { "" })
-                sb.append(vowels.getOrElse(vowelIdx) { "" })
-                sb.append(finals.getOrElse(finalIdx) { "" })
+                sb.append(HANGUL_INITIALS.getOrElse(initialIdx) { "" })
+                sb.append(HANGUL_VOWELS.getOrElse(vowelIdx) { "" })
+                sb.append(HANGUL_FINALS.getOrElse(finalIdx) { "" })
                 i++
                 continue
             }
@@ -520,7 +559,7 @@ object LrcParser {
         "サ" to "sa", "シ" to "shi", "ス" to "su", "セ" to "se", "ソ" to "so",
         "タ" to "ta", "チ" to "chi", "ツ" to "tsu", "テ" to "te", "ト" to "to",
         "ナ" to "na", "ニ" to "ni", "ヌ" to "nu", "ネ" to "ne", "ノ" to "no",
-        "ハ" to "ha", "ヒ" to "hi", "フ" to "fu", "へ" to "he", "ホ" to "ho",
+        "ハ" to "ha", "ヒ" to "hi", "フ" to "fu", "ヘ" to "he", "ホ" to "ho",
         "マ" to "ma", "ミ" to "mi", "ム" to "mu", "メ" to "me", "モ" to "mo",
         "ヤ" to "ya", "ユ" to "yu", "ヨ" to "yo",
         "ラ" to "ra", "リ" to "ri", "ル" to "ru", "レ" to "re", "ロ" to "ro",

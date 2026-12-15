@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -218,30 +219,31 @@ fun FastScrollbar(
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
 
     val totalItems = itemCount.coerceAtLeast(1)
-    val visibleItems = scrollableState.visibleItemsCount.coerceAtLeast(1)
+    val totalItemsState = rememberUpdatedState(totalItems)
+    val hasOverflow by remember(scrollableState) {
+        derivedStateOf {
+            val visible = scrollableState.visibleItemsCount
+            !(visible > 0 && totalItemsState.value <= visible)
+        }
+    }
 
     // If all items fit without scrolling, do not show
-    if (scrollableState.visibleItemsCount > 0 && totalItems <= visibleItems) {
+    if (!hasOverflow) {
         return
     }
 
-    val smoothProgress = remember(
-        scrollableState.firstVisibleItemIndex,
-        scrollableState.firstVisibleItemScrollOffset,
-        scrollableState.firstItemSize,
-        totalItems,
-        visibleItems
-    ) {
-        calculateScrollProgress(
-            firstVisibleItemIndex = scrollableState.firstVisibleItemIndex,
-            firstVisibleItemScrollOffset = scrollableState.firstVisibleItemScrollOffset,
-            firstItemSize = scrollableState.firstItemSize,
-            totalItemsCount = totalItems,
-            visibleItemsCount = visibleItems
-        )
+    val smoothProgressState = remember(scrollableState) {
+        derivedStateOf {
+            calculateScrollProgress(
+                firstVisibleItemIndex = scrollableState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = scrollableState.firstVisibleItemScrollOffset,
+                firstItemSize = scrollableState.firstItemSize,
+                totalItemsCount = totalItemsState.value,
+                visibleItemsCount = scrollableState.visibleItemsCount.coerceAtLeast(1)
+            )
+        }
     }
 
-    val currentSmoothProgress by rememberUpdatedState(smoothProgress)
     val currentScrollableState by rememberUpdatedState(scrollableState)
     val currentTotalItems by rememberUpdatedState(totalItems)
 
@@ -255,12 +257,6 @@ fun FastScrollbar(
         val maxThumbOffset = (containerHeightPx - thumbHeightPx).coerceAtLeast(0f)
         val currentMaxOffset by rememberUpdatedState(maxThumbOffset)
 
-        val currentThumbOffset = if (isDragging) {
-            dragOffsetPx.coerceIn(0f, maxThumbOffset)
-        } else {
-            (smoothProgress * maxThumbOffset).coerceIn(0f, maxThumbOffset)
-        }
-
         val touchModifier = if (isVisible || alpha > 0.01f) {
             Modifier.pointerInput(Unit) {
                 awaitEachGesture {
@@ -269,7 +265,7 @@ fun FastScrollbar(
 
                     val maxOffset = currentMaxOffset
                     val totalCount = currentTotalItems
-                    val initialOffset = currentSmoothProgress * maxOffset
+                    val initialOffset = smoothProgressState.value * maxOffset
                     val thumbTop = initialOffset
                     val thumbBottom = initialOffset + thumbHeightPx
 
@@ -345,7 +341,14 @@ fun FastScrollbar(
                 // Draggable Thumb Handle
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(0, currentThumbOffset.roundToInt()) }
+                        .offset {
+                            val thumbOffset = if (isDragging) {
+                                dragOffsetPx.coerceIn(0f, maxThumbOffset)
+                            } else {
+                                (smoothProgressState.value * maxThumbOffset).coerceIn(0f, maxThumbOffset)
+                            }
+                            IntOffset(0, thumbOffset.roundToInt())
+                        }
                         .width(thumbWidth)
                         .height(thumbHeightDp)
                         .shadow(
@@ -358,13 +361,13 @@ fun FastScrollbar(
             }
 
             // Section indicator bubble while dragging
-            val currentTargetIndex = if (isDragging) {
-                val fraction = if (maxThumbOffset > 0f) dragOffsetPx / maxThumbOffset else 0f
-                calculateTargetIndex(fraction, totalItems)
-            } else {
-                scrollableState.firstVisibleItemIndex
+            val dragTargetIndex by remember(maxThumbOffset, totalItems) {
+                derivedStateOf {
+                    val fraction = if (maxThumbOffset > 0f) dragOffsetPx / maxThumbOffset else 0f
+                    calculateTargetIndex(fraction, totalItems)
+                }
             }
-            val label = sectionLabel?.invoke(currentTargetIndex)
+            val label = if (isDragging) sectionLabel?.invoke(dragTargetIndex) else null
 
             AnimatedVisibility(
                 visible = isDragging && !label.isNullOrBlank(),
@@ -373,9 +376,14 @@ fun FastScrollbar(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset {
+                        val thumbOffset = if (isDragging) {
+                            dragOffsetPx.coerceIn(0f, maxThumbOffset)
+                        } else {
+                            (smoothProgressState.value * maxThumbOffset).coerceIn(0f, maxThumbOffset)
+                        }
                         IntOffset(
                             x = -(44.dp.roundToPx()),
-                            y = (currentThumbOffset + thumbHeightPx / 2f - 23.dp.toPx())
+                            y = (thumbOffset + thumbHeightPx / 2f - 23.dp.toPx())
                                 .roundToInt()
                                 .coerceIn(
                                     0,

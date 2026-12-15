@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Local implementation of PlaybackController backed by AndroidX Media3 MediaController.
@@ -67,6 +69,8 @@ class LocalPlaybackEngine(
 
     val customQueueIds = mutableSetOf<String>()
     private var positionTickerJob: Job? = null
+    private var persistQueueJob: Job? = null
+    private val statsScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val _positionMsFlow = MutableStateFlow(0L)
     val positionMsFlow: StateFlow<Long> = _positionMsFlow.asStateFlow()
     @Volatile
@@ -83,9 +87,18 @@ class LocalPlaybackEngine(
                 if (_playbackState.value.durationMs != dur) {
                     _playbackState.update { it.copy(durationMs = dur) }
                 }
+                if (controller.isPlaying) {
+                    flushActiveListeningTime()
+                    if (lastPlayTickRealtime == 0L) {
+                        lastPlayTickRealtime = SystemClock.elapsedRealtime()
+                    }
+                }
             }
             startPositionTicker()
         } else {
+            if (mediaController?.isPlaying == true || lastPlayTickRealtime > 0L) {
+                flushActiveListeningTime()
+            }
             positionTickerJob?.cancel()
         }
     }
@@ -193,7 +206,9 @@ class LocalPlaybackEngine(
         lyricsPublishJob?.cancel()
         lyricsPublishJob = scope.launch {
             val rawLyrics = lyricsEngine.resolveLyrics(track, allowOnlineFetch = true)
-            val payload = ColorOSLyricInfoFormatter.format(track, rawLyrics, capturedGen)
+            val payload = withContext(Dispatchers.Default) {
+                ColorOSLyricInfoFormatter.format(track, rawLyrics, capturedGen)
+            }
             if (currentLyricsTrackKey != capturedKey || lyricSessionGeneration != capturedGen) {
                 return@launch
             }
@@ -256,6 +271,7 @@ class LocalPlaybackEngine(
             } catch (e: Exception) {
                 RepeatMode.OFF
             }
+            _positionMsFlow.value = persisted.positionMs
             _playbackState.update {
                 it.copy(
                     currentTrack = activeTrack,
@@ -272,7 +288,19 @@ class LocalPlaybackEngine(
         }
     }
 
-    private fun persistQueue() {
+    private fun persistQueue(immediate: Boolean = false) {
+        persistQueueJob?.cancel()
+        if (immediate) {
+            persistQueueNow()
+            return
+        }
+        persistQueueJob = scope.launch {
+            delay(400L)
+            persistQueueNow()
+        }
+    }
+
+    private fun persistQueueNow() {
         val curPos = try {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 mediaController?.currentPosition ?: _playbackState.value.positionMs
@@ -342,7 +370,7 @@ class LocalPlaybackEngine(
                     lastPlayTickRealtime = SystemClock.elapsedRealtime()
                     startPositionTicker()
                 } else {
-                    lastPlayTickRealtime = 0L
+                    flushActiveListeningTime(isPaused = true)
                     stopPositionTicker()
                     syncFromController(controller)
                 }
@@ -352,9 +380,12 @@ class LocalPlaybackEngine(
                 val duration = controller.duration.coerceAtLeast(0L)
                 _playbackState.update { it.copy(durationMs = duration) }
                 if (playbackStateInt == Player.STATE_ENDED) {
+                    flushActiveListeningTime(isPaused = true)
                     val prevTrack = currentScrobbleTrack
                     val prevMs = activeListeningMs
                     commitActiveListeningEvent(prevTrack, prevMs, isCompleted = true)
+                    activeListeningMs = 0L
+                    currentScrobbleTrack = null
 
                     val hasMore = userQueue.isNotEmpty() ||
                         (_playbackState.value.repeatMode == RepeatMode.ONE) ||
@@ -363,12 +394,13 @@ class LocalPlaybackEngine(
                     if (hasMore) {
                         advanceNextTrack(isUserInitiated = false)
                     } else {
+                        _positionMsFlow.value = 0L
                         _playbackState.update {
                             it.copy(isPlaying = false, positionMs = 0L, lastActionTimestampMs = System.currentTimeMillis())
                         }
                         controller.pause()
                         stopPositionTicker()
-                        persistQueue()
+                        persistQueue(immediate = true)
                     }
                 }
             }
@@ -435,6 +467,7 @@ class LocalPlaybackEngine(
             controller.currentPosition.coerceAtLeast(0L)
         }
 
+        _positionMsFlow.value = pos
         _playbackState.update {
             it.copy(
                 currentTrack = activeTrack,
@@ -451,6 +484,19 @@ class LocalPlaybackEngine(
         }
     }
 
+    private fun flushActiveListeningTime(
+        nowRealtime: Long = SystemClock.elapsedRealtime(),
+        isPaused: Boolean = false
+    ) {
+        if (lastPlayTickRealtime > 0L) {
+            val delta = (nowRealtime - lastPlayTickRealtime).coerceIn(0L, 6L * 3600_000L)
+            activeListeningMs += delta
+            lastPlayTickRealtime = if (isPaused) 0L else nowRealtime
+        } else if (isPaused) {
+            lastPlayTickRealtime = 0L
+        }
+    }
+
     private fun startPositionTicker() {
         positionTickerJob?.cancel()
         if (!isAppForeground) return
@@ -460,12 +506,10 @@ class LocalPlaybackEngine(
                 if (controller != null && controller.isPlaying) {
                     val now = SystemClock.elapsedRealtime()
                     if (lastPlayTickRealtime > 0L) {
-                        val delta = (now - lastPlayTickRealtime).coerceAtLeast(0L)
-                        if (delta in 1..2000) {
-                            activeListeningMs += delta
-                        }
+                        flushActiveListeningTime(now)
+                    } else {
+                        lastPlayTickRealtime = now
                     }
-                    lastPlayTickRealtime = now
 
                     val pos = controller.currentPosition.coerceAtLeast(0L)
                     val dur = controller.duration.coerceAtLeast(0L)
@@ -498,7 +542,7 @@ class LocalPlaybackEngine(
 
         if (ms >= threshold) {
             val durationToLog = if (isCompleted && durSecs > 0) durSecs * 1000L else ms
-            scope.launch {
+            statsScope.launch {
                 statsRepository.logListeningEvent(track, durationToLog)
             }
         }
@@ -532,6 +576,7 @@ class LocalPlaybackEngine(
         playlistId: String?,
         playWhenReady: Boolean
     ) {
+        flushActiveListeningTime()
         val prevTrack = currentScrobbleTrack
         val prevMs = activeListeningMs
         commitActiveListeningEvent(prevTrack, prevMs, isCompleted = false)
@@ -558,6 +603,7 @@ class LocalPlaybackEngine(
         currentScrobbleTrack = track
         activeListeningMs = 0L
         lastPlayTickRealtime = if (playWhenReady) SystemClock.elapsedRealtime() else 0L
+        _positionMsFlow.value = 0L
 
         _playbackState.update {
             it.copy(
@@ -566,6 +612,8 @@ class LocalPlaybackEngine(
                 userQueue = emptyList(),
                 queueIndex = targetIndex,
                 activePlaylistId = playlistId,
+                positionMs = 0L,
+                durationMs = track.durationMs,
                 isPlaying = playWhenReady,
                 lastActionTimestampMs = System.currentTimeMillis()
             )
@@ -618,9 +666,12 @@ class LocalPlaybackEngine(
     }
 
     private fun handleAutoTrackTransition(controller: MediaController) {
+        flushActiveListeningTime()
         val prevTrack = currentScrobbleTrack
         val prevMs = activeListeningMs
         commitActiveListeningEvent(prevTrack, prevMs, isCompleted = true)
+        activeListeningMs = 0L
+        currentScrobbleTrack = null
 
         val nextTrack: Track?
         if (userQueue.isNotEmpty()) {
@@ -653,13 +704,15 @@ class LocalPlaybackEngine(
                 controller.removeMediaItem(0)
             }
 
+            val pos = controller.currentPosition.coerceAtLeast(0L)
+            _positionMsFlow.value = pos
             _playbackState.update {
                 it.copy(
                     currentTrack = nextTrack,
                     queueIndex = currentQueueIndex,
                     userQueue = userQueue.toList(),
                     isPlaying = controller.isPlaying,
-                    positionMs = controller.currentPosition.coerceAtLeast(0L),
+                    positionMs = pos,
                     durationMs = if (controller.duration > 0) controller.duration else nextTrack.durationMs,
                     lastActionTimestampMs = System.currentTimeMillis()
                 )
@@ -667,12 +720,13 @@ class LocalPlaybackEngine(
             syncUpcomingTrackToPlayer()
             persistQueue()
         } else {
+            _positionMsFlow.value = 0L
             _playbackState.update {
                 it.copy(isPlaying = false, positionMs = 0L, lastActionTimestampMs = System.currentTimeMillis())
             }
             controller.pause()
             stopPositionTicker()
-            persistQueue()
+            persistQueue(immediate = true)
         }
     }
 
@@ -734,6 +788,14 @@ class LocalPlaybackEngine(
                 if (targetPos > 0) {
                     controller.seekTo(targetPos)
                 }
+                currentScrobbleTrack = currentTrack
+                activeListeningMs = 0L
+                lastPlayTickRealtime = SystemClock.elapsedRealtime()
+                syncUpcomingTrackToPlayer()
+            } else if (currentTrack != null && currentScrobbleTrack == null) {
+                currentScrobbleTrack = currentTrack
+                activeListeningMs = 0L
+                lastPlayTickRealtime = SystemClock.elapsedRealtime()
             }
             controller.play()
         }
@@ -741,15 +803,18 @@ class LocalPlaybackEngine(
     }
 
     override fun pause() {
+        flushActiveListeningTime(isPaused = true)
         val curPos = mediaController?.currentPosition ?: _playbackState.value.positionMs
         mediaController?.pause()
+        _positionMsFlow.value = curPos
         _playbackState.update { it.copy(isPlaying = false, positionMs = curPos, lastActionTimestampMs = System.currentTimeMillis()) }
-        persistQueue()
+        persistQueue(immediate = true)
     }
 
     override fun seekTo(positionMs: Long) {
         val controller = mediaController ?: return
         controller.seekTo(positionMs)
+        _positionMsFlow.value = positionMs
         _playbackState.update { it.copy(positionMs = positionMs, lastActionTimestampMs = System.currentTimeMillis()) }
     }
 
@@ -758,15 +823,23 @@ class LocalPlaybackEngine(
     }
 
     private fun advanceNextTrack(isUserInitiated: Boolean) {
+        flushActiveListeningTime()
         val prevTrack = currentScrobbleTrack
         val prevMs = activeListeningMs
         commitActiveListeningEvent(prevTrack, prevMs, isCompleted = !isUserInitiated)
+        activeListeningMs = 0L
+        currentScrobbleTrack = null
 
         if (_playbackState.value.repeatMode == RepeatMode.ONE) {
             if (isUserInitiated) {
                 setRepeatMode(RepeatMode.ALL)
             } else {
-                _playbackState.value.currentTrack?.let { playSingleTrack(it, playWhenReady = true) }
+                _playbackState.value.currentTrack?.let { track ->
+                    currentScrobbleTrack = track
+                    activeListeningMs = 0L
+                    lastPlayTickRealtime = SystemClock.elapsedRealtime()
+                    playSingleTrack(track, playWhenReady = true)
+                }
                 return
             }
         }
@@ -778,11 +851,14 @@ class LocalPlaybackEngine(
             currentScrobbleTrack = nextUserTrack
             activeListeningMs = 0L
             lastPlayTickRealtime = SystemClock.elapsedRealtime()
+            _positionMsFlow.value = 0L
             playSingleTrack(nextUserTrack, playWhenReady = true)
             _playbackState.update {
                 it.copy(
                     currentTrack = nextUserTrack,
                     userQueue = userQueue.toList(),
+                    positionMs = 0L,
+                    durationMs = nextUserTrack.durationMs,
                     isPlaying = true,
                     lastActionTimestampMs = System.currentTimeMillis()
                 )
@@ -803,21 +879,26 @@ class LocalPlaybackEngine(
                 currentScrobbleTrack = next
                 activeListeningMs = 0L
                 lastPlayTickRealtime = SystemClock.elapsedRealtime()
+                _positionMsFlow.value = 0L
                 playSingleTrack(next, playWhenReady = true)
                 _playbackState.update {
                     it.copy(
                         currentTrack = next,
                         queueIndex = 0,
+                        positionMs = 0L,
+                        durationMs = next.durationMs,
                         isPlaying = true,
                         lastActionTimestampMs = System.currentTimeMillis()
                     )
                 }
                 persistQueue()
             } else {
+                _positionMsFlow.value = 0L
                 _playbackState.update {
                     it.copy(isPlaying = false, positionMs = 0L, lastActionTimestampMs = System.currentTimeMillis())
                 }
                 mediaController?.pause()
+                persistQueue(immediate = true)
             }
         } else {
             currentQueueIndex = nextIdx
@@ -825,11 +906,14 @@ class LocalPlaybackEngine(
             currentScrobbleTrack = next
             activeListeningMs = 0L
             lastPlayTickRealtime = SystemClock.elapsedRealtime()
+            _positionMsFlow.value = 0L
             playSingleTrack(next, playWhenReady = true)
             _playbackState.update {
                 it.copy(
                     currentTrack = next,
                     queueIndex = nextIdx,
+                    positionMs = 0L,
+                    durationMs = next.durationMs,
                     isPlaying = true,
                     lastActionTimestampMs = System.currentTimeMillis()
                 )
@@ -849,18 +933,26 @@ class LocalPlaybackEngine(
             setRepeatMode(RepeatMode.ALL)
         }
         if (contextQueue.isEmpty()) return
+
+        flushActiveListeningTime()
+        commitActiveListeningEvent(currentScrobbleTrack, activeListeningMs, isCompleted = false)
+        activeListeningMs = 0L
+        currentScrobbleTrack = null
+
         val prevIdx = if (currentQueueIndex > 0) currentQueueIndex - 1 else contextQueue.lastIndex
         currentQueueIndex = prevIdx
         val prevTrack = contextQueue[prevIdx]
         currentScrobbleTrack = prevTrack
         activeListeningMs = 0L
         lastPlayTickRealtime = SystemClock.elapsedRealtime()
+        _positionMsFlow.value = 0L
         playSingleTrack(prevTrack, playWhenReady = true)
         _playbackState.update {
             it.copy(
                 currentTrack = prevTrack,
                 queueIndex = prevIdx,
                 isPlaying = true,
+                positionMs = 0L,
                 lastActionTimestampMs = System.currentTimeMillis()
             )
         }
@@ -1039,6 +1131,7 @@ class LocalPlaybackEngine(
 
     override fun playQueueIndex(index: Int) {
         if (index !in contextQueue.indices) return
+        flushActiveListeningTime()
         val track = contextQueue[index]
         val prevTrack = currentScrobbleTrack
         val prevMs = activeListeningMs
@@ -1048,6 +1141,7 @@ class LocalPlaybackEngine(
         currentScrobbleTrack = track
         activeListeningMs = 0L
         lastPlayTickRealtime = SystemClock.elapsedRealtime()
+        _positionMsFlow.value = 0L
 
         playSingleTrack(track, playWhenReady = true)
 
@@ -1066,6 +1160,7 @@ class LocalPlaybackEngine(
 
     override fun playUserQueueIndex(index: Int) {
         if (index !in userQueue.indices) return
+        flushActiveListeningTime()
         val track = userQueue.removeAt(index)
         val prevTrack = currentScrobbleTrack
         val prevMs = activeListeningMs
@@ -1074,6 +1169,7 @@ class LocalPlaybackEngine(
         currentScrobbleTrack = track
         activeListeningMs = 0L
         lastPlayTickRealtime = SystemClock.elapsedRealtime()
+        _positionMsFlow.value = 0L
 
         playSingleTrack(track, playWhenReady = true)
 
@@ -1150,10 +1246,15 @@ class LocalPlaybackEngine(
         if (loadToPlayer && currentTrack != null && controller != null) {
             val currentMediaId = controller.currentMediaItem?.mediaId
             if (currentMediaId != currentTrack.id) {
-                val matchedQueue = if (queue.isNotEmpty()) queue else listOf(currentTrack)
-                val targetIdx = matchedQueue.indexOfFirst { it.id == currentTrack.id }.coerceAtLeast(0)
-                val items = matchedQueue.map { it.toMediaItem() }
-                controller.setMediaItems(items, targetIdx, positionMs.coerceAtLeast(0L))
+                val isGapless = preferencesRepository?.preferences?.value?.isGaplessEnabled ?: true
+                val upcoming = if (isGapless) peekNextTrack() else null
+                val items = if (upcoming != null && upcoming.id != currentTrack.id) {
+                    listOf(currentTrack.toMediaItem(), upcoming.toMediaItem())
+                } else {
+                    listOf(currentTrack.toMediaItem())
+                }
+                controller.repeatMode = Player.REPEAT_MODE_OFF
+                controller.setMediaItems(items, 0, positionMs.coerceAtLeast(0L))
                 controller.prepare()
                 if (isPlaying) {
                     controller.play()
@@ -1173,6 +1274,7 @@ class LocalPlaybackEngine(
             }
         }
 
+        _positionMsFlow.value = positionMs
         _playbackState.update {
             it.copy(
                 currentTrack = currentTrack,
@@ -1199,18 +1301,27 @@ class LocalPlaybackEngine(
         this.originalQueue = queue.toMutableList()
         val targetIdx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         this.currentQueueIndex = targetIdx
+        this.currentScrobbleTrack = track
+        this.activeListeningMs = 0L
+        this.lastPlayTickRealtime = if (isPlaying) SystemClock.elapsedRealtime() else 0L
 
-        val items = queue.map { it.toMediaItem() }
-        if (items.isNotEmpty()) {
-            controller.setMediaItems(items, targetIdx, positionMs.coerceAtLeast(0L))
-            controller.prepare()
+        val isGapless = preferencesRepository?.preferences?.value?.isGaplessEnabled ?: true
+        val upcoming = if (isGapless) peekNextTrack() else null
+        val items = if (upcoming != null && upcoming.id != track.id) {
+            listOf(track.toMediaItem(), upcoming.toMediaItem())
+        } else {
+            listOf(track.toMediaItem())
         }
+        controller.repeatMode = Player.REPEAT_MODE_OFF
+        controller.setMediaItems(items, 0, positionMs.coerceAtLeast(0L))
+        controller.prepare()
         controller.volume = 1f
         if (isPlaying) {
             controller.play()
         } else {
             controller.pause()
         }
+        _positionMsFlow.value = positionMs
         _playbackState.update {
             it.copy(
                 currentTrack = track,
@@ -1229,6 +1340,7 @@ class LocalPlaybackEngine(
     fun release() {
         com.secondjb.prism.core.service.MediaSessionBridge.onLocalSkipNext = null
         com.secondjb.prism.core.service.MediaSessionBridge.onLocalSkipPrevious = null
+        flushActiveListeningTime(isPaused = true)
         val prevTrack = currentScrobbleTrack
         val prevMs = activeListeningMs
         commitActiveListeningEvent(prevTrack, prevMs, isCompleted = false)
@@ -1236,12 +1348,14 @@ class LocalPlaybackEngine(
         activeListeningMs = 0L
         lastPlayTickRealtime = 0L
 
+        persistQueue(immediate = true)
         stopPositionTicker()
         lyricsPublishJob?.cancel()
         mediaController?.release()
         mediaController = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
+        scope.cancel()
     }
 
     fun syncRemoteMetadata(

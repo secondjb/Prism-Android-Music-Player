@@ -31,9 +31,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -59,7 +65,9 @@ fun ModernLyricsView(
     onToggleFullScreen: () -> Unit = {},
     fontScale: Float = 1.0f,
     romanizationMode: LyricDisplayMode = LyricDisplayMode.OFF,
-    translationMode: LyricDisplayMode = LyricDisplayMode.OFF
+    translationMode: LyricDisplayMode = LyricDisplayMode.OFF,
+    isPlaying: Boolean = true,
+    positionMsFlow: StateFlow<Long>? = null
 ) {
     if (lyricsText.isNullOrBlank()) {
         Box(
@@ -75,8 +83,8 @@ fun ModernLyricsView(
                 InstrumentalDotsIndicator(
                     startMs = 0L,
                     endMs = 10000L,
-                    currentPositionMs = currentPositionMs,
-                    isPlaying = true,
+                    currentPositionMs = 0L,
+                    isPlaying = isPlaying,
                     isActive = true,
                     isContinuous = true
                 )
@@ -91,16 +99,28 @@ fun ModernLyricsView(
         return
     }
 
-    val parsedLines = remember(lyricsText) { LrcParser.parse(lyricsText) }
-    val interludeList = remember(parsedLines) { computeLyricInterludes(parsedLines) }
-    val activeInterlude by remember(currentPositionMs, interludeList) {
-        derivedStateOf {
-            interludeList.find { currentPositionMs in it.startMs until it.endMs }
+    val posState = positionMsFlow?.collectAsState() ?: rememberUpdatedState(currentPositionMs)
+
+    val parsedLines by produceState(
+        initialValue = LrcParser.getCached(lyricsText).orEmpty(),
+        key1 = lyricsText
+    ) {
+        value = withContext(Dispatchers.Default) {
+            LrcParser.parseCached(lyricsText)
         }
     }
-    val activeIndex by remember(currentPositionMs, parsedLines) {
+    val interludeList = remember(parsedLines) { computeLyricInterludes(parsedLines) }
+    val interludeByInsertIndex = remember(interludeList) { interludeList.associateBy { it.insertIndex } }
+    val activeInterlude by remember(interludeList) {
         derivedStateOf {
-            val idx = parsedLines.indexOfLast { it.timestampMs <= currentPositionMs }
+            val pos = posState.value
+            interludeList.find { pos in it.startMs until it.endMs }
+        }
+    }
+    val activeIndex by remember(parsedLines) {
+        derivedStateOf {
+            val pos = posState.value
+            val idx = parsedLines.indexOfLast { it.timestampMs <= pos }
             if (idx == -1 && parsedLines.isNotEmpty()) 0 else idx
         }
     }
@@ -175,23 +195,25 @@ fun ModernLyricsView(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 64.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                itemsIndexed(parsedLines) { index, line ->
-                    val interludeBefore = interludeList.find { it.insertIndex == index }
-                    if (interludeBefore != null) {
-                        val isInterludeActive = currentPositionMs in interludeBefore.startMs until interludeBefore.endMs
-                        if (isInterludeActive || (index == 0 && currentPositionMs < interludeBefore.endMs)) {
-                            InstrumentalDotsIndicator(
-                                startMs = interludeBefore.startMs,
-                                endMs = interludeBefore.endMs,
-                                currentPositionMs = currentPositionMs,
-                                isPlaying = true,
-                                isActive = true,
-                                onSeek = { onSeek(interludeBefore.startMs) }
-                            )
-                        }
+                itemsIndexed(
+                    items = parsedLines,
+                    key = { index, line -> "$index-${line.timestampMs}" }
+                ) { index, line ->
+                    val interludeBefore = interludeByInsertIndex[index]
+                    if (interludeBefore != null && activeInterlude?.key == interludeBefore.key) {
+                        InstrumentalDotsIndicator(
+                            startMs = interludeBefore.startMs,
+                            endMs = interludeBefore.endMs,
+                            currentPositionMs = 0L,
+                            isPlaying = isPlaying,
+                            isActive = true,
+                            onSeek = { onSeek(interludeBefore.startMs) }
+                        )
                     }
 
                     val isActive = index == activeIndex && activeInterlude == null
+                    val hasWordSync = line.hasExplicitSyllables && line.hasSyllables
+                    val rowPositionMs = if (isActive && hasWordSync) posState.value else 0L
                     val textColor by animateColorAsState(
                         targetValue = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         animationSpec = tween(durationMillis = 200),
@@ -228,12 +250,11 @@ fun ModernLyricsView(
                         horizontalAlignment = Alignment.Start
                     ) {
                         // Word-by-word syllable lighting when line has explicit syllables (supports original & romanized REPLACE mode)
-                        val hasWordSync = line.hasExplicitSyllables && line.hasSyllables
                         if (hasWordSync && !isTranslationReplacing && (isActive || isRomanizationReplacing)) {
                             val annotated = if (isRomanizationReplacing) {
                                 WordSyncedLyricsHelper.buildRomanizedSyncedAnnotatedString(
                                     line = line,
-                                    currentPosMs = currentPositionMs,
+                                    currentPosMs = rowPositionMs,
                                     isActive = isActive,
                                     activeColor = MaterialTheme.colorScheme.primary,
                                     upcomingColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
@@ -245,7 +266,7 @@ fun ModernLyricsView(
                             } else {
                                 WordSyncedLyricsHelper.buildSyllableSyncedAnnotatedString(
                                     syllables = line.syllables,
-                                    currentPosMs = currentPositionMs,
+                                    currentPosMs = rowPositionMs,
                                     isActive = true,
                                     useRomanized = false,
                                     activeColor = MaterialTheme.colorScheme.primary,
@@ -290,7 +311,7 @@ fun ModernLyricsView(
                             if (hasWordSync) {
                                 val annotatedSubRom = WordSyncedLyricsHelper.buildRomanizedSyncedAnnotatedString(
                                     line = line,
-                                    currentPosMs = currentPositionMs,
+                                    currentPosMs = rowPositionMs,
                                     isActive = isActive,
                                     activeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
                                     upcomingColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),

@@ -497,97 +497,23 @@ fun NowPlayingScreen(
                     }
                 }
 
-                // Sleep Timer Plain Text in the middle space (e.g. "5 minutes" or "3 tracks (5m)")
-                val sleepTimerRemainingMinutes: Int? = if (sleepTimerState.isActive) {
-                    when (sleepTimerState.mode) {
-                        SleepTimerMode.TIME -> {
-                            maxOf(1, ((sleepTimerState.remainingSeconds + 59) / 60).toInt())
-                        }
-                        SleepTimerMode.TRACKS -> {
-                            val currentRemainingMs = (playbackState.durationMs - playbackState.positionMs).coerceAtLeast(0L)
-                            val upcomingTracks = playbackState.userQueue + playbackState.queue.drop(playbackState.queueIndex + 1)
-                            val tracksToCount = upcomingTracks.take((sleepTimerState.remainingTracks - 1).coerceAtLeast(0))
-                            val upcomingMs = tracksToCount.sumOf { if (it.durationMs > 0L) it.durationMs else 210_000L }
-                            val totalMs = currentRemainingMs + upcomingMs
-                            maxOf(1, ((totalMs + 59_999L) / 60_000L).toInt())
-                        }
-                        SleepTimerMode.END_OF_QUEUE -> {
-                            val totalSecs = calculateCustomQueueRemainingSeconds(
-                                userQueue = playbackState.userQueue,
-                                currentTrackDurationMs = playbackState.durationMs,
-                                currentTrackPositionMs = playbackState.positionMs
-                            )
-                            maxOf(1, ((totalSecs + 30L) / 60L).toInt())
-                        }
-                    }
-                } else null
-
-                val sleepTimerText: String? = if (sleepTimerState.isActive) {
-                    when (sleepTimerState.mode) {
-                        SleepTimerMode.TIME -> {
-                            val mins = sleepTimerRemainingMinutes ?: maxOf(1, ((sleepTimerState.remainingSeconds + 59) / 60).toInt())
-                            "$mins ${if (mins == 1) "minute" else "minutes"}"
-                        }
-                        SleepTimerMode.TRACKS -> {
-                            val tracks = sleepTimerState.remainingTracks
-                            val mins = sleepTimerRemainingMinutes ?: 1
-                            "$tracks ${if (tracks == 1) "track" else "tracks"} (${mins}m)"
-                        }
-                        SleepTimerMode.END_OF_QUEUE -> {
-                            val totalSecs = calculateCustomQueueRemainingSeconds(
-                                userQueue = playbackState.userQueue,
-                                currentTrackDurationMs = playbackState.durationMs,
-                                currentTrackPositionMs = playbackState.positionMs
-                            )
-                            val estimateStr = formatSleepTimerEstimate(
-                                totalSeconds = totalSecs,
-                                includeTilde = false,
-                                minimumOneMinuteWhenPositive = true
-                            )
-                            "End of queue ($estimateStr)"
-                        }
-                    }
-                } else null
-
                 Spacer(Modifier.weight(1f))
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Sleep Timer Button with adjacent text: text to the LEFT of sleep timer button, pressed close to it
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.clickable { showSleepTimer = true }
-                    ) {
-                        if (sleepTimerText != null) {
-                            Text(
-                                text = sleepTimerText,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        FilledIconButton(
-                            onClick = { showSleepTimer = true },
-                            shape = CircleShape,
-                            modifier = Modifier.size(40.dp),
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Timer,
-                                contentDescription = "Sleep Timer",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+                    // Sleep Timer Button with isolated live countdown text
+                    NowPlayingSleepTimerSection(
+                        sleepTimerState = sleepTimerState,
+                        positionMsFlow = positionMsFlow,
+                        fallbackPositionMs = playbackState.positionMs,
+                        durationMs = playbackState.durationMs,
+                        userQueue = playbackState.userQueue,
+                        queue = playbackState.queue,
+                        queueIndex = playbackState.queueIndex,
+                        onClick = { showSleepTimer = true }
+                    )
 
                     // Full Screen Lyrics Button (between Sleep Timer & Queue)
                     FilledIconButton(
@@ -631,6 +557,7 @@ fun NowPlayingScreen(
             NowPlayingLyricsCardSection(
                 positionMsFlow = positionMsFlow,
                 fallbackPositionMs = playbackState.positionMs,
+                isPlaying = playbackState.isPlaying,
                 lyricsText = resolvedLyrics,
                 onSeek = onSeek,
                 onToggleFullScreen = { isLyricsFullscreen = true },
@@ -740,9 +667,91 @@ private fun NowPlayingSeekBarSection(
 }
 
 @Composable
+private fun NowPlayingSleepTimerSection(
+    sleepTimerState: SleepTimerState,
+    positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>?,
+    fallbackPositionMs: Long,
+    durationMs: Long,
+    userQueue: List<Track>,
+    queue: List<Track>,
+    queueIndex: Int,
+    onClick: () -> Unit
+) {
+    val sleepTimerText: String? = if (sleepTimerState.isActive) {
+        when (sleepTimerState.mode) {
+            SleepTimerMode.TIME -> {
+                val mins = maxOf(1, ((sleepTimerState.remainingSeconds + 59) / 60).toInt())
+                "$mins ${if (mins == 1) "minute" else "minutes"}"
+            }
+            SleepTimerMode.TRACKS -> {
+                val livePosMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
+                val currentRemainingMs = (durationMs - livePosMs).coerceAtLeast(0L)
+                val upcomingTracks = userQueue + queue.drop(queueIndex + 1)
+                val tracksToCount = upcomingTracks.take((sleepTimerState.remainingTracks - 1).coerceAtLeast(0))
+                val upcomingMs = tracksToCount.sumOf { if (it.durationMs > 0L) it.durationMs else 210_000L }
+                val totalMs = currentRemainingMs + upcomingMs
+                val mins = maxOf(1, ((totalMs + 59_999L) / 60_000L).toInt())
+                val tracks = sleepTimerState.remainingTracks
+                "$tracks ${if (tracks == 1) "track" else "tracks"} (${mins}m)"
+            }
+            SleepTimerMode.END_OF_QUEUE -> {
+                val livePosMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
+                val totalSecs = calculateCustomQueueRemainingSeconds(
+                    userQueue = userQueue,
+                    currentTrackDurationMs = durationMs,
+                    currentTrackPositionMs = livePosMs
+                )
+                val estimateStr = formatSleepTimerEstimate(
+                    totalSeconds = totalSecs,
+                    includeTilde = false,
+                    minimumOneMinuteWhenPositive = true
+                )
+                "End of queue ($estimateStr)"
+            }
+        }
+    } else {
+        null
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        if (sleepTimerText != null) {
+            Text(
+                text = sleepTimerText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.9f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        FilledIconButton(
+            onClick = onClick,
+            shape = CircleShape,
+            modifier = Modifier.size(40.dp),
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            )
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Timer,
+                contentDescription = "Sleep Timer",
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun NowPlayingLyricsCardSection(
     positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>?,
     fallbackPositionMs: Long,
+    isPlaying: Boolean,
     lyricsText: String?,
     onSeek: (Long) -> Unit,
     onToggleFullScreen: () -> Unit,
@@ -750,16 +759,17 @@ private fun NowPlayingLyricsCardSection(
     romanizationMode: LyricDisplayMode,
     translationMode: LyricDisplayMode
 ) {
-    val currentPositionMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
     ModernLyricsView(
         lyricsText = lyricsText,
-        currentPositionMs = currentPositionMs,
+        currentPositionMs = fallbackPositionMs,
         onSeek = onSeek,
         isFullScreen = false,
         onToggleFullScreen = onToggleFullScreen,
         fontScale = fontScale,
         romanizationMode = romanizationMode,
         translationMode = translationMode,
+        isPlaying = isPlaying,
+        positionMsFlow = positionMsFlow,
         modifier = Modifier
             .fillMaxWidth()
             .height(420.dp)
