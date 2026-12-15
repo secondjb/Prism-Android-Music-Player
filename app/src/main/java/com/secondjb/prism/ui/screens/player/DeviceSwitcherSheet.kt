@@ -75,6 +75,7 @@ fun DeviceSwitcherSheet(
     starredDeviceId: String = "desktop",
     isBluetoothConnected: Boolean = false,
     bluetoothDeviceName: String? = null,
+    isStatsOnlyMode: Boolean = false,
     onSetStarredDevice: (String) -> Unit = {},
     onToggleDesktopOutput: (Boolean) -> Unit,
     onToggleLocalOutput: (Boolean) -> Unit,
@@ -117,7 +118,7 @@ fun DeviceSwitcherSheet(
             }
 
             // Multi-room synchronization alert banner
-            if (isDesktopConnected && isDesktopOutputEnabled && isLocalOutputEnabled) {
+            if (!isStatsOnlyMode && isDesktopConnected && isDesktopOutputEnabled && isLocalOutputEnabled) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -144,8 +145,8 @@ fun DeviceSwitcherSheet(
                 }
             }
 
-            // 1. Connected or Active Desktop Output
-            val hasRemoteDevice = isDesktopConnected || pairedDevices.isNotEmpty()
+            // 1. Connected or Active Desktop Output (hidden in Stats-Only Sync mode)
+            val hasRemoteDevice = !isStatsOnlyMode && (isDesktopConnected || pairedDevices.isNotEmpty())
             if (hasRemoteDevice) {
                 val desktopActive = isDesktopConnected && isDesktopOutputEnabled
                 val isDesktopStarred = starredDeviceId == "desktop"
@@ -305,21 +306,24 @@ fun DeviceSwitcherSheet(
                     }
 
                     // Star button to designate as queue authority
-                    IconButton(
-                        onClick = { onSetStarredDevice("local") },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isLocalStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                            contentDescription = if (isLocalStarred) "Starred queue authority" else "Set as queue authority",
-                            tint = if (isLocalStarred) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.size(22.dp)
-                        )
+                    if (!isStatsOnlyMode) {
+                        IconButton(
+                            onClick = { onSetStarredDevice("local") },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isLocalStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                contentDescription = if (isLocalStarred) "Starred queue authority" else "Set as queue authority",
+                                tint = if (isLocalStarred) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
 
                     Checkbox(
-                        checked = isLocalOutputEnabled,
-                        onCheckedChange = { onToggleLocalOutput(it) },
+                        checked = if (isStatsOnlyMode) true else isLocalOutputEnabled,
+                        onCheckedChange = { if (!isStatsOnlyMode) onToggleLocalOutput(it) },
+                        enabled = !isStatsOnlyMode,
                         colors = CheckboxDefaults.colors(
                             checkedColor = MaterialTheme.colorScheme.primary
                         )
@@ -327,7 +331,20 @@ fun DeviceSwitcherSheet(
                 }
             }
 
-            if (!hasRemoteDevice && availableDiscoveredDevices.isEmpty()) {
+            if (isStatsOnlyMode) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Stats-Only Sync is enabled. Paired desktop playback and output routing are hidden (manage in Settings).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            } else if (!hasRemoteDevice && availableDiscoveredDevices.isEmpty()) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -343,7 +360,7 @@ fun DeviceSwitcherSheet(
             }
 
             // 3. Previously Paired Devices (Stored Pairings)
-            if (pairedDevices.isNotEmpty()) {
+            if (!isStatsOnlyMode && pairedDevices.isNotEmpty()) {
                 Text(
                     text = "Paired Devices",
                     style = MaterialTheme.typography.labelLarge,
@@ -420,7 +437,7 @@ fun DeviceSwitcherSheet(
             }
 
             // 4. Additional Discovered LAN Devices (if any)
-            if (availableDiscoveredDevices.isNotEmpty()) {
+            if (!isStatsOnlyMode && availableDiscoveredDevices.isNotEmpty()) {
                 Text(
                     text = "Nearby Devices",
                     style = MaterialTheme.typography.labelLarge,
@@ -476,23 +493,25 @@ fun DeviceSwitcherSheet(
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            if (!isStatsOnlyMode) {
+                Spacer(Modifier.height(4.dp))
 
-            // Pair / Scan QR Code Button - Same Primary Color as Play Button
-            Button(
-                onClick = onPairQrClick,
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
-            ) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (isDesktopConnected) "Change / Re-scan Pairing QR Code" else "Scan Windows Pairing QR Code"
-                )
+                // Pair / Scan QR Code Button - Same Primary Color as Play Button
+                Button(
+                    onClick = onPairQrClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isDesktopConnected) "Change / Re-scan Pairing QR Code" else "Scan Windows Pairing QR Code"
+                    )
+                }
             }
         }
     }

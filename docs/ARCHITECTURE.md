@@ -40,13 +40,16 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |     │     └── [ReplayGainEngine.kt] (Sample-Accurate PCM Gain + Peak Limiter Sink)  |
 |     └── [PrismPlaybackService.kt] (ExoPlayer + PrismRenderersFactory + MediaSession)  |
 |                                                                                   |
-|  [P2pSyncClient.kt] (OkHttp WebSocket Client + NsdManager mDNS)                   |
-|     ├── Bi-directional SyncFrame Protocol (`command`, `state_sync`, `stats_sync`) |
-|     └── Remote Output Routing & Handover                                          |
+|  [LanWebSocketSyncTransport.kt] + [NsdDiscoveryManager.kt] + [UdpLanDiscovery.kt]     |
+|     ├── Dual Discovery: mDNS (_prism._tcp. + MulticastLock) & UDP Probe (45872)  |
+|     ├── Bi-directional SyncFrame Protocol (command, state_sync, stats_sync, ...)  |
+|     └── Stats-Only Sync Isolation & Stable deviceId Auto-Healing Reconnect        |
 |                                                                                   |
 |  Storage & Persistence:                                                           |
-|     ├── [MediaStoreAudioRepository.kt] Local Device Audio & Tag Extraction        |
-|     ├── [AudioTagMetadataExtractor.kt] (Lyrics, ReplayGain Vorbis/ID3v2/APEv2/MP4)  |
+|     ├── [MediaStoreAudioRepository.kt] Local Device Audio, DateAdded & Tag Extraction |
+|     ├── [AudioTagMetadataExtractor.kt] (Artists, Lyrics, ReplayGain Vorbis/ID3/APEv2/MP4) |
+|     ├── [ArtistNameParser.kt] & [ArtistSplitRepository.kt] (Multi-Artist & Overrides) |
+|     ├── [LibrarySearchRanker.kt] (Tiered Relevance Ranking: Title > Artist > Album > Lyrics) |
 |     ├── [PrismPreferencesRepository.kt] SharedPrefs & Persisted Queue (`originalQueue`) |
 |     ├── [PlaylistRepository.kt] JSON Custom Playlists                             |
 |     └── [ListeningStatsEngine.kt] SQLite Database (`listening_stats.db`)          |
@@ -78,13 +81,13 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
 
 ### 2.2 Sleep Timer (`SleepTimerManager.kt`)
 - Supports 3 modes:
-  1. **Time-Based**: Countdown by minutes (with slider `0` acting as "End of song" / 1-track stop).
-  2. **Track-Based**: Countdown by remaining track completions (`1` = "Finish this track", `2+` = this + upcoming tracks) using normalized composite keys (`title|artist`) to prevent duplicate transitions across multi-room state echoes.
-  3. **End-of-Queue**: Stops playback once the active custom queue (`userQueue`) runs out; remaining duration is computed via shared `calculateCustomQueueRemainingSeconds`, `calculateTracksSleepTimerRemainingSeconds`, `calculateTimeBasedSleepTimerSeconds`, and `formatSleepTimerEstimate` helpers.
+  1. **Time-Based**: Countdown by minutes (with slider `0` acting as "End of song" / 1-track stop, and custom input supporting durations beyond the 60-minute slider max).
+  2. **Track-Based**: Countdown by remaining track completions (`1` = "Finish this track", `2+` = this + upcoming tracks, with clickable custom track count input supporting values beyond the 20-track slider max) using normalized keys plus Repeat-One wraparound detection.
+  3. **End-of-Queue**: Stops playback once the active custom queue (`userQueue`) runs out; dynamically tracks `userQueue` additions/removals and automatically converts to single-track finish (`SleepTimerMode.TRACKS`, `remainingTracks = 1`, `switchedFromEndOfQueueByRepeatOne = true`) if `RepeatMode.ONE` is active or toggled on. Remaining duration is computed via shared `calculateCustomQueueRemainingSeconds`, `calculateTracksSleepTimerRemainingSeconds`, `calculateTimeBasedSleepTimerSeconds`, `formatSleepTimerEstimate`, `formatSleepTimerMinutes`, and `formatSleepTimerTracks` helpers.
 - Options:
-  - `finishLastSong`: Persisted via `PrismPreferencesRepository` (`sleepTimerFinishLastSong`); waits for the currently playing track to finish before executing the pause, and is factored into both modal and Now Playing stop-time estimates (visually grayed out/overridden while still toggleable when `playToEndOfQueue` is active).
+  - `finishLastSong`: Persisted via `PrismPreferencesRepository` (`sleepTimerFinishLastSong`); waits for the currently playing track to finish before executing the pause, and is factored into both modal ("Will finish last song") and Now Playing stop-time estimates (visually grayed out/overridden while still toggleable when `playToEndOfQueue` is active).
 - Coordinates pause events locally and dispatches remote pause commands to the paired desktop over WebSocket with a 3-second multi-room sync latch (`sleepTimerJustPaused`) to prevent rapid pause/play oscillation, backed by a background-safe pre-end cutoff timer when the UI ticker is paused on `ON_STOP`.
-- UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); `SleepTimerModal.kt` defaults to a compact scrollable height showing the seekbar card first with options tucked below the fold.
+- UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); `SleepTimerModal.kt` defaults to a compact scrollable height showing the seekbar card cleanly without bisecting options below, collapses/dims the seekbar card with tap-to-reopen when `playToEndOfQueue` is active, and dims the slider when a custom value exceeds the seekbar max while displaying the full custom value.
 
 ### 2.3 ColorOS Live Lyrics Integration (`ColorOSLyricInfoFormatter.kt`, `LocalPlaybackEngine.kt`, `PrismPlaybackService.kt`)
 - **Direct `MediaMetadata["lyricInfo"]` Publication**:
@@ -99,19 +102,26 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
 
 ## 3. P2P Companion Sync Protocol (`core/sync/`)
 
-### 3.1 Connection & Discovery
-- **Discovery**: LAN discovery uses mDNS (`_prism._tcp.`) via Android's `NsdManager` in event-driven 10-second bursts (`ON_START`, Wi-Fi `ConnectivityManager.onAvailable`, or manual pairing), stopping automatically once connected or backgrounded (`ON_STOP`).
-- **Lifecycle-Aware Reconnection**: `SyncViewModel` pauses auto-reconnect loops and 250ms position interpolation when backgrounded (`ON_STOP`), resets exponential backoff (`3.5s` → `30s` max) on `ON_START` and Wi-Fi `onAvailable`, and gates `LocalPlaybackEngine`'s 250ms UI position ticker (`positionMsFlow`) on foreground visibility.
+### 3.1 Connection, Discovery & Reconnect Reliability
+- **Stable Device Identity (`deviceId`)**: `PrismPreferencesRepository.getOrCreateLocalDeviceId()` persists a stable Android UUID across restarts and sends it in `handshake_req` and UDP discovery probes. `PairedDevice` records are keyed and deduplicated by `deviceId` (upgrading legacy `host:port` entries) alongside `token`, treating `host:port` purely as an optimistic fast-path.
+- **Dual-Stack LAN Discovery (`NsdDiscoveryManager.kt`, `UdpLanDiscovery.kt`, `DeviceEndpointResolver.kt`)**:
+  - **Primary (mDNS / DNS-SD)**: `NsdManager` (`_prism._tcp.`) acquires `WifiManager.MulticastLock` (`setReferenceCounted(false)`) strictly during active discovery windows with a 30s safety timeout, parsing `deviceId`, `deviceName`, and `port`/`wsPort` TXT records and updating nodes across DHCP changes (`ServiceInfoCallback` on API 34+, `resolveService` on earlier APIs).
+  - **UDP LAN Fallback (Port `45872`)**: `UdpLanDiscovery` sends `prism-discover-v1` JSON probes to interface-directed broadcasts and `255.255.255.255:45872` in parallel with cached-IP probing so DHCP IP changes resolve rapidly even when routers/firewalls drop mDNS multicast.
+  - **Last-Resort Subnet Sweep**: Bounded concurrent TCP port probe when both multicast and UDP broadcast are blocked.
+- **Lifecycle & Stale-Socket Recovery (`LanWebSocketSyncTransport.kt`, `PrismHttpClient.kt`, `SyncViewModel.kt`)**:
+  - `PrismHttpClient.webSocketClient` uses a 4-second ping interval aligned with the desktop server's 3s ping / 7s dead-peer timeout.
+  - `LanWebSocketSyncTransport` uses atomic connection-generation guards, delays `TransportConnectionState.Connected` until `handshake_resp(isApproved = true)` arrives (with a 6s handshake timeout), persists rotated tokens on re-pair, and halts auto-retry loops on auth rejection or `host_unpaired` while keeping `server_shutdown` disconnects auto-recoverable.
+  - `SyncViewModel` verifies live socket responsiveness (`verifyLiveness`) on foreground resume (`ON_START`) and `ConnectivityManager.NetworkCallback` Wi-Fi/Ethernet transitions (`onAvailable`, `onLinkPropertiesChanged`, `onLost`), immediately tearing down half-open sockets and re-resolving by `deviceId`.
 - **Alternative USB Mode**: Supports `1-Click Reverse Proxy` via ADB forwarding `127.0.0.1:9876`.
-- **Authentication**: WebSocket client sends `handshake_req` containing the persistent pairing token (`clientToken`).
 
-### 3.2 Frame Schema (`SyncProtocol.kt`)
+### 3.2 Frame Schema & Stats-Only Sync (`SyncFrame.kt`)
 The client exchange frames serialized via `kotlinx.serialization.json`:
-- `handshake_req` / `handshake_resp`: Mutual client authentication.
+- `handshake_req` / `handshake_resp`: Mutual client authentication with optional `deviceId` and `statsOnly` fields.
+- `sync_mode_update` / `sync_mode_query`: Reconciles `effectiveStatsOnly = localStatsOnly || peerStatsOnly`. When enabled on either side (`statsOnlySync`), Android isolates playback (hiding paired/discovered desktop devices from Now Playing, `FloatingNowPlayingBar`, `MediaSessionBridge`, and `DeviceSwitcherSheet`, ignoring/suppressing `state_sync`, `queue_sync`, `command`, `swap_device`, and `routing_sync`) while keeping WebSocket transport and `stats_sync` active. Disabling local `statsOnlySync` dispatches `sync_mode_query` and resumes playback sharing only when both sides report `statsOnly == false`.
 - `state_sync`: Real-time playback synchronization (track title, artist, position, isPlaying, duration).
 - `queue_sync`: Queue contents and current index.
 - `command`: Remote control actions (`play`, `pause`, `skip_next`, `skip_previous`, `seek`, `play_track`, `play_next`, `add_to_queue`).
-- `output_routing`: Dynamic toggling of local vs desktop speakers.
+- `output_routing` (`routing_sync`): Dynamic toggling of local vs desktop speakers.
 - `stats_sync`: Bi-directional listening history sync across devices.
 
 ---
@@ -120,7 +130,8 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
 
 1. **Jetpack DataStore & Persisted Queue (`PrismPreferencesRepository.kt`)**:
    - Stores user preferences:
-     - `pairedDevices`: Array of paired hosts, ports, tokens, and device names.
+     - `pairedDevices`: Array of paired peers keyed by stable `deviceId`, plus `name`, last-known `host`/`port`, `token`, and `isFamilyMember`, alongside persistent `localDeviceId` UUID.
+     - `statsOnlySync`: Enables Stats-Only Sync mode (reconciled with connected peer via `handshake` / `sync_mode_update` / `sync_mode_query`).
      - `preventDoubleCounting`: Prevents duplicate play count entries when both devices are linked.
      - `isStatsCollectionEnabled`: Enables/disables listening analytics logging.
      - `lyricsRomanizationMode`, `lyricsTranslationMode`, `lyricsFontScale`: Fullscreen & preview lyrics display preferences.
@@ -137,10 +148,12 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
    - `SyncViewModel` indexes local tracks (`LocalTrackIndex`) for $O(1)$ P2P state/playlist matching, streams 512 KB file chunks via `FileInputStream`, and `LanWebSocketSyncTransport` dispatches frames sequentially with socket-identity guards.
 4. **Playlists (`PlaylistRepository.kt`)**:
    - Stores custom playlists as JSON files in app-internal private storage, loading and writing atomically on `Dispatchers.IO` (supporting single-write batch `addTracksToPlaylist`).
-5. **Library Cache (`LibraryCacheDatabase.kt`, `MediaStoreAudioRepository.kt`)**:
-   - Caches scanned `MediaStore` tracks in `prism_library_cache.db` (SQLite WAL mode) for instant cold-start hydration, coalescing concurrent loads, clearing `cacheDb` on `invalidateCache()` / `forceRefresh`, and normalizing `"M4A"` / `"AAC"` format filters.
-6. **UI Performance (`LibraryViewModel.kt`, `NowPlayingScreen.kt`, `WavySeekBar.kt`, `InstrumentalDotsIndicator.kt`, `LrcParser.kt`, `StatsScreen.kt`)**:
-   - `LibraryUiState` lazily memoizes `filteredTracks`, `pcIndexMap`, `filteredAlbums`, `filteredArtists`, `filteredPlaylists`, and active detail track lists per state instance.
+5. **Library Cache, Metadata Extraction & Artist Splitting (`LibraryCacheDatabase.kt`, `MediaStoreAudioRepository.kt`, `AudioTagMetadataExtractor.kt`, `ArtistNameParser.kt`, `ArtistSplitRepository.kt`)**:
+   - `MediaStoreAudioRepository` normalizes MediaStore timestamps to ms and takes the earliest positive timestamp across `DATE_ADDED`, `DATE_MODIFIED`, and `File.lastModified()` to avoid Syncthing/USB copy-time skew, with path-based tie-breaking in `LibraryViewModel` matching Desktop's initial scan order.
+   - `AudioTagMetadataExtractor.extractLibraryMetadata()` extracts multi-value artist tags (`ARTIST`/`ARTISTS` Vorbis, `\u0000`-separated ID3v2.4 `TPE1`/`TXXX`, MP4 `©ART`), `albumArtist` (`ALBUMARTIST`/`TPE2`/`aART`), and embedded/sidecar lyrics in a single pass, cached in `prism_library_cache.db` (v2, SQLite WAL).
+   - `ArtistNameParser` & `ArtistSplitRepository` resolve multi-artist credits (respecting multi-value tags, curated canonical comma-containing artists, `feat.`/`ft.`/`featuring` title credits, background iTunes/MusicBrainz single-artist verification persisted in `artist_split_overrides.json`, and manual user overrides via `TrackActionsBottomSheet`). `ClickableArtistLinks` renders individually clickable artist tokens across Library, Album/Artist detail, Now Playing, and Full-Screen Lyrics screens.
+6. **UI Performance & Search Ranking (`LibraryViewModel.kt`, `LibrarySearchRanker.kt`, `NowPlayingScreen.kt`, `WavySeekBar.kt`, `InstrumentalDotsIndicator.kt`, `LrcParser.kt`, `StatsScreen.kt`)**:
+   - `LibraryUiState` lazily memoizes `filteredTracks`, `pcIndexMap`, `filteredAlbums`, `filteredArtists`, `filteredPlaylists`, and active detail track lists per state instance, using `LibrarySearchRanker` when searching (strict priority: Title [exact > prefix > word-boundary > substring > fuzzy] > Artist > Album > Lyrics with LRC timestamp stripping).
    - `WavySeekBar` and `InstrumentalDotsIndicator` read animation states inside `Canvas` (gated on `isPlaying`) with reused `Path` instances for zero recompositions/frame.
    - `NowPlayingScreen`, `FloatingNowPlayingBar`, `ModernLyricsView`, and `FullScreenLyricsPage` isolate live `positionMsFlow` reads, parse/cache lyrics off-main-thread (`LrcParser` cached singleton ICU `Transliterator`), and `StatsScreen` virtualizes leaderboard rows with $O(1)$ pre-indexed track artwork lookups.
 
