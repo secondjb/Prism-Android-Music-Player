@@ -52,6 +52,71 @@ class PrismPreferencesRepositoryTest {
         val repo3 = PrismPreferencesRepository(prefs, tempFolder.root)
         assertFalse(repo3.preferences.value.sleepTimerFinishLastSong)
     }
+
+    @Test
+    fun `statsOnlySync defaults to false and persists across instances`() {
+        val prefs = InMemorySharedPreferences()
+        val repo1 = PrismPreferencesRepository(prefs, tempFolder.root)
+
+        assertFalse(repo1.preferences.value.statsOnlySync)
+
+        repo1.setStatsOnlySync(true)
+        assertTrue(repo1.preferences.value.statsOnlySync)
+
+        val repo2 = PrismPreferencesRepository(prefs, tempFolder.root)
+        assertTrue(repo2.preferences.value.statsOnlySync)
+
+        repo2.setStatsOnlySync(false)
+        val repo3 = PrismPreferencesRepository(prefs, tempFolder.root)
+        assertFalse(repo3.preferences.value.statsOnlySync)
+    }
+
+    @Test
+    fun `getOrCreateLocalDeviceId returns stable UUID across instances`() {
+        val prefs = InMemorySharedPreferences()
+        val repo1 = PrismPreferencesRepository(prefs, tempFolder.root)
+        val id1 = repo1.getOrCreateLocalDeviceId()
+        assertTrue(id1.isNotBlank())
+
+        val repo2 = PrismPreferencesRepository(prefs, tempFolder.root)
+        val id2 = repo2.getOrCreateLocalDeviceId()
+        assertEquals(id1, id2)
+    }
+
+    @Test
+    fun `savePairedDevice deduplicates by stable deviceId across IP and token updates`() {
+        val prefs = InMemorySharedPreferences()
+        val repo = PrismPreferencesRepository(prefs, tempFolder.root)
+
+        val initial = PairedDevice(
+            id = "desktop-uuid-abc",
+            deviceId = "desktop-uuid-abc",
+            name = "Studio PC",
+            host = "192.168.1.15",
+            port = 9876,
+            token = "old-token-123",
+            isFamilyMember = true
+        )
+        repo.savePairedDevice(initial)
+
+        val afterDhcpAndRotate = PairedDevice(
+            id = "desktop-uuid-abc",
+            deviceId = "desktop-uuid-abc",
+            name = "Studio PC",
+            host = "192.168.1.88",
+            port = 9876,
+            token = "new-token-456",
+            isFamilyMember = true
+        )
+        repo.savePairedDevice(afterDhcpAndRotate)
+
+        assertEquals(1, repo.pairedDevices.value.size)
+        val saved = repo.pairedDevices.value.first()
+        assertEquals("desktop-uuid-abc", saved.deviceId)
+        assertEquals("192.168.1.88", saved.host)
+        assertEquals("new-token-456", saved.token)
+        assertTrue(saved.isFamilyMember)
+    }
 }
 
 private class InMemorySharedPreferences : SharedPreferences {

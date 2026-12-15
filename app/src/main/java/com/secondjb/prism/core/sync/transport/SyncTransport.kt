@@ -15,7 +15,11 @@ data class ConnectionEndpoint(
     val host: String,
     val port: Int,
     val authToken: String? = null,
-    val fingerprint: String? = null
+    val fingerprint: String? = null,
+    val deviceId: String? = null,
+    val localDeviceId: String? = null,
+    val localDeviceName: String? = null,
+    val localStatsOnly: Boolean? = null
 )
 
 /**
@@ -30,5 +34,6 @@ interface SyncTransport {
 
     suspend fun connect(endpoint: ConnectionEndpoint): Result<Unit>
     suspend fun sendFrame(frame: SyncFrame): Result<Unit>
+    suspend fun verifyLiveness(timeoutMs: Long = 2_500L): Boolean = true
     suspend fun disconnect()
 }
