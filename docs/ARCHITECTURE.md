@@ -40,9 +40,10 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |     │     └── [ReplayGainEngine.kt] (Sample-Accurate PCM Gain + Peak Limiter Sink)  |
 |     └── [PrismPlaybackService.kt] (ExoPlayer + PrismRenderersFactory + MediaSession)  |
 |                                                                                   |
-|  [P2pSyncClient.kt] (OkHttp WebSocket Client + NsdManager mDNS)                   |
-|     ├── Bi-directional SyncFrame Protocol (`command`, `state_sync`, `stats_sync`) |
-|     └── Remote Output Routing & Handover                                          |
+|  [LanWebSocketSyncTransport.kt] + [NsdDiscoveryManager.kt] + [UdpLanDiscovery.kt]     |
+|     ├── Dual Discovery: mDNS (_prism._tcp. + MulticastLock) & UDP Probe (45872)  |
+|     ├── Bi-directional SyncFrame Protocol (command, state_sync, stats_sync, ...)  |
+|     └── Stats-Only Sync Isolation & Stable deviceId Auto-Healing Reconnect        |
 |                                                                                   |
 |  Storage & Persistence:                                                           |
 |     ├── [MediaStoreAudioRepository.kt] Local Device Audio, DateAdded & Tag Extraction |
@@ -101,19 +102,26 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
 
 ## 3. P2P Companion Sync Protocol (`core/sync/`)
 
-### 3.1 Connection & Discovery
-- **Discovery**: LAN discovery uses mDNS (`_prism._tcp.`) via Android's `NsdManager` in event-driven 10-second bursts (`ON_START`, Wi-Fi `ConnectivityManager.onAvailable`, or manual pairing), stopping automatically once connected or backgrounded (`ON_STOP`).
-- **Lifecycle-Aware Reconnection**: `SyncViewModel` pauses auto-reconnect loops and 250ms position interpolation when backgrounded (`ON_STOP`), resets exponential backoff (`3.5s` → `30s` max) on `ON_START` and Wi-Fi `onAvailable`, and gates `LocalPlaybackEngine`'s 250ms UI position ticker (`positionMsFlow`) on foreground visibility.
+### 3.1 Connection, Discovery & Reconnect Reliability
+- **Stable Device Identity (`deviceId`)**: `PrismPreferencesRepository.getOrCreateLocalDeviceId()` persists a stable Android UUID across restarts and sends it in `handshake_req` and UDP discovery probes. `PairedDevice` records are keyed and deduplicated by `deviceId` (upgrading legacy `host:port` entries) alongside `token`, treating `host:port` purely as an optimistic fast-path.
+- **Dual-Stack LAN Discovery (`NsdDiscoveryManager.kt`, `UdpLanDiscovery.kt`, `DeviceEndpointResolver.kt`)**:
+  - **Primary (mDNS / DNS-SD)**: `NsdManager` (`_prism._tcp.`) acquires `WifiManager.MulticastLock` (`setReferenceCounted(false)`) strictly during active discovery windows with a 30s safety timeout, parsing `deviceId`, `deviceName`, and `port`/`wsPort` TXT records and updating nodes across DHCP changes (`ServiceInfoCallback` on API 34+, `resolveService` on earlier APIs).
+  - **UDP LAN Fallback (Port `45872`)**: `UdpLanDiscovery` sends `prism-discover-v1` JSON probes to interface-directed broadcasts and `255.255.255.255:45872` in parallel with cached-IP probing so DHCP IP changes resolve rapidly even when routers/firewalls drop mDNS multicast.
+  - **Last-Resort Subnet Sweep**: Bounded concurrent TCP port probe when both multicast and UDP broadcast are blocked.
+- **Lifecycle & Stale-Socket Recovery (`LanWebSocketSyncTransport.kt`, `PrismHttpClient.kt`, `SyncViewModel.kt`)**:
+  - `PrismHttpClient.webSocketClient` uses a 4-second ping interval aligned with the desktop server's 3s ping / 7s dead-peer timeout.
+  - `LanWebSocketSyncTransport` uses atomic connection-generation guards, delays `TransportConnectionState.Connected` until `handshake_resp(isApproved = true)` arrives (with a 6s handshake timeout), persists rotated tokens on re-pair, and halts auto-retry loops on auth rejection or `host_unpaired` while keeping `server_shutdown` disconnects auto-recoverable.
+  - `SyncViewModel` verifies live socket responsiveness (`verifyLiveness`) on foreground resume (`ON_START`) and `ConnectivityManager.NetworkCallback` Wi-Fi/Ethernet transitions (`onAvailable`, `onLinkPropertiesChanged`, `onLost`), immediately tearing down half-open sockets and re-resolving by `deviceId`.
 - **Alternative USB Mode**: Supports `1-Click Reverse Proxy` via ADB forwarding `127.0.0.1:9876`.
-- **Authentication**: WebSocket client sends `handshake_req` containing the persistent pairing token (`clientToken`).
 
-### 3.2 Frame Schema (`SyncProtocol.kt`)
+### 3.2 Frame Schema & Stats-Only Sync (`SyncFrame.kt`)
 The client exchange frames serialized via `kotlinx.serialization.json`:
-- `handshake_req` / `handshake_resp`: Mutual client authentication.
+- `handshake_req` / `handshake_resp`: Mutual client authentication with optional `deviceId` and `statsOnly` fields.
+- `sync_mode_update` / `sync_mode_query`: Reconciles `effectiveStatsOnly = localStatsOnly || peerStatsOnly`. When enabled on either side (`statsOnlySync`), Android isolates playback (hiding paired/discovered desktop devices from Now Playing, `FloatingNowPlayingBar`, `MediaSessionBridge`, and `DeviceSwitcherSheet`, ignoring/suppressing `state_sync`, `queue_sync`, `command`, `swap_device`, and `routing_sync`) while keeping WebSocket transport and `stats_sync` active. Disabling local `statsOnlySync` dispatches `sync_mode_query` and resumes playback sharing only when both sides report `statsOnly == false`.
 - `state_sync`: Real-time playback synchronization (track title, artist, position, isPlaying, duration).
 - `queue_sync`: Queue contents and current index.
 - `command`: Remote control actions (`play`, `pause`, `skip_next`, `skip_previous`, `seek`, `play_track`, `play_next`, `add_to_queue`).
-- `output_routing`: Dynamic toggling of local vs desktop speakers.
+- `output_routing` (`routing_sync`): Dynamic toggling of local vs desktop speakers.
 - `stats_sync`: Bi-directional listening history sync across devices.
 
 ---
@@ -122,7 +130,8 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
 
 1. **Jetpack DataStore & Persisted Queue (`PrismPreferencesRepository.kt`)**:
    - Stores user preferences:
-     - `pairedDevices`: Array of paired hosts, ports, tokens, and device names.
+     - `pairedDevices`: Array of paired peers keyed by stable `deviceId`, plus `name`, last-known `host`/`port`, `token`, and `isFamilyMember`, alongside persistent `localDeviceId` UUID.
+     - `statsOnlySync`: Enables Stats-Only Sync mode (reconciled with connected peer via `handshake` / `sync_mode_update` / `sync_mode_query`).
      - `preventDoubleCounting`: Prevents duplicate play count entries when both devices are linked.
      - `isStatsCollectionEnabled`: Enables/disables listening analytics logging.
      - `lyricsRomanizationMode`, `lyricsTranslationMode`, `lyricsFontScale`: Fullscreen & preview lyrics display preferences.
