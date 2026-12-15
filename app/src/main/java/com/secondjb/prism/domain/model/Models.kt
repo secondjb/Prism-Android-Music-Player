@@ -29,7 +29,9 @@ data class Track(
     val replayGainTrackDb: Float? = null,
     val replayGainTrackPeak: Float? = null,
     val replayGainAlbumDb: Float? = null,
-    val replayGainAlbumPeak: Float? = null
+    val replayGainAlbumPeak: Float? = null,
+    val albumArtist: String? = null,
+    val artists: List<String> = emptyList()
 ) {
     val durationSecs: Long
         get() = durationMs / 1000

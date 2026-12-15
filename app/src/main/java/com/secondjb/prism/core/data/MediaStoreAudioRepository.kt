@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import com.secondjb.prism.core.metadata.ArtistNameParser
+import com.secondjb.prism.core.metadata.AudioTagMetadataExtractor
 import com.secondjb.prism.domain.model.Album
 import com.secondjb.prism.domain.model.Artist
 import com.secondjb.prism.domain.model.ListeningStats
@@ -14,13 +16,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Scans local storage audio files and album artwork via Android MediaStore.
  */
 class MediaStoreAudioRepository(
     private val context: Context,
-    private val preferencesRepository: PrismPreferencesRepository? = null
+    private val preferencesRepository: PrismPreferencesRepository? = null,
+    private val artistSplitRepository: ArtistSplitRepository? = null
 ) {
 
     private val albumArtUriBase = Uri.parse("content://media/external/audio/albumart")
@@ -108,7 +112,9 @@ class MediaStoreAudioRepository(
                 MediaStore.Audio.Media.YEAR,
                 MediaStore.Audio.Media.TRACK,
                 MediaStore.Audio.Media.DATE_ADDED,
-                MediaStore.Audio.Media.DATA
+                MediaStore.Audio.Media.DATE_MODIFIED,
+                MediaStore.Audio.Media.DATA,
+                "album_artist"
             )
 
             val selection = if (minDurationMs > 0) {
@@ -130,13 +136,15 @@ class MediaStoreAudioRepository(
                     val yearCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR)
                     val trackCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
                     val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+                    val dateModifiedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
                     val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                    val albumArtistCol = cursor.getColumnIndex("album_artist")
 
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(idCol)
                         val contentUri = ContentUris.withAppendedId(collection, id).toString()
                         val title = cursor.getString(titleCol) ?: "Unknown Title"
-                        val artist = cursor.getString(artistCol)?.takeIf { it != "<unknown>" } ?: "Unknown Artist"
+                        val mediaStoreArtist = cursor.getString(artistCol)?.takeIf { it != "<unknown>" && it.isNotBlank() } ?: "Unknown Artist"
                         val album = cursor.getString(albumCol)?.takeIf { it != "<unknown>" } ?: "Unknown Album"
                         val albumId = cursor.getLong(albumIdCol)
                         val artworkUri = ContentUris.withAppendedId(albumArtUriBase, albumId).toString()
@@ -144,8 +152,12 @@ class MediaStoreAudioRepository(
                         val mimeType = cursor.getString(mimeCol) ?: ""
                         val year = cursor.getInt(yearCol).takeIf { it > 0 }
                         val trackNum = cursor.getInt(trackCol).takeIf { it > 0 }
-                        val dateAdded = cursor.getLong(dateCol)
+                        val rawDateAdded = cursor.getLong(dateCol)
+                        val rawDateModified = if (dateModifiedCol != -1) cursor.getLong(dateModifiedCol) else 0L
                         val filePath = if (dataCol != -1) cursor.getString(dataCol) else null
+                        val mediaStoreAlbumArtist = if (albumArtistCol != -1) {
+                            cursor.getString(albumArtistCol)?.takeIf { it != "<unknown>" && it.isNotBlank() }
+                        } else null
 
                         val format = resolveFormatFromMime(mimeType, filePath)
                         if (durationMs < minDurationMs) continue
@@ -160,12 +172,38 @@ class MediaStoreAudioRepository(
                             }
                         }
 
+                        val audioFile = filePath?.let { File(it) }
+                        val fileLastModifiedMs = if (audioFile != null && audioFile.exists()) {
+                            audioFile.lastModified()
+                        } else {
+                            0L
+                        }
+                        val effectiveDateAddedMs = resolveEffectiveDateAddedMs(
+                            dateAddedRaw = rawDateAdded,
+                            dateModifiedRaw = rawDateModified,
+                            fileLastModifiedMs = fileLastModifiedMs
+                        )
+
+                        val tagMeta = if (audioFile != null && audioFile.exists() && audioFile.canRead()) {
+                            AudioTagMetadataExtractor.extractLibraryMetadata(audioFile)
+                        } else {
+                            null
+                        }
+
+                        val tagArtists = tagMeta?.artists.orEmpty()
+                        val displayArtist = when {
+                            tagArtists.size > 1 -> tagArtists.joinToString(", ")
+                            mediaStoreArtist == "Unknown Artist" && tagArtists.isNotEmpty() -> tagArtists.first()
+                            else -> mediaStoreArtist
+                        }
+                        val resolvedAlbumArtist = tagMeta?.albumArtist?.takeIf { it.isNotBlank() } ?: mediaStoreAlbumArtist
+
                         tracks.add(
                             Track(
                                 id = id.toString(),
                                 uri = contentUri,
                                 title = title,
-                                artist = artist,
+                                artist = displayArtist,
                                 album = album,
                                 durationMs = durationMs,
                                 sampleRate = if (format == "FLAC") 96000 else 44100,
@@ -174,10 +212,13 @@ class MediaStoreAudioRepository(
                                 bitRateKbps = if (format == "FLAC") 1411 else 320,
                                 format = format,
                                 artworkUri = artworkUri,
+                                lyrics = tagMeta?.lyrics,
                                 filePath = filePath,
                                 year = year,
                                 trackNumber = trackNum,
-                                dateAdded = dateAdded
+                                dateAdded = effectiveDateAddedMs,
+                                albumArtist = resolvedAlbumArtist,
+                                artists = tagArtists
                             )
                         )
                     }
@@ -215,40 +256,30 @@ class MediaStoreAudioRepository(
     }
 
     suspend fun loadAlbums(): List<Album> = withContext(Dispatchers.IO) {
-        val tracks = loadAllTracks()
-        tracks.groupBy { it.album to it.artist }.map { (key, albumTracks) ->
-            val firstTrack = albumTracks.first()
-            Album(
-                id = "${key.first}|${key.second}".hashCode().toString(),
-                title = key.first,
-                artist = key.second,
-                artworkUri = firstTrack.artworkUri,
-                trackCount = albumTracks.size,
-                year = albumTracks.mapNotNull { it.year }.minOrNull()
-            )
-        }.sortedBy { it.title.lowercase() }
+        buildAlbumsFromTracks(loadAllTracks(), artistSplitRepository?.snapshot?.value)
     }
 
     suspend fun loadArtists(): List<Artist> = withContext(Dispatchers.IO) {
-        val tracks = loadAllTracks()
-        tracks.groupBy { it.artist }.map { (artistName, artistTracks) ->
-            val albumCount = artistTracks.map { it.album }.distinct().size
-            Artist(
-                id = artistName.hashCode().toString(),
-                name = artistName,
-                trackCount = artistTracks.size,
-                albumCount = albumCount,
-                artworkUri = artistTracks.firstOrNull()?.artworkUri
-            )
-        }.sortedBy { it.name.lowercase() }
+        buildArtistsFromTracks(loadAllTracks(), artistSplitRepository?.snapshot?.value)
     }
 
     fun computeStats(tracks: List<Track>): ListeningStats {
         val totalSecs = tracks.sumOf { it.durationMs } / 1000
         val flacCount = tracks.count { it.format.equals("FLAC", ignoreCase = true) }
         val hiResCount = tracks.count { it.audioFormatInfo.isHiRes }
-        val topArtist = tracks.groupBy { it.artist }
-            .maxByOrNull { it.value.size }?.key
+        val splitSnap = artistSplitRepository?.snapshot?.value
+        val artistCounts = HashMap<String, Int>()
+        val artistDisplay = HashMap<String, String>()
+        for (t in tracks) {
+            val resolved = resolveArtistsForTrack(t, splitSnap)
+            for (name in resolved) {
+                val key = name.lowercase()
+                artistDisplay.putIfAbsent(key, name)
+                artistCounts[key] = (artistCounts[key] ?: 0) + 1
+            }
+        }
+        val topArtistKey = artistCounts.maxByOrNull { it.value }?.key
+        val topArtist = topArtistKey?.let { artistDisplay[it] }
 
         val topAlbum = tracks.groupBy { it.album }
             .maxByOrNull { it.value.size }?.key
@@ -280,5 +311,118 @@ class MediaStoreAudioRepository(
         mime.contains("m4a", ignoreCase = true) || mime.contains("mp4", ignoreCase = true) || filePath?.endsWith(".m4a", ignoreCase = true) == true -> "M4A"
         mime.contains("aac", ignoreCase = true) || filePath?.endsWith(".aac", ignoreCase = true) == true -> "AAC"
         else -> "MP3"
+    }
+
+    companion object {
+        private const val MILLIS_THRESHOLD = 100_000_000_000L
+
+        /**
+         * Resolves an effective `dateAdded` timestamp in epoch milliseconds.
+         * MediaStore `DATE_ADDED` reflects when Android indexed/copied the file (e.g., via Syncthing or USB),
+         * whereas `DATE_MODIFIED` / `File.lastModified()` preserves the original file `mtime`.
+         * Taking the earliest valid positive timestamp avoids copy-time skew while normalizing seconds to ms.
+         */
+        fun resolveEffectiveDateAddedMs(
+            dateAddedRaw: Long,
+            dateModifiedRaw: Long,
+            fileLastModifiedMs: Long
+        ): Long {
+            val candidates = listOfNotNull(
+                normalizeToMillis(dateAddedRaw),
+                normalizeToMillis(dateModifiedRaw),
+                fileLastModifiedMs.takeIf { it > 0L }
+            )
+            return candidates.minOrNull() ?: 0L
+        }
+
+        private fun normalizeToMillis(raw: Long): Long? {
+            if (raw <= 0L) return null
+            return if (raw < MILLIS_THRESHOLD) raw * 1000L else raw
+        }
+
+        fun resolveArtistsForTrack(
+            track: Track,
+            splitSnapshot: ArtistSplitSnapshot? = null
+        ): List<String> {
+            val override = splitSnapshot?.let { snap ->
+                snap.trackOverrides[track.id]?.takeIf { it.isNotEmpty() }
+                    ?: snap.artistStringOverrides[track.artist.trim().lowercase()]?.takeIf { it.isNotEmpty() }
+            }
+            val protected = splitSnapshot?.verifiedSingleArtists ?: emptySet()
+            return ArtistNameParser.resolveTrackArtists(
+                track = track,
+                extraProtectedArtists = protected,
+                manualOverride = override
+            )
+        }
+
+        fun resolveAlbumArtistName(
+            track: Track,
+            splitSnapshot: ArtistSplitSnapshot? = null
+        ): String {
+            val explicitAlbumArtist = track.albumArtist?.trim()?.takeIf {
+                it.isNotEmpty() && !it.equals("<unknown>", ignoreCase = true)
+            }
+            if (explicitAlbumArtist != null) return explicitAlbumArtist
+            return resolveArtistsForTrack(track, splitSnapshot).firstOrNull() ?: track.artist
+        }
+
+        fun buildAlbumsFromTracks(
+            tracks: List<Track>,
+            splitSnapshot: ArtistSplitSnapshot? = null
+        ): List<Album> {
+            return tracks.groupBy { it.album.lowercase() to resolveAlbumArtistName(it, splitSnapshot).lowercase() }
+                .values
+                .map { albumTracks ->
+                    val firstTrack = albumTracks.first()
+                    val displayArtist = resolveAlbumArtistName(firstTrack, splitSnapshot)
+                    Album(
+                        id = "${firstTrack.album}|$displayArtist".hashCode().toString(),
+                        title = firstTrack.album,
+                        artist = displayArtist,
+                        artworkUri = albumTracks.firstNotNullOfOrNull { it.artworkUri?.takeIf { u -> u.isNotBlank() } },
+                        trackCount = albumTracks.size,
+                        year = albumTracks.mapNotNull { it.year }.minOrNull()
+                    )
+                }
+                .sortedBy { it.title.lowercase() }
+        }
+
+        fun buildArtistsFromTracks(
+            tracks: List<Track>,
+            splitSnapshot: ArtistSplitSnapshot? = null
+        ): List<Artist> {
+            class ArtistAccumulator(
+                var displayName: String,
+                val trackIds: MutableSet<String> = linkedSetOf(),
+                val albumKeys: MutableSet<String> = linkedSetOf(),
+                var artworkUri: String? = null
+            )
+
+            val grouped = LinkedHashMap<String, ArtistAccumulator>()
+            for (track in tracks) {
+                val resolvedArtists = resolveArtistsForTrack(track, splitSnapshot)
+                for (artistName in resolvedArtists) {
+                    val key = artistName.trim().lowercase()
+                    if (key.isEmpty()) continue
+                    val acc = grouped.getOrPut(key) { ArtistAccumulator(displayName = artistName.trim()) }
+                    acc.trackIds.add(track.id)
+                    acc.albumKeys.add("${track.album.trim().lowercase()}|${resolveAlbumArtistName(track, splitSnapshot).lowercase()}")
+                    if (acc.artworkUri == null && !track.artworkUri.isNullOrBlank()) {
+                        acc.artworkUri = track.artworkUri
+                    }
+                }
+            }
+
+            return grouped.values.map { acc ->
+                Artist(
+                    id = acc.displayName.lowercase().hashCode().toString(),
+                    name = acc.displayName,
+                    trackCount = acc.trackIds.size,
+                    albumCount = acc.albumKeys.size,
+                    artworkUri = acc.artworkUri
+                )
+            }.sortedBy { it.name.lowercase() }
+        }
     }
 }
