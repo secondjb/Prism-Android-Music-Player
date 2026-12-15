@@ -237,26 +237,23 @@ data class LibraryUiState(
         }
     }
 
-    val activePlaylistTracks: List<Track>
-        get() {
-            val pl = activePlaylist ?: return emptyList()
-            val idSet = pl.trackIds.toSet()
-            return tracks.filter { idSet.contains(it.id) }
-        }
+    val activePlaylistTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val pl = activePlaylist ?: return@lazy emptyList()
+        val idSet = pl.trackIds.toSet()
+        tracks.filter { idSet.contains(it.id) }
+    }
 
-    val activeAlbumTracks: List<Track>
-        get() {
-            val alb = activeAlbum ?: return emptyList()
-            return tracks.filter { it.album.equals(alb.title, ignoreCase = true) && it.artist.equals(alb.artist, ignoreCase = true) }
-                .sortedWith(compareBy({ it.trackNumber ?: 0 }, { it.title.lowercase() }))
-        }
+    val activeAlbumTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val alb = activeAlbum ?: return@lazy emptyList()
+        tracks.filter { it.album.equals(alb.title, ignoreCase = true) && it.artist.equals(alb.artist, ignoreCase = true) }
+            .sortedWith(compareBy({ it.trackNumber ?: 0 }, { it.title.lowercase() }))
+    }
 
-    val activeArtistTracks: List<Track>
-        get() {
-            val art = activeArtist ?: return emptyList()
-            return tracks.filter { it.artist.equals(art.name, ignoreCase = true) }
-                .sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber ?: 0 }, { it.title.lowercase() }))
-        }
+    val activeArtistTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val art = activeArtist ?: return@lazy emptyList()
+        tracks.filter { it.artist.equals(art.name, ignoreCase = true) }
+            .sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber ?: 0 }, { it.title.lowercase() }))
+    }
 }
 
 class LibraryViewModel(
@@ -324,11 +321,11 @@ class LibraryViewModel(
         }
     }
 
-    fun loadLibrary() {
+    fun loadLibrary(forceRefresh: Boolean = false) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val (tracks, albums, artists) = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                Triple(repository.loadAllTracks(), repository.loadAlbums(), repository.loadArtists())
+                Triple(repository.loadAllTracks(forceRefresh = forceRefresh), repository.loadAlbums(), repository.loadArtists())
             }
             val nextState = _uiState.value.copy(
                 tracks = tracks,
@@ -496,6 +493,22 @@ class LibraryViewModel(
                 val track = _uiState.value.tracks.find { t -> t.id == trackId }
                 if (track != null) {
                     onTrackAddedToPlaylist?.invoke(track, playlistId)
+                }
+                onPlaylistsChanged?.invoke()
+            }
+        }
+    }
+
+    fun addTracksToPlaylist(playlistId: String, trackIds: List<String>) {
+        if (trackIds.isEmpty()) return
+        playlistRepository?.let {
+            viewModelScope.launch {
+                it.addTracksToPlaylist(playlistId, trackIds)
+                val trackMap = _uiState.value.tracks.associateBy { t -> t.id }
+                for (trackId in trackIds) {
+                    trackMap[trackId]?.let { track ->
+                        onTrackAddedToPlaylist?.invoke(track, playlistId)
+                    }
                 }
                 onPlaylistsChanged?.invoke()
             }

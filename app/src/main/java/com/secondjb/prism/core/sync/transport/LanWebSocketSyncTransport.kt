@@ -6,6 +6,7 @@ import com.secondjb.prism.core.sync.protocol.SyncFrame
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -38,8 +39,18 @@ class LanWebSocketSyncTransport(
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
     private val client = PrismHttpClient.webSocketClient
+    private val incomingChannel = Channel<SyncFrame>(Channel.UNLIMITED)
 
+    @Volatile
     private var activeWebSocket: WebSocket? = null
+
+    init {
+        scope.launch {
+            for (frame in incomingChannel) {
+                _incomingFrames.emit(frame)
+            }
+        }
+    }
 
     override suspend fun connect(endpoint: ConnectionEndpoint): Result<Unit> = runCatching {
         disconnect()
@@ -59,6 +70,7 @@ class LanWebSocketSyncTransport(
 
         activeWebSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== activeWebSocket) return
                 Log.i("PrismSync", "WebSocket opened successfully to $url (HTTP ${response.code})")
                 _connectionState.value = TransportConnectionState.Connected(
                     peerName = "Prism Desktop (${endpoint.host})",
@@ -75,23 +87,24 @@ class LanWebSocketSyncTransport(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== activeWebSocket) return
                 try {
                     val frame = json.decodeFromString<SyncFrame>(text)
                     Log.d("PrismSync", "Received sync frame: ${frame::class.simpleName}")
-                    scope.launch {
-                        _incomingFrames.emit(frame)
-                    }
+                    incomingChannel.trySend(frame)
                 } catch (e: Exception) {
                     Log.e("PrismSync", "Failed to deserialize frame: ${e.message}", e)
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== activeWebSocket) return
                 Log.w("PrismSync", "WebSocket closed ($code: $reason)")
                 _connectionState.value = TransportConnectionState.Disconnected
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== activeWebSocket) return
                 val msg = t.message ?: "Connection failed"
                 Log.e("PrismSync", "WebSocket failure connecting to $url: $msg (HTTP ${response?.code})", t)
                 _connectionState.value = TransportConnectionState.Error(msg)

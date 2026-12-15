@@ -4,12 +4,14 @@ import android.content.Context
 import com.secondjb.prism.domain.model.Playlist
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,31 +22,33 @@ import java.io.File
 class PlaylistRepository(
     context: Context? = null,
     baseDir: File? = null,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO)
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 ) {
     private val mutex = Mutex()
-    private val playlistFile = File(baseDir ?: context?.filesDir ?: File("."), "prism_playlists.json")
+    private val playlistFile = File(baseDir ?: context?.applicationContext?.filesDir ?: File("."), "prism_playlists.json")
+    private var hasLoadedFromDisk = false
 
-    private val _playlists = MutableStateFlow<List<Playlist>>(emptyList())
+    private val _playlists = MutableStateFlow(listOf(defaultFavoritesPlaylist()))
     val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
 
     private val _likedTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val likedTrackIds: StateFlow<Set<String>> = _likedTrackIds.asStateFlow()
 
     init {
-        loadFromDiskSync()
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                mutex.withLock {
+                    ensureLoadedFromDiskLocked()
+                }
+            }
+        }
     }
 
-    private fun loadFromDiskSync() {
+    private fun ensureLoadedFromDiskLocked() {
+        if (hasLoadedFromDisk) return
+        hasLoadedFromDisk = true
         if (!playlistFile.exists()) {
-            val initial = listOf(
-                Playlist(
-                    id = FAVORITES_ID,
-                    name = "Favorites",
-                    description = "Your liked songs",
-                    isPinned = true
-                )
-            )
+            val initial = listOf(defaultFavoritesPlaylist())
             _playlists.value = initial
             persistToDisk(initial)
             return
@@ -87,13 +91,13 @@ class PlaylistRepository(
             // Ensure Favorites playlist always exists
             val fav = list.find { it.id == FAVORITES_ID }
             if (fav == null) {
-                list.add(0, Playlist(id = FAVORITES_ID, name = "Favorites", description = "Your liked songs", isPinned = true))
+                list.add(0, defaultFavoritesPlaylist())
             }
 
             _playlists.value = list
             _likedTrackIds.value = list.find { it.id == FAVORITES_ID }?.trackIds?.toSet() ?: emptySet()
         } catch (_: Exception) {
-            val fallback = listOf(Playlist(id = FAVORITES_ID, name = "Favorites", description = "Your liked songs", isPinned = true))
+            val fallback = listOf(defaultFavoritesPlaylist())
             _playlists.value = fallback
         }
     }
@@ -116,124 +120,186 @@ class PlaylistRepository(
                 array.put(obj)
             }
             root.put("playlists", array)
-            playlistFile.writeText(root.toString(), Charsets.UTF_8)
+            val jsonStr = root.toString()
+            val parent = playlistFile.parentFile
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs()
+            }
+            val tmpFile = File(parent, "${playlistFile.name}.tmp")
+            tmpFile.writeText(jsonStr, Charsets.UTF_8)
+            if (!tmpFile.renameTo(playlistFile)) {
+                playlistFile.writeText(jsonStr, Charsets.UTF_8)
+                tmpFile.delete()
+            }
         } catch (_: Exception) {}
     }
 
-    suspend fun createPlaylist(name: String, description: String? = null): Playlist = mutex.withLock {
-        val newPl = Playlist(
-            id = "pl_${System.currentTimeMillis()}",
-            name = name.trim(),
-            description = description?.trim(),
-            trackIds = emptyList(),
-            createdAt = System.currentTimeMillis()
-        )
-        val updated = _playlists.value + newPl
-        _playlists.value = updated
-        persistToDisk(updated)
-        newPl
+    suspend fun createPlaylist(name: String, description: String? = null): Playlist = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val newPl = Playlist(
+                id = "pl_${System.currentTimeMillis()}",
+                name = name.trim(),
+                description = description?.trim(),
+                trackIds = emptyList(),
+                createdAt = System.currentTimeMillis()
+            )
+            val updated = _playlists.value + newPl
+            _playlists.value = updated
+            persistToDisk(updated)
+            newPl
+        }
     }
 
-    suspend fun deletePlaylist(playlistId: String) = mutex.withLock {
-        if (playlistId == FAVORITES_ID) return@withLock
-        val updated = _playlists.value.filter { it.id != playlistId }
-        _playlists.value = updated
-        persistToDisk(updated)
+    suspend fun deletePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            if (playlistId == FAVORITES_ID) return@withLock
+            val updated = _playlists.value.filter { it.id != playlistId }
+            _playlists.value = updated
+            persistToDisk(updated)
+        }
     }
 
-    suspend fun addTrackToPlaylist(playlistId: String, trackId: String) = mutex.withLock {
-        val updated = _playlists.value.map { pl ->
-            if (pl.id == playlistId) {
-                if (pl.trackIds.contains(trackId)) pl
-                else pl.copy(trackIds = pl.trackIds + trackId)
-            } else pl
+    suspend fun addTrackToPlaylist(playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val updated = _playlists.value.map { pl ->
+                if (pl.id == playlistId) {
+                    if (pl.trackIds.contains(trackId)) pl
+                    else pl.copy(trackIds = pl.trackIds + trackId)
+                } else pl
+            }
+            _playlists.value = updated
+            if (playlistId == FAVORITES_ID) {
+                _likedTrackIds.value = _likedTrackIds.value + trackId
+            }
+            persistToDisk(updated)
         }
-        _playlists.value = updated
-        if (playlistId == FAVORITES_ID) {
-            _likedTrackIds.value = _likedTrackIds.value + trackId
-        }
-        persistToDisk(updated)
     }
 
-    suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) = mutex.withLock {
-        val updated = _playlists.value.map { pl ->
-            if (pl.id == playlistId) {
-                pl.copy(trackIds = pl.trackIds.filter { it != trackId })
-            } else pl
+    suspend fun addTracksToPlaylist(playlistId: String, trackIds: List<String>) = withContext(Dispatchers.IO) {
+        if (trackIds.isEmpty()) return@withContext
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val existingSet = _playlists.value.find { it.id == playlistId }?.trackIds?.toHashSet() ?: return@withLock
+            val newIds = trackIds.filter { existingSet.add(it) }
+            if (newIds.isEmpty()) return@withLock
+
+            val updated = _playlists.value.map { pl ->
+                if (pl.id == playlistId) {
+                    pl.copy(trackIds = pl.trackIds + newIds)
+                } else pl
+            }
+            _playlists.value = updated
+            if (playlistId == FAVORITES_ID) {
+                _likedTrackIds.value = _likedTrackIds.value + newIds
+            }
+            persistToDisk(updated)
         }
-        _playlists.value = updated
-        if (playlistId == FAVORITES_ID) {
-            _likedTrackIds.value = _likedTrackIds.value - trackId
-        }
-        persistToDisk(updated)
     }
 
-    suspend fun toggleLikeTrack(trackId: String): Boolean = mutex.withLock {
-        val currentLiked = _likedTrackIds.value
-        val isLiked = currentLiked.contains(trackId)
-        val newSet = if (isLiked) currentLiked - trackId else currentLiked + trackId
-        _likedTrackIds.value = newSet
-
-        val updated = _playlists.value.map { pl ->
-            if (pl.id == FAVORITES_ID) {
-                pl.copy(trackIds = newSet.toList())
-            } else pl
+    suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val updated = _playlists.value.map { pl ->
+                if (pl.id == playlistId) {
+                    pl.copy(trackIds = pl.trackIds.filter { it != trackId })
+                } else pl
+            }
+            _playlists.value = updated
+            if (playlistId == FAVORITES_ID) {
+                _likedTrackIds.value = _likedTrackIds.value - trackId
+            }
+            persistToDisk(updated)
         }
-        _playlists.value = updated
-        persistToDisk(updated)
-        !isLiked
     }
 
-    suspend fun togglePinPlaylist(playlistId: String) = mutex.withLock {
-        val updated = _playlists.value.map { pl ->
-            if (pl.id == playlistId) pl.copy(isPinned = !pl.isPinned) else pl
+    suspend fun toggleLikeTrack(trackId: String): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val currentLiked = _likedTrackIds.value
+            val isLiked = currentLiked.contains(trackId)
+            val newSet = if (isLiked) currentLiked - trackId else currentLiked + trackId
+            _likedTrackIds.value = newSet
+
+            val updated = _playlists.value.map { pl ->
+                if (pl.id == FAVORITES_ID) {
+                    pl.copy(trackIds = newSet.toList())
+                } else pl
+            }
+            _playlists.value = updated
+            persistToDisk(updated)
+            !isLiked
         }
-        _playlists.value = updated
-        persistToDisk(updated)
     }
 
-    suspend fun updatePlaylistCover(playlistId: String, coverUri: String?) = mutex.withLock {
-        val current = _playlists.value.toMutableList()
-        val index = current.indexOfFirst { it.id == playlistId }
-        if (index >= 0) {
-            val updated = current[index].copy(customCoverUri = coverUri)
-            current[index] = updated
+    suspend fun togglePinPlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val updated = _playlists.value.map { pl ->
+                if (pl.id == playlistId) pl.copy(isPinned = !pl.isPinned) else pl
+            }
+            _playlists.value = updated
+            persistToDisk(updated)
+        }
+    }
+
+    suspend fun updatePlaylistCover(playlistId: String, coverUri: String?) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val current = _playlists.value.toMutableList()
+            val index = current.indexOfFirst { it.id == playlistId }
+            if (index >= 0) {
+                val updated = current[index].copy(customCoverUri = coverUri)
+                current[index] = updated
+                _playlists.value = current
+                persistToDisk(current)
+            }
+        }
+    }
+
+    suspend fun syncIncomingPlaylists(incomingPlaylists: List<Playlist>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val current = _playlists.value.toMutableList()
+            for (incoming in incomingPlaylists) {
+                val existingIndex = current.indexOfFirst {
+                    it.id == incoming.id || it.name.equals(incoming.name, ignoreCase = true)
+                }
+                if (existingIndex >= 0) {
+                    val existing = current[existingIndex]
+                    val mergedTrackIds = if (incoming.trackIds.isNotEmpty()) {
+                        (existing.trackIds + incoming.trackIds).distinct()
+                    } else {
+                        existing.trackIds
+                    }
+                    val effectiveCover = incoming.customCoverUri?.takeIf { it.isNotBlank() } ?: existing.customCoverUri
+                    current[existingIndex] = existing.copy(
+                        name = incoming.name.ifBlank { existing.name },
+                        description = incoming.description?.ifBlank { existing.description } ?: existing.description,
+                        trackIds = mergedTrackIds,
+                        isPinned = incoming.isPinned,
+                        customCoverUri = effectiveCover
+                    )
+                } else {
+                    current.add(incoming)
+                }
+            }
             _playlists.value = current
+            _likedTrackIds.value = current.find { it.id == FAVORITES_ID }?.trackIds?.toSet() ?: emptySet()
             persistToDisk(current)
         }
     }
 
-    suspend fun syncIncomingPlaylists(incomingPlaylists: List<Playlist>) = mutex.withLock {
-        val current = _playlists.value.toMutableList()
-        for (incoming in incomingPlaylists) {
-            val existingIndex = current.indexOfFirst {
-                it.id == incoming.id || it.name.equals(incoming.name, ignoreCase = true)
-            }
-            if (existingIndex >= 0) {
-                val existing = current[existingIndex]
-                val mergedTrackIds = if (incoming.trackIds.isNotEmpty()) {
-                    (existing.trackIds + incoming.trackIds).distinct()
-                } else {
-                    existing.trackIds
-                }
-                val effectiveCover = incoming.customCoverUri?.takeIf { it.isNotBlank() } ?: existing.customCoverUri
-                current[existingIndex] = existing.copy(
-                    name = incoming.name.ifBlank { existing.name },
-                    description = incoming.description?.ifBlank { existing.description } ?: existing.description,
-                    trackIds = mergedTrackIds,
-                    isPinned = incoming.isPinned,
-                    customCoverUri = effectiveCover
-                )
-            } else {
-                current.add(incoming)
-            }
-        }
-        _playlists.value = current
-        _likedTrackIds.value = current.find { it.id == FAVORITES_ID }?.trackIds?.toSet() ?: emptySet()
-        persistToDisk(current)
-    }
-
     companion object {
         const val FAVORITES_ID = "favorites"
+
+        private fun defaultFavoritesPlaylist() = Playlist(
+            id = FAVORITES_ID,
+            name = "Favorites",
+            description = "Your liked songs",
+            isPinned = true
+        )
     }
 }

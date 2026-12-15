@@ -27,9 +27,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -119,6 +121,43 @@ private fun formatTime(ms: Long): String {
     val mins = totalSecs / 60
     val secs = totalSecs % 60
     return "%d:%02d".format(mins, secs)
+}
+
+private fun smootherstep(t: Float): Float {
+    val c = t.coerceIn(0f, 1f)
+    return c * c * c * (c * (c * 6f - 15f) + 10f)
+}
+
+private fun populateWaveContour(
+    contour: Path,
+    thumbX: Float,
+    topBaselineY: Float,
+    transitionLengthPx: Float,
+    waveSampleStepPx: Float,
+    wavelength: Float,
+    amplitude: Float,
+    phase: Float,
+) {
+    contour.reset()
+    contour.moveTo(0f, topBaselineY)
+
+    var x = 0f
+    val effectiveTransition = minOf(transitionLengthPx, thumbX * 0.48f)
+    val invTransition = if (effectiveTransition > 0f) 1f / effectiveTransition else 0f
+    val invWavelength2Pi = (2 * PI / wavelength).toFloat()
+    while (x < thumbX) {
+        val startEnv = if (invTransition > 0f) smootherstep(x * invTransition) else 1f
+        val endEnv = if (invTransition > 0f) smootherstep((thumbX - x) * invTransition) else 1f
+        val envelope = startEnv * endEnv
+
+        val angle = x * invWavelength2Pi - phase
+        val waveHeight = (0.5f + 0.5f * sin(angle)) * amplitude * envelope
+        val y = topBaselineY - waveHeight
+
+        contour.lineTo(x, y)
+        x += waveSampleStepPx
+    }
+    contour.lineTo(thumbX, topBaselineY)
 }
 
 /**
@@ -234,27 +273,27 @@ fun WavySeekBar(
     val thumbColor = remember(effectivePrimary) { effectivePrimary.shiftTonal(lightnessDelta = -0.06f, saturationScale = 1.15f) }
 
     val wavesActive = isPlaying && !dragging
-    val (currPhase1, currPhase2, currPhase3) = if (wavesActive) {
+    val (phase1State, phase2State, phase3State) = if (wavesActive) {
         val infiniteTransition = rememberInfiniteTransition(label = "MaterialGlassWaveAnimation")
-        val phase1 by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2 * PI).toFloat(),
+        val p1 = infiniteTransition.animateFloat(
+            initialValue = 2.2f,
+            targetValue = 2.2f + (2 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 2400, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "Phase1",
         )
-        val phase2 by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2 * PI).toFloat(),
+        val p2 = infiniteTransition.animateFloat(
+            initialValue = 1.2f,
+            targetValue = 1.2f + (2 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 1800, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "Phase2",
         )
-        val phase3 by infiniteTransition.animateFloat(
+        val p3 = infiniteTransition.animateFloat(
             initialValue = 0f,
             targetValue = (2 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
@@ -263,9 +302,13 @@ fun WavySeekBar(
             ),
             label = "Phase3",
         )
-        Triple(phase1 + 2.2f, phase2 + 1.2f, phase3)
+        Triple(p1, p2, p3)
     } else {
-        Triple(2.2f, 1.2f, 0f)
+        Triple(
+            rememberUpdatedState(2.2f),
+            rememberUpdatedState(1.2f),
+            rememberUpdatedState(0f)
+        )
     }
 
     val density = LocalDensity.current
@@ -274,17 +317,17 @@ fun WavySeekBar(
     val baseAmp3Px = with(density) { 7.5.dp.toPx() }
     val draggingAmpPx = with(density) { 1.2.dp.toPx() }
 
-    val amp1 by animateFloatAsState(
+    val amp1State: State<Float> = animateFloatAsState(
         targetValue = if (dragging || !isPlaying) draggingAmpPx else baseAmp1Px,
         animationSpec = tween(durationMillis = 180),
         label = "Amp1",
     )
-    val amp2 by animateFloatAsState(
+    val amp2State: State<Float> = animateFloatAsState(
         targetValue = if (dragging || !isPlaying) draggingAmpPx else baseAmp2Px,
         animationSpec = tween(durationMillis = 180),
         label = "Amp2",
     )
-    val amp3 by animateFloatAsState(
+    val amp3State: State<Float> = animateFloatAsState(
         targetValue = if (dragging || !isPlaying) draggingAmpPx else baseAmp3Px,
         animationSpec = tween(durationMillis = 180),
         label = "Amp3",
@@ -296,16 +339,48 @@ fun WavySeekBar(
 
     val baseTrackThicknessPx = with(density) { 4.5.dp.toPx() }
     val thumbRadiusPx = with(density) { 7.5.dp.toPx() }
+    val thumbGlowRadiusPx = with(density) { 10.5.dp.toPx() }
+    val centerYOffsetPx = with(density) { 7.dp.toPx() }
     val transitionLengthPx = with(density) { 44.dp.toPx() }
     val waveSampleStepPx = with(density) { 1.5.dp.toPx() }
 
-    val pathFilled1 = remember { Path() }
     val pathContour1 = remember { Path() }
-    val pathFilled2 = remember { Path() }
     val pathContour2 = remember { Path() }
-    val pathFilled3 = remember { Path() }
     val pathContour3 = remember { Path() }
     val clipPathBounds = remember { Path() }
+
+    val stroke1 = remember(density) {
+        Stroke(width = with(density) { 1.0.dp.toPx() }, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
+    val stroke2 = remember(density) {
+        Stroke(width = with(density) { 1.2.dp.toPx() }, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
+    val stroke3 = remember(density) {
+        Stroke(width = with(density) { 1.6.dp.toPx() }, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
+
+    val layer1Colors = remember(layer1Light, layer1Dark, isTranslucent) {
+        listOf(
+            layer1Light.copy(alpha = if (isTranslucent) 0.42f else 0.38f),
+            layer1Dark.copy(alpha = if (isTranslucent) 0.32f else 0.28f),
+        )
+    }
+    val layer2Colors = remember(layer2Dark, layer2Light, isTranslucent) {
+        listOf(
+            layer2Dark.copy(alpha = if (isTranslucent) 0.72f else 0.66f),
+            layer2Light.copy(alpha = if (isTranslucent) 0.62f else 0.56f),
+        )
+    }
+    val layer3Colors = remember(layer3Light, layer3Dark, isTranslucent) {
+        listOf(
+            layer3Light.copy(alpha = if (isTranslucent) 0.98f else 0.95f),
+            layer3Dark.copy(alpha = if (isTranslucent) 0.92f else 0.88f),
+        )
+    }
+    val baselineColors = remember(layer3Light, layer3Dark) {
+        listOf(layer3Light, layer3Dark)
+    }
+    val thumbGlowColor = remember(thumbColor) { thumbColor.copy(alpha = 0.28f) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -317,10 +392,9 @@ fun WavySeekBar(
                 Canvas(modifier = Modifier.matchParentSize()) {
                     val width = size.width
                     val height = size.height
-                    val centerY = height / 2f + 7.dp.toPx()
+                    val centerY = height / 2f + centerYOffsetPx
                     val thumbX = (shownFraction * width).coerceIn(0f, width)
                     val halfThickness = baseTrackThicknessPx / 2f
-                    val bottomY = centerY + halfThickness
                     val topBaselineY = centerY - halfThickness
 
                     // 1. Inactive background track
@@ -351,51 +425,18 @@ fun WavySeekBar(
                         )
 
                         clipPath(clipPathBounds) {
-                            fun smootherstep(t: Float): Float {
-                                val c = t.coerceIn(0f, 1f)
-                                return c * c * c * (c * (c * 6f - 15f) + 10f)
-                            }
-
-                            fun populateWave(
-                                filled: Path,
-                                contour: Path,
-                                wavelength: Float,
-                                amplitude: Float,
-                                phase: Float,
-                            ) {
-                                filled.reset()
-                                contour.reset()
-                                filled.moveTo(0f, bottomY)
-                                filled.lineTo(0f, topBaselineY)
-                                contour.moveTo(0f, topBaselineY)
-
-                                var x = 0f
-                                val effectiveTransition = minOf(transitionLengthPx, thumbX * 0.48f)
-                                val invTransition = if (effectiveTransition > 0f) 1f / effectiveTransition else 0f
-                                val invWavelength2Pi = (2 * PI / wavelength).toFloat()
-                                while (x < thumbX) {
-                                    val startEnv = if (invTransition > 0f) smootherstep(x * invTransition) else 1f
-                                    val endEnv = if (invTransition > 0f) smootherstep((thumbX - x) * invTransition) else 1f
-                                    val envelope = startEnv * endEnv
-
-                                    val angle = x * invWavelength2Pi - phase
-                                    val waveHeight = (0.5f + 0.5f * sin(angle)) * amplitude * envelope
-                                    val y = topBaselineY - waveHeight
-
-                                    filled.lineTo(x, y)
-                                    contour.lineTo(x, y)
-                                    x += waveSampleStepPx
-                                }
-                                val endY = topBaselineY
-                                filled.lineTo(thumbX, endY)
-                                contour.lineTo(thumbX, endY)
-                                filled.lineTo(thumbX, bottomY)
-                                filled.close()
-                            }
-
-                            populateWave(pathFilled1, pathContour1, waveLength1Px, amp1, currPhase1)
-                            populateWave(pathFilled2, pathContour2, waveLength2Px, amp2, currPhase2)
-                            populateWave(pathFilled3, pathContour3, waveLength3Px, amp3, currPhase3)
+                            populateWaveContour(
+                                pathContour1, thumbX, topBaselineY, transitionLengthPx, waveSampleStepPx,
+                                waveLength1Px, amp1State.value, phase1State.value
+                            )
+                            populateWaveContour(
+                                pathContour2, thumbX, topBaselineY, transitionLengthPx, waveSampleStepPx,
+                                waveLength2Px, amp2State.value, phase2State.value
+                            )
+                            populateWaveContour(
+                                pathContour3, thumbX, topBaselineY, transitionLengthPx, waveSampleStepPx,
+                                waveLength3Px, amp3State.value, phase3State.value
+                            )
 
                             val activeWidth = thumbX.coerceAtLeast(1f)
 
@@ -403,48 +444,39 @@ fun WavySeekBar(
                             drawPath(
                                 path = pathContour1,
                                 brush = Brush.horizontalGradient(
-                                    colors = listOf(
-                                        layer1Light.copy(alpha = if (isTranslucent) 0.42f else 0.38f),
-                                        layer1Dark.copy(alpha = if (isTranslucent) 0.32f else 0.28f),
-                                    ),
+                                    colors = layer1Colors,
                                     startX = 0f,
                                     endX = activeWidth,
                                 ),
-                                style = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                                style = stroke1,
                             )
 
                             // Layer 2
                             drawPath(
                                 path = pathContour2,
                                 brush = Brush.horizontalGradient(
-                                    colors = listOf(
-                                        layer2Dark.copy(alpha = if (isTranslucent) 0.72f else 0.66f),
-                                        layer2Light.copy(alpha = if (isTranslucent) 0.62f else 0.56f),
-                                    ),
+                                    colors = layer2Colors,
                                     startX = 0f,
                                     endX = activeWidth,
                                 ),
-                                style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                                style = stroke2,
                             )
 
                             // Layer 3
                             drawPath(
                                 path = pathContour3,
                                 brush = Brush.horizontalGradient(
-                                    colors = listOf(
-                                        layer3Light.copy(alpha = if (isTranslucent) 0.98f else 0.95f),
-                                        layer3Dark.copy(alpha = if (isTranslucent) 0.92f else 0.88f),
-                                    ),
+                                    colors = layer3Colors,
                                     startX = 0f,
                                     endX = activeWidth,
                                 ),
-                                style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                                style = stroke3,
                             )
 
                             // Crisp Baseline Bar
                             drawLine(
                                 brush = Brush.horizontalGradient(
-                                    colors = listOf(layer3Light, layer3Dark),
+                                    colors = baselineColors,
                                     startX = 0f,
                                     endX = activeWidth,
                                 ),
@@ -459,8 +491,8 @@ fun WavySeekBar(
                     // Thumb Indicator
                     if (boundedDurationMs > 0) {
                         drawCircle(
-                            color = thumbColor.copy(alpha = 0.28f),
-                            radius = thumbRadiusPx + 3.dp.toPx(),
+                            color = thumbGlowColor,
+                            radius = thumbGlowRadiusPx,
                             center = Offset(thumbX, centerY),
                         )
                         drawCircle(

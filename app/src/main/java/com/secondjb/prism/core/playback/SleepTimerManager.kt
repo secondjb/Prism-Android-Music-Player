@@ -6,6 +6,8 @@ import com.secondjb.prism.domain.playback.PlaybackController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,13 +35,17 @@ data class SleepTimerState(
 
 class SleepTimerManager(
     private val playbackController: PlaybackController,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main + Job())
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 ) {
     private val _timerState = MutableStateFlow(SleepTimerState())
     val timerState: StateFlow<SleepTimerState> = _timerState.asStateFlow()
 
     private var countdownJob: Job? = null
+    private var cutoffJob: Job? = null
+    private var scheduledCutoffTrackKey: String? = null
+    private var scheduledCutoffTargetMs: Long = 0L
     private var lastObservedTrackKey: String? = null
+    private var lastObservedState: PlaybackState? = null
 
     var isDrivenExternally: Boolean = false
 
@@ -61,31 +67,85 @@ class SleepTimerManager(
     private fun getTrackKey(track: Track?): String? {
         if (track == null) return null
         var title = track.title.trim().lowercase()
-        title = title.replace(Regex("""^\d{1,3}[\s.\-_]+"""), "")
+        title = title.replace(TRACK_PREFIX_REGEX, "")
         if (title.isNotEmpty()) {
             return title
         }
         val uriFilename = (track.filePath ?: track.uri).substringAfterLast('/').substringAfterLast('\\').trim().lowercase()
-        val cleanFilename = uriFilename.replace(Regex("""^\d{1,3}[\s.\-_]+"""), "")
+        val cleanFilename = uriFilename.replace(TRACK_PREFIX_REGEX, "")
         if (cleanFilename.isNotEmpty()) {
             return cleanFilename
         }
         return track.id
     }
 
+    private fun isOnLastTrackForTimer(state: PlaybackState, timer: SleepTimerState): Boolean {
+        if (!timer.isActive) return false
+        if (timer.waitingForLastSongToFinish) return true
+        if (timer.mode == SleepTimerMode.TRACKS && timer.remainingTracks <= 1) return true
+        if (timer.mode == SleepTimerMode.END_OF_QUEUE) {
+            val localEngine = playbackController as? LocalPlaybackEngine
+            val hasCustomQueue = (localEngine?.customQueueIds?.isNotEmpty() == true) || state.userQueue.isNotEmpty()
+            val customQueueRemaining = if (hasCustomQueue) {
+                state.userQueue.size + 1
+            } else {
+                (state.queue.size - state.queueIndex).coerceAtLeast(1)
+            }
+            if (customQueueRemaining <= 1) return true
+        }
+        return false
+    }
+
+    private fun scheduleCutoffTimerIfNeeded(
+        state: PlaybackState,
+        trackKey: String?,
+        timer: SleepTimerState
+    ) {
+        if (!timer.isActive || !state.isPlaying || !isOnLastTrackForTimer(state, timer) || state.durationMs <= 0L || trackKey == null) {
+            cutoffJob?.cancel()
+            cutoffJob = null
+            scheduledCutoffTrackKey = null
+            scheduledCutoffTargetMs = 0L
+            return
+        }
+
+        val remainingToCutoffMs = (state.durationMs - 1200L - state.positionMs).coerceAtLeast(0L)
+        if (remainingToCutoffMs == 0L) {
+            stopPlayback()
+            return
+        }
+
+        val nowMs = System.nanoTime() / 1_000_000L
+        val targetMs = nowMs + remainingToCutoffMs
+        if (cutoffJob?.isActive == true &&
+            scheduledCutoffTrackKey == trackKey &&
+            kotlin.math.abs(targetMs - scheduledCutoffTargetMs) <= 800L
+        ) {
+            return
+        }
+
+        cutoffJob?.cancel()
+        scheduledCutoffTrackKey = trackKey
+        scheduledCutoffTargetMs = targetMs
+        cutoffJob = scope.launch {
+            delay(remainingToCutoffMs)
+            if (isActive && _timerState.value.isActive) {
+                stopPlayback()
+            }
+        }
+    }
+
     fun handlePlaybackStateUpdate(state: PlaybackState) {
+        lastObservedState = state
         val currentTrack = state.currentTrack ?: return
         val currentTrackKey = getTrackKey(currentTrack) ?: return
 
         val current = _timerState.value
-        if (current.isActive) {
-            // If waiting for last song to finish or about to expire on track count:
-            if (current.waitingForLastSongToFinish || (current.mode == SleepTimerMode.TRACKS && current.remainingTracks <= 1)) {
-                // If song is within 1200ms of finishing, stop playback before transition leaks audio
-                if (state.durationMs > 0 && state.positionMs >= (state.durationMs - 1200L).coerceAtLeast(0L)) {
-                    stopPlayback()
-                    return
-                }
+        if (current.isActive && isOnLastTrackForTimer(state, current)) {
+            // If song is within 1200ms of finishing, stop playback before transition leaks audio
+            if (state.durationMs > 0 && state.positionMs >= (state.durationMs - 1200L).coerceAtLeast(0L)) {
+                stopPlayback()
+                return
             }
         }
 
@@ -94,6 +154,7 @@ class SleepTimerManager(
             onTrackFinished()
         }
         lastObservedTrackKey = currentTrackKey
+        scheduleCutoffTimerIfNeeded(state, currentTrackKey, _timerState.value)
     }
 
     fun startTimerByMinutes(
@@ -130,6 +191,8 @@ class SleepTimerManager(
             val current = _timerState.value
             if (current.finishLastSong) {
                 _timerState.update { it.copy(waitingForLastSongToFinish = true) }
+                val state = lastObservedState ?: playbackController.playbackState.value
+                scheduleCutoffTimerIfNeeded(state, getTrackKey(state.currentTrack), _timerState.value)
             } else {
                 stopPlayback()
             }
@@ -144,7 +207,8 @@ class SleepTimerManager(
         cancelTimer()
 
         // Snapshot current track key so we only count down when a track actually finishes
-        val currentTrack = playbackController.playbackState.value.currentTrack
+        val currentState = lastObservedState ?: playbackController.playbackState.value
+        val currentTrack = currentState.currentTrack
         lastObservedTrackKey = getTrackKey(currentTrack)
 
         _timerState.value = SleepTimerState(
@@ -155,11 +219,16 @@ class SleepTimerManager(
             playToEndOfQueue = playToEndOfQueue
         )
         onStartSleepTimerCallback?.invoke(SleepTimerMode.TRACKS, tracksCount.toLong())
+        scheduleCutoffTimerIfNeeded(currentState, lastObservedTrackKey, _timerState.value)
     }
 
     fun cancelTimer() {
         countdownJob?.cancel()
         countdownJob = null
+        cutoffJob?.cancel()
+        cutoffJob = null
+        scheduledCutoffTrackKey = null
+        scheduledCutoffTargetMs = 0L
         lastObservedTrackKey = null
         _timerState.value = SleepTimerState()
         onCancelSleepTimerCallback?.invoke()
@@ -207,6 +276,18 @@ class SleepTimerManager(
         cancelTimer()
         playbackController.pause()
         onStopPlaybackCallback?.invoke()
+    }
+
+    fun release() {
+        countdownJob?.cancel()
+        countdownJob = null
+        cutoffJob?.cancel()
+        cutoffJob = null
+        scope.cancel()
+    }
+
+    companion object {
+        private val TRACK_PREFIX_REGEX = Regex("""^\d{1,3}[\s.\-_]+""")
     }
 }
 

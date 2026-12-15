@@ -105,12 +105,13 @@ class MainActivity : ComponentActivity() {
 
 		setContent {
 			val context = LocalContext.current
-			val preferencesRepository = remember { PrismPreferencesRepository(context) }
-			val repository = remember { MediaStoreAudioRepository(context, preferencesRepository) }
-			val playlistRepository = remember { PlaylistRepository(context) }
-			val statsRepository = remember { com.secondjb.prism.core.stats.ListeningStatsRepository(context) }
-			val playbackEngine = remember { LocalPlaybackEngine(context, statsRepository, preferencesRepository) }
-			val audioOutputHelper = remember { com.secondjb.prism.core.util.AudioOutputDeviceHelper(context) }
+			val appContext = context.applicationContext
+			val preferencesRepository = remember { PrismPreferencesRepository(appContext) }
+			val repository = remember { MediaStoreAudioRepository(appContext, preferencesRepository) }
+			val playlistRepository = remember { PlaylistRepository(appContext) }
+			val statsRepository = remember { com.secondjb.prism.core.stats.ListeningStatsRepository(appContext) }
+			val playbackEngine = remember { LocalPlaybackEngine(appContext, statsRepository, preferencesRepository) }
+			val audioOutputHelper = remember { com.secondjb.prism.core.util.AudioOutputDeviceHelper(appContext) }
 			val isBluetoothConnected by audioOutputHelper.isBluetoothConnected.collectAsState()
 			val bluetoothDeviceName by audioOutputHelper.bluetoothDeviceName.collectAsState()
 			val sleepTimerManager = remember {
@@ -119,7 +120,7 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 			val sleepTimerState by sleepTimerManager.timerState.collectAsState()
-			val discoveryManager = remember { NsdDiscoveryManager(context) }
+			val discoveryManager = remember { NsdDiscoveryManager(appContext) }
 			val syncViewModel = remember {
 				SyncViewModel(
 					discoveryManager = discoveryManager,
@@ -127,13 +128,13 @@ class MainActivity : ComponentActivity() {
 					preferencesRepository = preferencesRepository,
 					statsRepository = statsRepository,
 					playlistRepository = playlistRepository,
-					cacheDir = context.cacheDir,
-					context = context
+					cacheDir = appContext.cacheDir,
+					context = appContext
 				)
 			}
 
 			val mainViewModel = remember { MainViewModel(repository, statsRepository) }
-			val artistImageRepository = remember { com.secondjb.prism.core.data.ArtistImageRepository(context, preferencesRepository) }
+			val artistImageRepository = remember { com.secondjb.prism.core.data.ArtistImageRepository(appContext, preferencesRepository) }
 			val libraryViewModel = remember {
 				val initialStartupScreen = preferencesRepository.preferences.value.defaultStartupScreen
 				val initialChip = when (initialStartupScreen) {
@@ -165,28 +166,22 @@ class MainActivity : ComponentActivity() {
 					val isDesktopOut = syncViewModel.isDesktopOutputEnabled.value
 					val isLocalOut = syncViewModel.isLocalOutputEnabled.value
 					val desktopIsAuthority = isDesktopConnectedNow && isDesktopOut
+					val phoneIsMoreRecent = localState.isPlaying || (localState.lastActionTimestampMs > remoteState.lastActionTimestampMs && localState.currentTrack != null)
 
-					if (desktopIsAuthority && remoteState.currentTrack != null) {
-						lifecycleScope.launch(Dispatchers.Main) {
+					if ((desktopIsAuthority || !phoneIsMoreRecent) && remoteState.currentTrack != null) {
+						lifecycleScope.launch(Dispatchers.Default) {
 							val localMatch = syncViewModel.findLocalMatch(remoteState.currentTrack) ?: remoteState.currentTrack
-							val matchedQueue = remoteState.queue.map { syncViewModel.findLocalMatch(it) ?: it }
-							val matchedUserQueue = remoteState.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
-							playbackEngine.syncFromRemoteQueue(
-								currentTrack = localMatch,
-								queue = matchedQueue,
-								userQueue = matchedUserQueue,
-								positionMs = remoteState.positionMs,
-								isPlaying = remoteState.isPlaying,
-								loadToPlayer = isLocalOut
-							)
-						}
-					} else {
-						val phoneIsMoreRecent = localState.isPlaying || (localState.lastActionTimestampMs > remoteState.lastActionTimestampMs && localState.currentTrack != null)
-						if (!phoneIsMoreRecent && remoteState.currentTrack != null) {
-							lifecycleScope.launch(Dispatchers.Main) {
-								val localMatch = syncViewModel.findLocalMatch(remoteState.currentTrack) ?: remoteState.currentTrack
-								val matchedQueue = remoteState.queue.map { syncViewModel.findLocalMatch(it) ?: it }
-								val matchedUserQueue = remoteState.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
+							val matchedQueue = if (isLocalOut) {
+								remoteState.queue.map { syncViewModel.findLocalMatch(it) ?: it }
+							} else {
+								remoteState.queue
+							}
+							val matchedUserQueue = if (isLocalOut) {
+								remoteState.userQueue.map { syncViewModel.findLocalMatch(it) ?: it }
+							} else {
+								remoteState.userQueue
+							}
+							kotlinx.coroutines.withContext(Dispatchers.Main) {
 								playbackEngine.syncFromRemoteQueue(
 									currentTrack = localMatch,
 									queue = matchedQueue,
@@ -238,6 +233,7 @@ class MainActivity : ComponentActivity() {
 			)
 
 			var lastKnownRemoteState by remember { mutableStateOf<PlaybackState?>(null) }
+			var skipNextDisconnectHandoff by remember { mutableStateOf(false) }
 			LaunchedEffect(remotePlaybackState) {
 				if (remotePlaybackState != null) {
 					lastKnownRemoteState = remotePlaybackState
@@ -248,16 +244,23 @@ class MainActivity : ComponentActivity() {
 				if (!isDesktopConnected) {
 					playbackEngine.restoreLocalOutput()
 					playbackEngine.isRemoteOnlyActive = false
-					val lastRemote = lastKnownRemoteState
-					if (lastRemote?.currentTrack != null) {
-						val matchedTrack = syncViewModel.findLocalMatch(lastRemote.currentTrack) ?: lastRemote.currentTrack
-						val matchedQueue = lastRemote.queue.map { syncViewModel.findLocalMatch(it) ?: it }
-						playbackEngine.handoffFromRemote(
-							track = matchedTrack,
-							queue = if (matchedQueue.isNotEmpty()) matchedQueue else listOf(matchedTrack),
-							positionMs = lastRemote.positionMs,
-							isPlaying = lastRemote.isPlaying
-						)
+					if (skipNextDisconnectHandoff) {
+						skipNextDisconnectHandoff = false
+						lastKnownRemoteState = null
+					} else {
+						val lastRemote = lastKnownRemoteState
+						lastKnownRemoteState = null
+						if (lastRemote?.currentTrack != null) {
+							val remotePos = syncViewModel.remotePositionMsFlow.value.takeIf { it > 0L } ?: lastRemote.positionMs
+							val matchedTrack = syncViewModel.findLocalMatch(lastRemote.currentTrack) ?: lastRemote.currentTrack
+							val matchedQueue = lastRemote.queue.map { syncViewModel.findLocalMatch(it) ?: it }
+							playbackEngine.handoffFromRemote(
+								track = matchedTrack,
+								queue = if (matchedQueue.isNotEmpty()) matchedQueue else listOf(matchedTrack),
+								positionMs = remotePos,
+								isPlaying = lastRemote.isPlaying
+							)
+						}
 					}
 				}
 			}
@@ -369,10 +372,12 @@ class MainActivity : ComponentActivity() {
 						playbackEngine.pause()
 					}
 
-					val drift = Math.abs(remote.positionMs - localState.positionMs)
-					val isNearEnd = remote.durationMs > 0L && remote.positionMs >= (remote.durationMs - 3000L)
+					val remotePos = syncViewModel.remotePositionMsFlow.value
+					val localPos = playbackEngine.positionMsFlow.value
+					val drift = Math.abs(remotePos - localPos)
+					val isNearEnd = remote.durationMs > 0L && remotePos >= (remote.durationMs - 3000L)
 					if (drift > 1500L && !isNearEnd) {
-						playbackEngine.seekTo(remote.positionMs)
+						playbackEngine.seekTo(remotePos)
 					}
 				}
 			}
@@ -527,7 +532,7 @@ class MainActivity : ComponentActivity() {
 							trackFilename = filename,
 							trackUri = localTrack.uri,
 							queueFilenames = queueFns,
-							seekPositionMs = local.positionMs
+							seekPositionMs = playbackEngine.positionMsFlow.value
 						)
 						if (!local.isPlaying) {
 							syncViewModel.sendRemoteCommand(CommandAction.PAUSE)
@@ -547,7 +552,7 @@ class MainActivity : ComponentActivity() {
 						playbackEngine.handoffFromRemote(
 							track = localMatch,
 							queue = matchedQueue,
-							positionMs = remote.positionMs,
+							positionMs = syncViewModel.remotePositionMsFlow.value,
 							isPlaying = remote.isPlaying
 						)
 					}
@@ -570,7 +575,7 @@ class MainActivity : ComponentActivity() {
 						playbackEngine.handoffFromRemote(
 							track = localMatch,
 							queue = matchedQueue,
-							positionMs = remote.positionMs,
+							positionMs = syncViewModel.remotePositionMsFlow.value,
 							isPlaying = remote.isPlaying
 						)
 						if (!syncViewModel.isDesktopOutputEnabled.value) {
@@ -594,7 +599,7 @@ class MainActivity : ComponentActivity() {
 								trackFilename = filename,
 								trackUri = localTrack.uri,
 								queueFilenames = queueFns,
-								seekPositionMs = local.positionMs
+								seekPositionMs = playbackEngine.positionMsFlow.value
 							)
 						}
 					}
@@ -689,9 +694,12 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			DisposableEffect(playbackEngine) {
+			DisposableEffect(playbackEngine, audioOutputHelper, sleepTimerManager, syncViewModel) {
 				onDispose {
 					playbackEngine.release()
+					audioOutputHelper.unregister()
+					sleepTimerManager.release()
+					syncViewModel.cleanup()
 				}
 			}
 
@@ -746,6 +754,7 @@ class MainActivity : ComponentActivity() {
 						preferencesRepository = preferencesRepository,
 						playbackState = effectivePlaybackState,
 						playbackEngine = playbackEngine,
+						positionMsFlow = activePositionMsFlow,
 						onPlayTrack = handlePlayTrack,
 						onPlayNext = handlePlayNext,
 						onAddToQueue = handleAddToQueue,
@@ -765,7 +774,7 @@ class MainActivity : ComponentActivity() {
 						},
 						onRescanLibrary = {
 							repository.invalidateCache()
-							libraryViewModel.loadLibrary()
+							libraryViewModel.loadLibrary(forceRefresh = true)
 							syncViewModel.refreshLocalTracks()
 						},
 						isRemoteActive = isRemoteOnlyActive,
@@ -971,10 +980,12 @@ class MainActivity : ComponentActivity() {
 									playbackEngine.handoffFromRemote(
 										track = matchedTrack,
 										queue = if (matchedQueue.isNotEmpty()) matchedQueue else listOf(matchedTrack),
-										positionMs = currentRemote.positionMs,
+										positionMs = syncViewModel.remotePositionMsFlow.value,
 										isPlaying = currentRemote.isPlaying
 									)
 								}
+								lastKnownRemoteState = null
+								skipNextDisconnectHandoff = true
 								syncViewModel.disconnect()
 							},
 							sleepTimerState = sleepTimerState,
@@ -1235,6 +1246,7 @@ fun PrismAppRoot(
 	preferencesRepository: PrismPreferencesRepository,
 	playbackState: PlaybackState,
 	playbackEngine: PlaybackController,
+	positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
 	onPlayTrack: (Track, List<Track>) -> Unit,
 	onPlayNext: (Track) -> Unit = { playbackEngine.playNext(it) },
 	onAddToQueue: (Track) -> Unit = { playbackEngine.addToQueue(it) },
@@ -1460,6 +1472,7 @@ fun PrismAppRoot(
 				remoteDeviceName = remoteDeviceName,
 				isBluetoothActive = isBluetoothActive,
 				bluetoothDeviceName = bluetoothDeviceName,
+				positionMsFlow = positionMsFlow,
 				modifier = Modifier
 					.align(Alignment.BottomCenter)
 					.padding(bottom = 6.dp)

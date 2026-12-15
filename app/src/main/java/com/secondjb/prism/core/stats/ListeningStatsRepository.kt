@@ -68,7 +68,7 @@ data class AggregatedStats(
 )
 
 class ListeningStatsDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, "listening_stats.db", null, 2) {
+    SQLiteOpenHelper(context, "listening_stats.db", null, 3) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -93,14 +93,24 @@ class ListeningStatsDatabaseHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
+        if (oldVersion < 3) {
+            db.execSQL(
+                """
+                DELETE FROM listening_events
+                WHERE id NOT IN (
+                    SELECT MIN(id) FROM listening_events
+                    GROUP BY song_title, artist_name, duration_ms, played_at
+                )
+                """.trimIndent()
+            )
+            db.execSQL("DROP INDEX IF EXISTS idx_listening_events_dedup")
             createIndexes(db)
         }
     }
 
     private fun createIndexes(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_listening_events_played_at ON listening_events(played_at)")
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_listening_events_dedup ON listening_events(song_title, artist_name, duration_ms, played_at)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_listening_events_dedup ON listening_events(song_title, artist_name, duration_ms, played_at)")
     }
 }
 
@@ -257,6 +267,24 @@ class ListeningStatsRepository(context: Context) {
         }
     }
 
+    private class MutableStatAccumulator(
+        val name: String,
+        val subtitle: String? = null,
+        val album: String? = null,
+        var count: Int = 0,
+        var listenedMs: Long = 0L,
+        var artworkUri: String? = null
+    ) {
+        fun toStatTopItem() = StatTopItem(
+            name = name,
+            count = count,
+            listenedMs = listenedMs,
+            subtitle = subtitle,
+            artworkUri = artworkUri,
+            album = album
+        )
+    }
+
     suspend fun getAggregatedStats(
         range: StatsFilterRange = StatsFilterRange.ALL_TIME,
         metric: StatsMetric = StatsMetric.TIME,
@@ -269,102 +297,78 @@ class ListeningStatsRepository(context: Context) {
         }
 
         val totalPlays = events.size
-        val totalMs = events.sumOf { it.durationMs }
-        val totalSeconds = totalMs / 1000
+        var totalMs = 0L
 
         // Track Artwork & Album maps for matching
-        val artBySong = libraryTracks.associate {
-            "${it.title.lowercase()}::${it.artist.lowercase()}" to it.artworkUri
-        }
-        val artByAlbum = libraryTracks.filter { it.album.isNotBlank() }.associate {
-            "${it.album.lowercase()}::${it.artist.lowercase()}" to it.artworkUri
-        }
-        val artByArtist = libraryTracks.filter { it.artist.isNotBlank() }.associate {
-            it.artist.lowercase() to it.artworkUri
-        }
-
-        // Top Artists
-        val artistMap = mutableMapOf<String, StatTopItem>()
-        events.forEach { e ->
-            val curr = artistMap[e.artistName] ?: StatTopItem(
-                name = e.artistName,
-                count = 0,
-                listenedMs = 0L,
-                subtitle = "Artist",
-                artworkUri = artByArtist[e.artistName.lowercase()]
-            )
-            artistMap[e.artistName] = curr.copy(
-                count = curr.count + 1,
-                listenedMs = curr.listenedMs + e.durationMs,
-                artworkUri = curr.artworkUri ?: artByArtist[e.artistName.lowercase()]
-            )
-        }
-        val topArtists = artistMap.values.sortedWith(
-            if (metric == StatsMetric.TIME) {
-                compareByDescending<StatTopItem> { it.listenedMs }.thenByDescending { it.count }
-            } else {
-                compareByDescending<StatTopItem> { it.count }.thenByDescending { it.listenedMs }
+        val artBySong = HashMap<String, String?>(libraryTracks.size)
+        val artByAlbum = HashMap<String, String?>(libraryTracks.size)
+        val artByArtist = HashMap<String, String?>(libraryTracks.size)
+        for (track in libraryTracks) {
+            val artistLower = track.artist.lowercase()
+            artBySong.putIfAbsent("${track.title.lowercase()}::$artistLower", track.artworkUri)
+            if (track.album.isNotBlank()) {
+                artByAlbum.putIfAbsent("${track.album.lowercase()}::$artistLower", track.artworkUri)
             }
-        )
-
-        // Top Songs
-        val songMap = mutableMapOf<String, StatTopItem>()
-        events.forEach { e ->
-            val key = "${e.songTitle} - ${e.artistName}"
-            val songLookupKey = "${e.songTitle.lowercase()}::${e.artistName.lowercase()}"
-            val curr = songMap[key] ?: StatTopItem(
-                name = e.songTitle,
-                count = 0,
-                listenedMs = 0L,
-                subtitle = e.artistName,
-                album = e.albumName,
-                artworkUri = artBySong[songLookupKey]
-            )
-            songMap[key] = curr.copy(
-                count = curr.count + 1,
-                listenedMs = curr.listenedMs + e.durationMs,
-                artworkUri = curr.artworkUri ?: artBySong[songLookupKey]
-            )
-        }
-        val topSongs = songMap.values.sortedWith(
-            if (metric == StatsMetric.TIME) {
-                compareByDescending<StatTopItem> { it.listenedMs }.thenByDescending { it.count }
-            } else {
-                compareByDescending<StatTopItem> { it.count }.thenByDescending { it.listenedMs }
-            }
-        )
-
-        // Top Albums
-        val albumMap = mutableMapOf<String, StatTopItem>()
-        events.forEach { e ->
-            if (!e.albumName.isNullOrBlank()) {
-                val key = "${e.albumName} - ${e.artistName}"
-                val albumLookupKey = "${e.albumName.lowercase()}::${e.artistName.lowercase()}"
-                val curr = albumMap[key] ?: StatTopItem(
-                    name = e.albumName,
-                    count = 0,
-                    listenedMs = 0L,
-                    subtitle = e.artistName,
-                    artworkUri = artByAlbum[albumLookupKey]
-                )
-                albumMap[key] = curr.copy(
-                    count = curr.count + 1,
-                    listenedMs = curr.listenedMs + e.durationMs,
-                    artworkUri = curr.artworkUri ?: artByAlbum[albumLookupKey]
-                )
+            if (track.artist.isNotBlank()) {
+                artByArtist.putIfAbsent(artistLower, track.artworkUri)
             }
         }
-        val topAlbums = albumMap.values.sortedWith(
-            if (metric == StatsMetric.TIME) {
-                compareByDescending<StatTopItem> { it.listenedMs }.thenByDescending { it.count }
-            } else {
-                compareByDescending<StatTopItem> { it.count }.thenByDescending { it.listenedMs }
-            }
-        )
 
-        // Listening habits by hour (24 hours)
+        val artistMap = HashMap<String, MutableStatAccumulator>()
+        val songMap = HashMap<String, MutableStatAccumulator>()
+        val albumMap = HashMap<String, MutableStatAccumulator>()
         val habits = IntArray(24) { 0 }
-        events.forEach { e ->
+
+        for (e in events) {
+            totalMs += e.durationMs
+            val artistLower = e.artistName.lowercase()
+
+            val artistAcc = artistMap.getOrPut(e.artistName) {
+                MutableStatAccumulator(
+                    name = e.artistName,
+                    subtitle = "Artist",
+                    artworkUri = artByArtist[artistLower]
+                )
+            }
+            artistAcc.count++
+            artistAcc.listenedMs += e.durationMs
+            if (artistAcc.artworkUri == null) {
+                artistAcc.artworkUri = artByArtist[artistLower]
+            }
+
+            val songKey = "${e.songTitle} - ${e.artistName}"
+            val songLookupKey = "${e.songTitle.lowercase()}::$artistLower"
+            val songAcc = songMap.getOrPut(songKey) {
+                MutableStatAccumulator(
+                    name = e.songTitle,
+                    subtitle = e.artistName,
+                    album = e.albumName,
+                    artworkUri = artBySong[songLookupKey]
+                )
+            }
+            songAcc.count++
+            songAcc.listenedMs += e.durationMs
+            if (songAcc.artworkUri == null) {
+                songAcc.artworkUri = artBySong[songLookupKey]
+            }
+
+            if (!e.albumName.isNullOrBlank()) {
+                val albumKey = "${e.albumName} - ${e.artistName}"
+                val albumLookupKey = "${e.albumName.lowercase()}::$artistLower"
+                val albumAcc = albumMap.getOrPut(albumKey) {
+                    MutableStatAccumulator(
+                        name = e.albumName,
+                        subtitle = e.artistName,
+                        artworkUri = artByAlbum[albumLookupKey]
+                    )
+                }
+                albumAcc.count++
+                albumAcc.listenedMs += e.durationMs
+                if (albumAcc.artworkUri == null) {
+                    albumAcc.artworkUri = artByAlbum[albumLookupKey]
+                }
+            }
+
             try {
                 val hour = LocalDateTime.parse(e.playedAt, isoFormatter)
                     .atZone(ZoneOffset.UTC)
@@ -376,9 +380,19 @@ class ListeningStatsRepository(context: Context) {
             } catch (_: Exception) {}
         }
 
+        val comparator = if (metric == StatsMetric.TIME) {
+            compareByDescending<StatTopItem> { it.listenedMs }.thenByDescending { it.count }
+        } else {
+            compareByDescending<StatTopItem> { it.count }.thenByDescending { it.listenedMs }
+        }
+
+        val topArtists = artistMap.values.map { it.toStatTopItem() }.sortedWith(comparator)
+        val topSongs = songMap.values.map { it.toStatTopItem() }.sortedWith(comparator)
+        val topAlbums = albumMap.values.map { it.toStatTopItem() }.sortedWith(comparator)
+
         AggregatedStats(
             totalTracksPlayed = totalPlays,
-            totalListeningSeconds = totalSeconds,
+            totalListeningSeconds = totalMs / 1000L,
             topArtist = topArtists.firstOrNull()?.name,
             topAlbum = topAlbums.firstOrNull()?.name,
             topSong = topSongs.firstOrNull()?.name,
@@ -391,39 +405,38 @@ class ListeningStatsRepository(context: Context) {
 
     /**
      * Inserts listening events received from companion desktop sync with deduplication.
-     * Matches the exact SQLite WHERE NOT EXISTS logic of Prism Windows insert_synced_events.
+     * Uses a UNIQUE deduplication index and INSERT OR IGNORE inside a transaction.
      */
     suspend fun insertSyncedEvents(events: List<SyncListeningEventItem>): Int = withContext(Dispatchers.IO) {
+        if (events.isEmpty()) return@withContext 0
         var inserted = 0
         try {
             val db = dbHelper.writableDatabase
+            val stmt = db.compileStatement(
+                """
+                INSERT OR IGNORE INTO listening_events
+                (song_title, artist_name, album_name, genre, duration_ms, played_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """.trimIndent()
+            )
             db.beginTransaction()
             try {
                 for (ev in events) {
-                    val cursor = db.rawQuery(
-                        """
-                        SELECT 1 FROM listening_events 
-                        WHERE song_title = ? AND artist_name = ? AND duration_ms = ? AND played_at = ?
-                        """.trimIndent(),
-                        arrayOf(ev.songTitle, ev.artistName, ev.durationMs.toString(), ev.playedAt)
-                    )
-                    val exists = cursor.use { it.moveToFirst() }
-                    if (!exists) {
-                        val values = ContentValues().apply {
-                            put("song_title", ev.songTitle)
-                            put("artist_name", ev.artistName)
-                            put("album_name", ev.albumName)
-                            put("genre", ev.genre)
-                            put("duration_ms", ev.durationMs)
-                            put("played_at", ev.playedAt)
-                        }
-                        db.insert("listening_events", null, values)
+                    stmt.clearBindings()
+                    stmt.bindString(1, ev.songTitle)
+                    stmt.bindString(2, ev.artistName)
+                    if (ev.albumName != null) stmt.bindString(3, ev.albumName) else stmt.bindNull(3)
+                    if (ev.genre != null) stmt.bindString(4, ev.genre) else stmt.bindNull(4)
+                    stmt.bindLong(5, ev.durationMs)
+                    stmt.bindString(6, ev.playedAt)
+                    if (stmt.executeInsert() != -1L) {
                         inserted++
                     }
                 }
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
+                stmt.close()
             }
             if (inserted > 0) {
                 _statsUpdateTrigger.value = System.currentTimeMillis()

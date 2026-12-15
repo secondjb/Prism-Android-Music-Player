@@ -8,14 +8,14 @@ import com.secondjb.prism.core.data.PairedDevice
 import com.secondjb.prism.core.sync.transport.ConnectionEndpoint
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
@@ -109,16 +109,27 @@ class DeviceEndpointResolver(
         return false
     }
 
-    private fun isReachable(host: String, port: Int, timeoutMs: Int): Boolean {
-        return try {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), timeoutMs)
-                true
+    private suspend fun isReachable(host: String, port: Int, timeoutMs: Int): Boolean =
+        suspendCancellableCoroutine { cont ->
+            val socket = Socket()
+            cont.invokeOnCancellation {
+                try {
+                    socket.close()
+                } catch (_: Exception) {}
             }
-        } catch (e: Exception) {
-            false
+            try {
+                socket.connect(InetSocketAddress(host, port), timeoutMs)
+                try {
+                    socket.close()
+                } catch (_: Exception) {}
+                if (cont.isActive) cont.resume(true)
+            } catch (_: Exception) {
+                try {
+                    socket.close()
+                } catch (_: Exception) {}
+                if (cont.isActive) cont.resume(false)
+            }
         }
-    }
 
     private suspend fun scanSubnetForPort(
         subnetPrefix: String,
@@ -136,7 +147,7 @@ class DeviceEndpointResolver(
         }
 
         val foundIp = CompletableDeferred<String>()
-        val semaphore = Semaphore(48)
+        val semaphore = Semaphore(20)
 
         val sweepJobs = prioritizedHosts.map { hostNum ->
             val targetIp = "$subnetPrefix.$hostNum"
@@ -144,7 +155,7 @@ class DeviceEndpointResolver(
                 if (foundIp.isCompleted) return@launch
                 semaphore.withPermit {
                     if (foundIp.isCompleted) return@launch
-                    if (isReachable(targetIp, port, timeoutMs = 750)) {
+                    if (isReachable(targetIp, port, timeoutMs = 350)) {
                         foundIp.complete(targetIp)
                     }
                 }

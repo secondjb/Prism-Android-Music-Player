@@ -14,8 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -42,14 +43,18 @@ data class LyricInterlude(
     val insertIndex: Int
 )
 
+private val MUSIC_NOTE_REGEX = Regex("""[♪♫]""")
+private val INSTRUMENTAL_TAG_REGEX = Regex("""^\[?\s*(instrumental|solo|music|outro|intro|guitar solo|piano solo)\s*]?$""", RegexOption.IGNORE_CASE)
+private val WHITESPACE_REGEX = Regex("""\s+""")
+
 /**
  * Detects if a lyric line is an instrumental indicator or note symbol (matching Prism Desktop).
  */
 fun hasMusicNoteOrInstrumental(text: String): Boolean {
     if (text.isBlank()) return false
     val trimmed = text.trim()
-    if (Regex("""[♪♫]""").containsMatchIn(trimmed)) return true
-    if (Regex("""^\[?\s*(instrumental|solo|music|outro|intro|guitar solo|piano solo)\s*]?$""", RegexOption.IGNORE_CASE).matches(trimmed)) return true
+    if (MUSIC_NOTE_REGEX.containsMatchIn(trimmed)) return true
+    if (INSTRUMENTAL_TAG_REGEX.matches(trimmed)) return true
     return false
 }
 
@@ -62,7 +67,7 @@ fun getLineEndMs(line: LyricLine): Long {
         val lastSyl = line.syllables.last()
         return maxOf(line.timestampMs + 1000L, lastSyl.timeMs + lastSyl.durationMs)
     }
-    val wordsCount = line.text.trim().split(Regex("""\s+""")).count { it.isNotEmpty() }
+    val wordsCount = line.text.trim().split(WHITESPACE_REGEX).count { it.isNotEmpty() }
     val lineDurSecs = (line.durationMs / 1000.0).coerceAtLeast(1.2)
     val estimatedSecs = maxOf(2.0, minOf(lineDurSecs, wordsCount * 0.55))
     return line.timestampMs + (estimatedSecs * 1000.0).toLong()
@@ -143,7 +148,8 @@ fun InstrumentalDotsIndicator(
         contentAlignment = Alignment.Center
     ) {
         PixelPlayerBubbles(
-            color = MaterialTheme.colorScheme.primary
+            color = MaterialTheme.colorScheme.primary,
+            isPlaying = isPlaying
         )
     }
 }
@@ -155,19 +161,23 @@ fun InstrumentalDotsIndicator(
 @Composable
 fun PixelPlayerBubbles(
     color: Color,
+    isPlaying: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "bubbles_transition")
-
-    val animatedValue by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "bubble_animation_progress"
-    )
+    val animatedValueState: State<Float> = if (isPlaying) {
+        val transition = rememberInfiniteTransition(label = "bubbles_transition")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "bubble_animation_progress"
+        )
+    } else {
+        rememberUpdatedState(0f)
+    }
 
     val density = LocalDensity.current
     val bubbleRadius = remember(density) { with(density) { 4.dp.toPx() } }
@@ -179,14 +189,18 @@ fun PixelPlayerBubbles(
         makePathsCompatible(circleNodes, noteNodes)
         circleNodes to noteNodes
     }
+    val staticCirclePath = remember(morphableCircle) { morphableCircle.toPath() }
+    val morphedPath = remember { Path() }
 
     Canvas(modifier = modifier.size(64.dp, 48.dp)) {
         val bubbleCount = 3
         val bubbleColor = color.copy(alpha = 0.7f)
+        val animatedValue = animatedValueState.value
+        val yAmpPx = 8.dp.toPx()
 
         for (i in 0 until bubbleCount) {
             val progress = (animatedValue + i * (1f / bubbleCount)) % 1f
-            val yOffset = sin(progress * 2 * PI).toFloat() * 8.dp.toPx()
+            val yOffset = sin(progress * 2 * PI).toFloat() * yAmpPx
 
             val morphProgress = when {
                 progress in 0f..0.25f -> progress / 0.25f
@@ -200,11 +214,17 @@ fun PixelPlayerBubbles(
             // Dynamic horizontal offset that activates with morphing
             val xOffsetCorrection = lerpFloat(0f, bubbleRadius * 1.8f, morphProgress)
 
-            val morphedPath = lerpPath(
-                start = morphableCircle,
-                stop = morphableNote,
-                fraction = morphProgress
-            ).toPath()
+            val activePath = if (morphProgress == 0f) {
+                staticCirclePath
+            } else {
+                writeLerpedPath(
+                    start = morphableCircle,
+                    stop = morphableNote,
+                    fraction = morphProgress,
+                    outPath = morphedPath
+                )
+                morphedPath
+            }
 
             // Position the animation container in its column
             translate(left = (size.width / (bubbleCount + 1)) * (i + 1)) {
@@ -214,7 +234,7 @@ fun PixelPlayerBubbles(
                 translate(left = drawOffset.x, top = drawOffset.y) {
                     scale(scale = scale, pivot = Offset.Zero) {
                         drawPath(
-                            path = morphedPath,
+                            path = activePath,
                             color = bubbleColor
                         )
                     }
@@ -230,20 +250,34 @@ private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float {
     return start + fraction * (stop - start)
 }
 
-private fun lerpPath(start: List<PathNode>, stop: List<PathNode>, fraction: Float): List<PathNode> {
-    return start.mapIndexed { index, startNode ->
+private fun writeLerpedPath(
+    start: List<PathNode>,
+    stop: List<PathNode>,
+    fraction: Float,
+    outPath: Path
+) {
+    outPath.reset()
+    for (index in start.indices) {
+        val startNode = start[index]
         val stopNode = stop[index]
         when (startNode) {
             is PathNode.MoveTo -> {
                 val stopMoveTo = stopNode as PathNode.MoveTo
-                PathNode.MoveTo(
+                outPath.moveTo(
                     lerpFloat(startNode.x, stopMoveTo.x, fraction),
                     lerpFloat(startNode.y, stopMoveTo.y, fraction)
                 )
             }
+            is PathNode.LineTo -> {
+                val stopLineTo = stopNode as PathNode.LineTo
+                outPath.lineTo(
+                    lerpFloat(startNode.x, stopLineTo.x, fraction),
+                    lerpFloat(startNode.y, stopLineTo.y, fraction)
+                )
+            }
             is PathNode.CurveTo -> {
                 val stopCurveTo = stopNode as PathNode.CurveTo
-                PathNode.CurveTo(
+                outPath.cubicTo(
                     lerpFloat(startNode.x1, stopCurveTo.x1, fraction),
                     lerpFloat(startNode.y1, stopCurveTo.y1, fraction),
                     lerpFloat(startNode.x2, stopCurveTo.x2, fraction),
@@ -252,7 +286,8 @@ private fun lerpPath(start: List<PathNode>, stop: List<PathNode>, fraction: Floa
                     lerpFloat(startNode.y3, stopCurveTo.y3, fraction)
                 )
             }
-            else -> startNode
+            is PathNode.Close -> outPath.close()
+            else -> {}
         }
     }
 }

@@ -59,8 +59,8 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 ### 2.1 Playback Engine (`PlaybackEngine.kt`, `LocalPlaybackEngine.kt`, `PrismPlaybackService.kt`)
 Playback is powered by **AndroidX Media3 (ExoPlayer)**:
 1. **Audio Quality & Buffering**:
-   - `PrismPlaybackService` configures `DefaultRenderersFactory` with `setEnableAudioFloatOutput(true)` for 32-bit float PCM output on hi-res lossless tracks (24-bit/32-bit FLAC/WAV) and `DefaultLoadControl` tuned for local/LAN playback (`15s`–`30s` buffers) to minimize RAM footprint.
-   - `LocalPlaybackEngine` inspects ExoPlayer's active `Tracks` (`onTracksChanged`) to report real decoded `sampleRate`, `bitDepth`, `channels`, and `bitRateKbps` on `currentTrack`.
+   - `PrismPlaybackService` configures `DefaultRenderersFactory` with `setEnableAudioFloatOutput(true)` for 32-bit float PCM output on hi-res lossless tracks (24-bit/32-bit FLAC/WAV) and `DefaultLoadControl` tuned for local/LAN playback (`15s`–`30s` buffers) to minimize RAM footprint. `ForwardingPlayer` is the single dispatch point for external next/previous media commands, and `onDestroy()` preserves activity/engine-owned `MediaSessionBridge` callbacks.
+   - `LocalPlaybackEngine` maintains ExoPlayer as a 2-item sliding window (`[current, next]`, including on `handoffFromRemote` and `syncFromRemoteQueue`), keeps `_positionMsFlow` synced on seeks/transitions, flushes active elapsed listening time on lifecycle/pause/transition boundaries (deduplicating `STATE_ENDED` vs `advanceNextTrack`), and inspects ExoPlayer's active `Tracks` (`onTracksChanged`) to report real decoded `sampleRate`, `bitDepth`, `channels`, and `bitRateKbps` on `currentTrack`.
 2. **Audio Routing**:
    - Supports seamless switching between `local` and `desktop` output modes.
    - When Desktop Output is active in remote-only mode (`isRemoteOnlyActive = true`), local ExoPlayer audio output is muted or paused while maintaining UI state synchronization.
@@ -77,7 +77,7 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
   3. **End-of-Queue**: Stops playback once the active custom queue (`userQueue`) runs out; remaining duration is computed via shared `calculateCustomQueueRemainingSeconds` / `formatSleepTimerEstimate` helpers.
 - Options:
   - `finishLastSong`: Waits for the currently playing track to finish before executing the pause.
-- Coordinates pause events locally and dispatches remote pause commands to the paired desktop over WebSocket with a 3-second multi-room sync latch (`sleepTimerJustPaused`) to prevent rapid pause/play oscillation.
+- Coordinates pause events locally and dispatches remote pause commands to the paired desktop over WebSocket with a 3-second multi-room sync latch (`sleepTimerJustPaused`) to prevent rapid pause/play oscillation, backed by a background-safe pre-end cutoff timer when the UI ticker is paused on `ON_STOP`.
 - UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); borderless action buttons tightly spaced in `SleepTimerModal.kt`.
 
 ### 2.3 ColorOS Live Lyrics Integration (`ColorOSLyricInfoFormatter.kt`, `LocalPlaybackEngine.kt`, `PrismPlaybackService.kt`)
@@ -112,25 +112,29 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
 
 ## 4. Storage & Persistence (`data/` & `core/data/`)
 
-1. **Jetpack DataStore (`PrismPreferencesRepository.kt`)**:
+1. **Jetpack DataStore & Persisted Queue (`PrismPreferencesRepository.kt`)**:
    - Stores user preferences:
      - `pairedDevices`: Array of paired hosts, ports, tokens, and device names.
      - `preventDoubleCounting`: Prevents duplicate play count entries when both devices are linked.
      - `isStatsCollectionEnabled`: Enables/disables listening analytics logging.
      - `lyricsRomanizationMode`, `lyricsTranslationMode`, `lyricsFontScale`: Fullscreen & preview lyrics display preferences.
+   - Persists the active playback queue asynchronously on `Dispatchers.IO` into `persisted_queue.json` via debounced atomic temp-file writes (migrating from legacy SharedPreferences on first read).
 2. **Local SQLite (`ListeningStatsRepository.kt`)**:
-   - Stores listening history in `listening_stats.db` (SQLite WAL mode with indexes on `played_at` and deduplication columns, using thread-safe `java.time` formatters).
+   - Stores listening history in `listening_stats.db` (SQLite WAL mode with indexes on `played_at` and unique deduplication index `idx_listening_events_dedup`, using thread-safe `java.time` formatters, single-pass aggregation, and batched `INSERT OR IGNORE` sync inserts).
    - Records track title, artist, album, duration, timestamp, and device origin (`phone` or `desktop`).
    - Supports aggregation by total listening time or play counts with custom time filters (Today, 7 Days, 30 Days, All Time).
 3. **Shared Networking & Lyrics Cache (`PrismHttpClient.kt`, `PrismLyricsEngine.kt`)**:
    - `PrismHttpClient` provides a single shared `OkHttpClient` (`ConnectionPool` + `Dispatcher`) across Coil, `ArtistImageRepository`, `LrclibClient`, `UpdateChecker`, and `LanWebSocketSyncTransport`.
    - `PrismLyricsEngine` shares a bounded 64-entry LRU cache across playback and UI consumers.
-3. **Playlists (`PlaylistRepository.kt`)**:
-   - Stores custom playlists as JSON files in app-internal private storage.
-4. **Library Cache (`LibraryCacheDatabase.kt`)**:
-   - Caches scanned `MediaStore` tracks in `prism_library_cache.db` (SQLite WAL mode) for instant cold-start hydration in `MediaStoreAudioRepository`, updating on `forceRefresh` or detected library changes.
-5. **UI Performance (`LibraryViewModel.kt`, `NowPlayingScreen.kt`, `WavySeekBar.kt`)**:
-   - `LibraryUiState` memoizes `filteredTracks`, `pcIndexMap`, `filteredAlbums`, `filteredArtists`, and `filteredPlaylists` per state instance, `WavySeekBar` gates `rememberInfiniteTransition` on `isPlaying && !dragging`, and `NowPlayingScreen` / `FullScreenLyricsPage` isolate 250ms `positionMsFlow` updates from the outer Compose tree.
+   - `SyncViewModel` indexes local tracks (`LocalTrackIndex`) for $O(1)$ P2P state/playlist matching, streams 512 KB file chunks via `FileInputStream`, and `LanWebSocketSyncTransport` dispatches frames sequentially with socket-identity guards.
+4. **Playlists (`PlaylistRepository.kt`)**:
+   - Stores custom playlists as JSON files in app-internal private storage, loading and writing atomically on `Dispatchers.IO` (supporting single-write batch `addTracksToPlaylist`).
+5. **Library Cache (`LibraryCacheDatabase.kt`, `MediaStoreAudioRepository.kt`)**:
+   - Caches scanned `MediaStore` tracks in `prism_library_cache.db` (SQLite WAL mode) for instant cold-start hydration, coalescing concurrent loads, clearing `cacheDb` on `invalidateCache()` / `forceRefresh`, and normalizing `"M4A"` / `"AAC"` format filters.
+6. **UI Performance (`LibraryViewModel.kt`, `NowPlayingScreen.kt`, `WavySeekBar.kt`, `InstrumentalDotsIndicator.kt`, `LrcParser.kt`, `StatsScreen.kt`)**:
+   - `LibraryUiState` lazily memoizes `filteredTracks`, `pcIndexMap`, `filteredAlbums`, `filteredArtists`, `filteredPlaylists`, and active detail track lists per state instance.
+   - `WavySeekBar` and `InstrumentalDotsIndicator` read animation states inside `Canvas` (gated on `isPlaying`) with reused `Path` instances for zero recompositions/frame.
+   - `NowPlayingScreen`, `FloatingNowPlayingBar`, `ModernLyricsView`, and `FullScreenLyricsPage` isolate live `positionMsFlow` reads, parse/cache lyrics off-main-thread (`LrcParser` cached singleton ICU `Transliterator`), and `StatsScreen` virtualizes leaderboard rows with $O(1)$ pre-indexed track artwork lookups.
 
 ---
 

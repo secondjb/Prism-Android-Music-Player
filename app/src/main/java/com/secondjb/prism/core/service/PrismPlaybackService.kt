@@ -321,30 +321,6 @@ class PrismPlaybackService : MediaSessionService() {
                 controllerInfo: MediaSession.ControllerInfo,
                 playerCommand: Int
             ): Int {
-                if (controllerInfo.packageName == applicationContext.packageName) {
-                    return super.onPlayerCommandRequest(session, controllerInfo, playerCommand)
-                }
-
-                when (playerCommand) {
-                    Player.COMMAND_SEEK_TO_NEXT,
-                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> {
-                        if (MediaSessionBridge.isRemoteActive) {
-                            MediaSessionBridge.onRemoteSkipNext?.invoke()
-                        } else {
-                            MediaSessionBridge.onLocalSkipNext?.invoke()
-                        }
-                        return SessionResult.RESULT_SUCCESS
-                    }
-                    Player.COMMAND_SEEK_TO_PREVIOUS,
-                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> {
-                        if (MediaSessionBridge.isRemoteActive) {
-                            MediaSessionBridge.onRemoteSkipPrevious?.invoke()
-                        } else {
-                            MediaSessionBridge.onLocalSkipPrevious?.invoke()
-                        }
-                        return SessionResult.RESULT_SUCCESS
-                    }
-                }
                 return super.onPlayerCommandRequest(session, controllerInfo, playerCommand)
             }
 
@@ -444,18 +420,6 @@ class PrismPlaybackService : MediaSessionService() {
                 .build()
         }
         session.setCustomLayout(buttons)
-
-        if (MediaSessionBridge.hasTranslationLyrics) {
-            try {
-                val platformController = android.media.session.MediaController(this, session.platformToken)
-                val actionPublished = platformController.playbackState
-                    ?.customActions
-                    ?.any { it.action == ACTION_TOGGLE_TRANSLATION } == true
-                android.util.Log.d(TAG, "ColorOS translation actionPublished=$actionPublished")
-            } catch (e: Exception) {
-                android.util.Log.w(TAG, "Unable to inspect platform MediaSession customActions", e)
-            }
-        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -470,11 +434,6 @@ class PrismPlaybackService : MediaSessionService() {
             unregisterReceiver(becomingNoisyReceiver)
         } catch (e: Exception) {}
         MediaSessionBridge.onStateChanged = null
-        MediaSessionBridge.onLocalPlay = null
-        MediaSessionBridge.onLocalPause = null
-        MediaSessionBridge.onAudioBecomingNoisy = null
-        MediaSessionBridge.onLocalSkipNext = null
-        MediaSessionBridge.onLocalSkipPrevious = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             focusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
         } else {

@@ -29,6 +29,7 @@ import com.secondjb.prism.core.sync.transport.SyncTransport
 import com.secondjb.prism.core.sync.transport.TransportConnectionState
 import com.secondjb.prism.domain.model.PlaybackState
 import com.secondjb.prism.domain.model.Track
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,6 +41,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 
 data class TrackNotFoundEvent(
@@ -125,18 +127,69 @@ class SyncViewModel(
     private val _fileSyncState = MutableStateFlow(FileSyncManifestDiff())
     val fileSyncState: StateFlow<FileSyncManifestDiff> = _fileSyncState.asStateFlow()
 
+    private class LocalTrackIndex(
+        val tracks: List<Track>,
+        val byTitleArtist: Map<String, Track>,
+        val byFilename: Map<String, Track>,
+        val byFilenameNoExt: Map<String, Track>,
+        val byTitle: Map<String, List<Track>>
+    ) {
+        companion object {
+            fun empty() = LocalTrackIndex(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
+
+            fun build(tracks: List<Track>): LocalTrackIndex {
+                val byTitleArtist = HashMap<String, Track>(tracks.size)
+                val byFilename = HashMap<String, Track>(tracks.size)
+                val byFilenameNoExt = HashMap<String, Track>(tracks.size)
+                val byTitle = HashMap<String, MutableList<Track>>(tracks.size)
+                for (t in tracks) {
+                    val titleNorm = t.title.trim().lowercase()
+                    val artistNorm = t.artist.trim().lowercase()
+                    if (titleNorm.isNotEmpty()) {
+                        byTitleArtist.putIfAbsent("$titleNorm||$artistNorm", t)
+                        byTitle.getOrPut(titleNorm) { ArrayList(1) }.add(t)
+                    }
+                    val fn = (t.filePath ?: t.uri).substringAfterLast('/').substringAfterLast('\\').trim().lowercase()
+                    if (fn.isNotEmpty()) {
+                        byFilename.putIfAbsent(fn, t)
+                        val fnNoExt = fn.substringBeforeLast('.', fn)
+                        if (fnNoExt.isNotEmpty()) {
+                            byFilenameNoExt.putIfAbsent(fnNoExt, t)
+                        }
+                    }
+                }
+                return LocalTrackIndex(tracks, byTitleArtist, byFilename, byFilenameNoExt, byTitle)
+            }
+        }
+    }
+
+    @Volatile
     private var cachedLocalTracks: List<Track> = emptyList()
+    @Volatile
+    private var localTrackIndex: LocalTrackIndex = LocalTrackIndex.empty()
     private var lastSyncRealtime: Long = 0L
     private var basePositionMs: Long = 0L
     private var lastPairingToken: String = ""
+    @Volatile
+    private var manifestRequestedThisSession: Boolean = false
+    @Volatile
+    private var lastManifestRequestRealtime: Long = 0L
 
     var onRemoteStateReconciled: ((PlaybackState) -> Unit)? = null
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var autoReconnectJob: Job? = null
     private var connectJob: Job? = null
+    private var incomingFramesJob: Job? = null
+    private var connectionStateJob: Job? = null
+    private var discoveryObserverJob: Job? = null
     @Volatile
     private var isConnectingOrResolving: Boolean = false
+
+    private fun updateLocalTrackCache(tracks: List<Track>) {
+        cachedLocalTracks = tracks
+        localTrackIndex = LocalTrackIndex.build(tracks)
+    }
 
     init {
         triggerBurstDiscovery()
@@ -152,7 +205,7 @@ class SyncViewModel(
 
     private fun observeDiscoveredDevices() {
         val dm = discoveryManager ?: return
-        viewModelScope.launch {
+        discoveryObserverJob = viewModelScope.launch {
             dm.discoveredDevices.collect { nodes ->
                 val currentConn = connectionState.value
                 val isBusy = isConnectingOrResolving || currentConn is TransportConnectionState.Connected || currentConn is TransportConnectionState.Connecting
@@ -243,23 +296,28 @@ class SyncViewModel(
                 val currentConn = connectionState.value
                 val isBusy = isConnectingOrResolving || currentConn is TransportConnectionState.Connected || currentConn is TransportConnectionState.Connecting
                 if (!isBusy && !isManuallyDisconnected) {
-                    reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(10)
-                    val devices = preferencesRepository?.pairedDevices?.value ?: emptyList()
-                    if (devices.isNotEmpty()) {
-                        val mostRecent = devices.maxByOrNull { it.lastConnectedTimeMs } ?: devices.first()
-                        val resolver = endpointResolver
-                        val liveEndpoint = resolver?.resolveEndpoint(mostRecent) { updatedIp ->
-                            preferencesRepository?.savePairedDevice(
-                                mostRecent.copy(host = updatedIp, lastConnectedTimeMs = System.currentTimeMillis())
-                            )
+                    isConnectingOrResolving = true
+                    try {
+                        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(10)
+                        val devices = preferencesRepository?.pairedDevices?.value ?: emptyList()
+                        if (devices.isNotEmpty()) {
+                            val mostRecent = devices.maxByOrNull { it.lastConnectedTimeMs } ?: devices.first()
+                            val resolver = endpointResolver
+                            val liveEndpoint = resolver?.resolveEndpoint(mostRecent) { updatedIp ->
+                                preferencesRepository?.savePairedDevice(
+                                    mostRecent.copy(host = updatedIp, lastConnectedTimeMs = System.currentTimeMillis())
+                                )
+                            }
+                            if (liveEndpoint != null && isActive && isAppForeground && !isManuallyDisconnected && connectionState.value !is TransportConnectionState.Connected && connectionState.value !is TransportConnectionState.Connecting) {
+                                Log.i("PrismSync", "Auto-reconnecting to ${mostRecent.name} at ${liveEndpoint.host}:${liveEndpoint.port}")
+                                _connectedEndpoint.value = liveEndpoint
+                                _connectedServerName.value = mostRecent.name
+                                lastPairingToken = mostRecent.token
+                                transport.connect(liveEndpoint)
+                            }
                         }
-                        if (liveEndpoint != null && isActive && isAppForeground && !isManuallyDisconnected && connectionState.value !is TransportConnectionState.Connected && connectionState.value !is TransportConnectionState.Connecting) {
-                            Log.i("PrismSync", "Auto-reconnecting to ${mostRecent.name} at ${liveEndpoint.host}:${liveEndpoint.port}")
-                            _connectedEndpoint.value = liveEndpoint
-                            _connectedServerName.value = mostRecent.name
-                            lastPairingToken = mostRecent.token
-                            transport.connect(liveEndpoint)
-                        }
+                    } finally {
+                        isConnectingOrResolving = false
                     }
                 }
             }
@@ -285,7 +343,7 @@ class SyncViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             localTracksProvider?.let {
                 try {
-                    cachedLocalTracks = it()
+                    updateLocalTrackCache(it())
                     Log.d("PrismSync", "Preloaded ${cachedLocalTracks.size} local tracks for companion pairing")
                 } catch (e: Exception) {
                     Log.w("PrismSync", "Failed to preload local tracks: ${e.message}")
@@ -318,11 +376,12 @@ class SyncViewModel(
     }
 
     private fun observeConnectionState() {
-        viewModelScope.launch {
+        connectionStateJob = viewModelScope.launch {
             connectionState.collect { state ->
                 when (state) {
                     is TransportConnectionState.Connected -> {
                         reconnectAttempt = 0
+                        manifestRequestedThisSession = false
                         burstDiscoveryJob?.cancel()
                         discoveryManager?.stopDiscovery()
                         _lastPairingError.value = null
@@ -336,12 +395,14 @@ class SyncViewModel(
                         }
                     }
                     is TransportConnectionState.Error -> {
+                        manifestRequestedThisSession = false
                         _lastPairingError.value = state.message
                         _isDesktopOutputEnabled.value = false
                         _isLocalOutputEnabled.value = true
                         _activeDeviceId.value = "local"
                     }
                     is TransportConnectionState.Disconnected -> {
+                        manifestRequestedThisSession = false
                         _isDesktopOutputEnabled.value = false
                         _isLocalOutputEnabled.value = true
                         _activeDeviceId.value = "local"
@@ -353,7 +414,7 @@ class SyncViewModel(
     }
 
     private fun observeIncomingFrames() {
-        viewModelScope.launch(Dispatchers.IO) {
+        incomingFramesJob = viewModelScope.launch(Dispatchers.IO) {
             transport.incomingFrames.collect { frame ->
                 when (frame) {
                     is SyncFrame.Disconnect -> {
@@ -366,12 +427,18 @@ class SyncViewModel(
 
                         basePositionMs = incoming.positionMs
                         lastSyncRealtime = SystemClock.elapsedRealtime()
+                        _remotePositionMsFlow.value = incoming.positionMs
 
                         _remotePlaybackState.value = reconciled
                         _activeDeviceId.value = "remote"
-                        if (preferencesRepository?.getPcTrackOrderList()?.isEmpty() != false) {
-                            viewModelScope.launch(Dispatchers.IO) {
-                                transport.sendFrame(SyncFrame.ManifestRequest())
+                        if (preferencesRepository?.pcTrackOrderFlow?.value?.isEmpty() != false) {
+                            val now = SystemClock.elapsedRealtime()
+                            if (!manifestRequestedThisSession || now - lastManifestRequestRealtime > 30_000L) {
+                                manifestRequestedThisSession = true
+                                lastManifestRequestRealtime = now
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    transport.sendFrame(SyncFrame.ManifestRequest())
+                                }
                             }
                         }
                         onRemoteStateReconciled?.invoke(reconciled)
@@ -482,9 +549,10 @@ class SyncViewModel(
     }
 
     private fun reconcilePlaybackState(state: PlaybackState): PlaybackState {
-        val reconciledTrack = state.currentTrack?.let { reconcileTrack(it) }
-        val reconciledQueue = state.queue.map { reconcileTrack(it) }
-        val reconciledUserQueue = state.userQueue.map { reconcileTrack(it) }
+        val index = localTrackIndex
+        val reconciledTrack = state.currentTrack?.let { reconcileTrack(it, index) }
+        val reconciledQueue = state.queue.map { reconcileTrack(it, index) }
+        val reconciledUserQueue = state.userQueue.map { reconcileTrack(it, index) }
         return state.copy(
             currentTrack = reconciledTrack,
             queue = reconciledQueue,
@@ -492,20 +560,29 @@ class SyncViewModel(
         )
     }
 
-    private fun reconcileTrack(remoteTrack: Track): Track {
-        val match = cachedLocalTracks.firstOrNull { local ->
-            val sameTitle = local.title.equals(remoteTrack.title, ignoreCase = true)
-            val sameArtist = local.artist.equals(remoteTrack.artist, ignoreCase = true)
-            if (sameTitle && sameArtist) return@firstOrNull true
-
-            val remoteFilename = remoteTrack.uri.substringAfterLast('/').substringAfterLast('\\')
-            val localFilename = (local.filePath ?: local.uri).substringAfterLast('/').substringAfterLast('\\')
-            if (remoteFilename.isNotBlank() && remoteFilename.equals(localFilename, ignoreCase = true)) return@firstOrNull true
-
-            if (sameTitle && Math.abs(local.durationMs - remoteTrack.durationMs) <= 3000L) return@firstOrNull true
-
-            false
+    private fun findLocalMatchInIndex(remoteTrack: Track, index: LocalTrackIndex): Track? {
+        val titleNorm = remoteTrack.title.trim().lowercase()
+        val artistNorm = remoteTrack.artist.trim().lowercase()
+        if (titleNorm.isNotEmpty()) {
+            index.byTitleArtist["$titleNorm||$artistNorm"]?.let { return it }
         }
+
+        val remoteFilename = remoteTrack.uri.substringAfterLast('/').substringAfterLast('\\').trim().lowercase()
+        if (remoteFilename.isNotEmpty()) {
+            index.byFilename[remoteFilename]?.let { return it }
+        }
+
+        if (titleNorm.isNotEmpty()) {
+            index.byTitle[titleNorm]?.firstOrNull { local ->
+                kotlin.math.abs(local.durationMs - remoteTrack.durationMs) <= 3000L
+            }?.let { return it }
+        }
+
+        return null
+    }
+
+    private fun reconcileTrack(remoteTrack: Track, index: LocalTrackIndex): Track {
+        val match = findLocalMatchInIndex(remoteTrack, index)
 
         if (match != null) {
             return remoteTrack.copy(
@@ -604,7 +681,7 @@ class SyncViewModel(
     }
 
     private fun sendOutputRoutingSync() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 transport.sendFrame(
                     SyncFrame.OutputRoutingSync(
@@ -626,7 +703,7 @@ class SyncViewModel(
             _lastPairingError.value = null
             _connectedEndpoint.value = pairing.endpoint
             lastPairingToken = pairing.endpoint.authToken ?: ""
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 transport.connect(pairing.endpoint)
                     .onFailure { err ->
                         _lastPairingError.value = "Connection setup failed: ${err.message}"
@@ -640,7 +717,7 @@ class SyncViewModel(
     fun disconnect() {
         isManuallyDisconnected = true
         connectJob?.cancel()
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 transport.disconnect()
             } catch (e: Exception) {
@@ -663,7 +740,7 @@ class SyncViewModel(
         isConnectingOrResolving = true
         isManuallyDisconnected = false
         connectJob?.cancel()
-        connectJob = viewModelScope.launch {
+        connectJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 _lastPairingError.value = null
                 val resolver = endpointResolver
@@ -696,7 +773,7 @@ class SyncViewModel(
         val endpoint = ConnectionEndpoint(host = device.ipAddress, port = device.port)
         _connectedEndpoint.value = endpoint
         _connectedServerName.value = device.name
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             transport.connect(endpoint)
                 .onFailure { err ->
                     _lastPairingError.value = "Failed to connect to ${device.name}: ${err.message}"
@@ -706,7 +783,7 @@ class SyncViewModel(
 
     fun swapToLocalDevice() {
         _activeDeviceId.value = "local"
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             transport.sendFrame(SyncFrame.SwapDeviceTarget(targetDeviceId = "local"))
         }
     }
@@ -721,9 +798,10 @@ class SyncViewModel(
     ) {
         lastSyncRealtime = SystemClock.elapsedRealtime()
         basePositionMs = seekPositionMs ?: 0L
+        _remotePositionMsFlow.value = basePositionMs
         _remotePlaybackState.update { it?.copy(isPlaying = true, positionMs = seekPositionMs ?: 0L) }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val command = SyncFrame.PlaybackCommand(
                 action = CommandAction.PLAY_TRACK,
                 trackTitle = trackTitle,
@@ -749,7 +827,7 @@ class SyncViewModel(
                 state.copy(queue = currentQ)
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val command = SyncFrame.PlaybackCommand(
                 action = CommandAction.PLAY_NEXT,
                 trackTitle = track.title,
@@ -771,7 +849,7 @@ class SyncViewModel(
                 state.copy(userQueue = currentUQ)
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val command = SyncFrame.PlaybackCommand(
                 action = CommandAction.ADD_TO_QUEUE,
                 trackTitle = track.title,
@@ -794,7 +872,7 @@ class SyncViewModel(
                 } else state
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.REMOVE_FROM_QUEUE,
@@ -815,7 +893,7 @@ class SyncViewModel(
                 } else state
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.REMOVE_FROM_USER_QUEUE,
@@ -837,7 +915,7 @@ class SyncViewModel(
                 } else state
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.REORDER_USER_QUEUE,
@@ -863,7 +941,7 @@ class SyncViewModel(
                 } else state
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.REORDER_CONTEXT_QUEUE,
@@ -878,7 +956,7 @@ class SyncViewModel(
         _remotePlaybackState.update { state ->
             state?.copy(queue = emptyList(), userQueue = emptyList())
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             transport.sendFrame(
                 SyncFrame.PlaybackCommand(
                     action = CommandAction.CLEAR_QUEUE
@@ -888,19 +966,7 @@ class SyncViewModel(
     }
 
     fun findLocalMatch(remoteTrack: Track): Track? {
-        return cachedLocalTracks.firstOrNull { local ->
-            val sameTitle = local.title.equals(remoteTrack.title, ignoreCase = true)
-            val sameArtist = local.artist.equals(remoteTrack.artist, ignoreCase = true)
-            if (sameTitle && sameArtist) return@firstOrNull true
-
-            val remoteFilename = remoteTrack.uri.substringAfterLast('/').substringAfterLast('\\')
-            val localFilename = (local.filePath ?: local.uri).substringAfterLast('/').substringAfterLast('\\')
-            if (remoteFilename.isNotBlank() && remoteFilename.equals(localFilename, ignoreCase = true)) return@firstOrNull true
-
-            if (sameTitle && Math.abs(local.durationMs - remoteTrack.durationMs) <= 3000L) return@firstOrNull true
-
-            false
-        }
+        return findLocalMatchInIndex(remoteTrack, localTrackIndex)
     }
 
     fun getAllLocalTracks(): List<Track> = cachedLocalTracks
@@ -908,27 +974,32 @@ class SyncViewModel(
     fun sendRemoteCommand(action: CommandAction, seekMs: Long? = null, volume: Float? = null, repeatMode: com.secondjb.prism.domain.model.RepeatMode? = null) {
         when (action) {
             CommandAction.PAUSE -> {
-                val currentPos = _remotePlaybackState.value?.positionMs ?: basePositionMs
+                val currentPos = _remotePositionMsFlow.value
                 basePositionMs = currentPos
-                _remotePlaybackState.update { it?.copy(isPlaying = false) }
+                _remotePlaybackState.update { it?.copy(isPlaying = false, positionMs = currentPos) }
             }
             CommandAction.PLAY -> {
-                val currentPos = _remotePlaybackState.value?.positionMs ?: basePositionMs
+                val currentPos = _remotePositionMsFlow.value
                 basePositionMs = currentPos
                 lastSyncRealtime = SystemClock.elapsedRealtime()
                 _remotePlaybackState.update { it?.copy(isPlaying = true) }
             }
             CommandAction.TOGGLE_PLAY_PAUSE -> {
                 val currentPlaying = _remotePlaybackState.value?.isPlaying == true
-                val currentPos = _remotePlaybackState.value?.positionMs ?: basePositionMs
+                val currentPos = _remotePositionMsFlow.value
                 basePositionMs = currentPos
                 lastSyncRealtime = SystemClock.elapsedRealtime()
-                _remotePlaybackState.update { it?.copy(isPlaying = !currentPlaying) }
+                _remotePlaybackState.update { state ->
+                    if (state == null) null
+                    else if (currentPlaying) state.copy(isPlaying = false, positionMs = currentPos)
+                    else state.copy(isPlaying = true)
+                }
             }
             CommandAction.SEEK -> {
                 if (seekMs != null) {
                     basePositionMs = seekMs
                     lastSyncRealtime = SystemClock.elapsedRealtime()
+                    _remotePositionMsFlow.value = seekMs
                     _remotePlaybackState.update { it?.copy(positionMs = seekMs) }
                 }
             }
@@ -940,7 +1011,7 @@ class SyncViewModel(
             else -> {}
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val command = SyncFrame.PlaybackCommand(
                 action = action,
                 seekPositionMs = seekMs,
@@ -974,7 +1045,7 @@ class SyncViewModel(
             )
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             transport.sendFrame(SyncFrame.ManifestRequest())
         }
     }
@@ -991,22 +1062,31 @@ class SyncViewModel(
             Log.i("PrismSync", "Received and saved PC library order with ${orderList.size} tracks")
         }
         val normalize = { s: String? -> (s ?: "").trim().lowercase() }
-        val localList = cachedLocalTracks
+        val index = localTrackIndex
+        val localList = index.tracks
 
         val missingOnPhone = remoteTracks.filter { remote ->
             val remoteFn = normalize(remote.filename)
             val remoteTitle = normalize(remote.title)
             val remoteArtist = normalize(remote.artist)
 
-            localList.none { local ->
-                val localFn = normalize((local.filePath ?: local.uri).substringAfterLast('/').substringAfterLast('\\'))
-                if (remoteFn.isNotBlank() && localFn == remoteFn) return@none true
-                if (remoteTitle.isNotBlank() && normalize(local.title) == remoteTitle) {
-                    if (remoteArtist.isBlank() || normalize(local.artist).contains(remoteArtist) || remoteArtist.contains(normalize(local.artist))) {
-                        return@none true
-                    }
-                }
-                false
+            val fnMatch = remoteFn.isNotBlank() && index.byFilename.containsKey(remoteFn)
+            val titleArtistMatch = !fnMatch && remoteTitle.isNotBlank() && (index.byTitle[remoteTitle]?.any { local ->
+                val la = normalize(local.artist)
+                remoteArtist.isBlank() || la.contains(remoteArtist) || remoteArtist.contains(la)
+            } == true)
+
+            !fnMatch && !titleArtistMatch
+        }
+
+        val remoteByFilename = HashSet<String>(remoteTracks.size)
+        val remoteByTitle = HashMap<String, MutableList<String>>(remoteTracks.size)
+        for (remote in remoteTracks) {
+            val rFn = normalize(remote.filename)
+            if (rFn.isNotBlank()) remoteByFilename.add(rFn)
+            val rTitle = normalize(remote.title)
+            if (rTitle.isNotBlank()) {
+                remoteByTitle.getOrPut(rTitle) { ArrayList(1) }.add(normalize(remote.artist))
             }
         }
 
@@ -1015,16 +1095,12 @@ class SyncViewModel(
             val localTitle = normalize(local.title)
             val localArtist = normalize(local.artist)
 
-            remoteTracks.none { remote ->
-                val remoteFn = normalize(remote.filename)
-                if (localFn.isNotBlank() && remoteFn == localFn) return@none true
-                if (localTitle.isNotBlank() && normalize(remote.title) == localTitle) {
-                    if (localArtist.isBlank() || normalize(remote.artist).contains(localArtist) || localArtist.contains(normalize(remote.artist))) {
-                        return@none true
-                    }
-                }
-                false
-            }
+            val fnMatch = localFn.isNotBlank() && remoteByFilename.contains(localFn)
+            val titleArtistMatch = !fnMatch && localTitle.isNotBlank() && (remoteByTitle[localTitle]?.any { rArtist ->
+                rArtist.isBlank() || rArtist.contains(localArtist) || localArtist.contains(rArtist)
+            } == true)
+
+            !fnMatch && !titleArtistMatch
         }.map { local ->
             ManifestTrackEntry(
                 filename = (local.filePath ?: local.uri).substringAfterLast('/').substringAfterLast('\\'),
@@ -1064,7 +1140,7 @@ class SyncViewModel(
 
         _fileSyncState.update { it.copy(isSyncing = true, syncProgressPercent = 0f, syncStatusMessage = "Starting safe download...") }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             for ((index, track) in missing.withIndex()) {
                 val progress = (index.toFloat() / missing.size.toFloat())
                 _fileSyncState.update {
@@ -1133,27 +1209,35 @@ class SyncViewModel(
                 val file = if (path != null) File(path) else null
 
                 if (file != null && file.exists()) {
-                    val bytes = file.readBytes()
-                    val totalSize = bytes.size.toLong()
+                    val totalSize = file.length()
                     val chunkSize = 512 * 1024
-                    val totalChunks = Math.ceil(bytes.size.toDouble() / chunkSize).toInt()
+                    val totalChunks = if (totalSize == 0L) 0 else ((totalSize + chunkSize - 1L) / chunkSize).toInt()
+                    val buffer = ByteArray(chunkSize)
 
-                    for (i in 0 until totalChunks) {
-                        val start = i * chunkSize
-                        val end = Math.min(bytes.size, start + chunkSize)
-                        val chunkBytes = bytes.copyOfRange(start, end)
-                        val b64 = Base64.encodeToString(chunkBytes, Base64.NO_WRAP)
+                    FileInputStream(file).use { fis ->
+                        var chunkIndex = 0
+                        while (true) {
+                            var offset = 0
+                            while (offset < chunkSize) {
+                                val read = fis.read(buffer, offset, chunkSize - offset)
+                                if (read == -1) break
+                                offset += read
+                            }
+                            if (offset == 0) break
+                            val b64 = Base64.encodeToString(buffer, 0, offset, Base64.NO_WRAP)
 
-                        transport.sendFrame(
-                            SyncFrame.FileChunk(
-                                fileId = filename,
-                                chunkIndex = i,
-                                totalChunks = totalChunks,
-                                dataBase64 = b64,
-                                sizeBytes = totalSize,
-                                isLast = i == totalChunks - 1
+                            transport.sendFrame(
+                                SyncFrame.FileChunk(
+                                    fileId = filename,
+                                    chunkIndex = chunkIndex,
+                                    totalChunks = totalChunks,
+                                    dataBase64 = b64,
+                                    sizeBytes = totalSize,
+                                    isLast = chunkIndex == totalChunks - 1
+                                )
                             )
-                        )
+                            chunkIndex++
+                        }
                     }
                 }
                 withContext(Dispatchers.Main) {
@@ -1179,30 +1263,29 @@ class SyncViewModel(
     private fun handleIncomingPlaylistSync(playlists: List<SyncPlaylistDto>) {
         val repo = playlistRepository ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            val localTracks = if (cachedLocalTracks.isNotEmpty()) {
-                cachedLocalTracks
-            } else {
+            if (localTrackIndex.tracks.isEmpty()) {
                 try {
-                    localTracksProvider?.invoke()?.also { cachedLocalTracks = it } ?: emptyList()
-                } catch (_: Exception) {
-                    emptyList()
-                }
+                    localTracksProvider?.invoke()?.let { updateLocalTrackCache(it) }
+                } catch (_: Exception) {}
             }
+            val index = localTrackIndex
 
             val mappedPlaylists = playlists.map { syncPl ->
                 val localTrackIds = syncPl.tracks.mapNotNull { trackKey ->
-                    if (localTracks.isEmpty()) return@mapNotNull null
-                    val match = localTracks.firstOrNull { local ->
-                        val localFn = (local.filePath ?: local.uri).substringAfterLast('/').substringAfterLast('\\')
-                        val localFnNoExt = localFn.substringBeforeLast('.', localFn)
-                        val trackFnNoExt = trackKey.filename.substringBeforeLast('.', trackKey.filename)
-                        if (trackKey.filename.isNotBlank() && (localFn.equals(trackKey.filename, ignoreCase = true) || localFnNoExt.equals(trackFnNoExt, ignoreCase = true))) {
-                            return@firstOrNull true
+                    if (index.tracks.isEmpty()) return@mapNotNull null
+                    val fnNorm = trackKey.filename.trim().lowercase()
+                    val fnNoExt = fnNorm.substringBeforeLast('.', fnNorm)
+                    val titleNorm = trackKey.title.trim().lowercase()
+
+                    val match = (if (fnNorm.isNotEmpty()) {
+                        index.byFilename[fnNorm] ?: index.byFilenameNoExt[fnNoExt]
+                    } else null) ?: (if (titleNorm.isNotEmpty()) {
+                        index.byTitle[titleNorm]?.firstOrNull { local ->
+                            trackKey.artist.isBlank() ||
+                                local.artist.contains(trackKey.artist, ignoreCase = true) ||
+                                trackKey.artist.contains(local.artist, ignoreCase = true)
                         }
-                        val sameTitle = local.title.equals(trackKey.title, ignoreCase = true)
-                        val sameArtist = trackKey.artist.isBlank() || local.artist.contains(trackKey.artist, ignoreCase = true) || trackKey.artist.contains(local.artist, ignoreCase = true)
-                        sameTitle && sameArtist
-                    }
+                    } else null)
                     match?.id
                 }
 
@@ -1247,7 +1330,7 @@ class SyncViewModel(
                     cachedLocalTracks
                 } else {
                     try {
-                        localTracksProvider?.invoke()?.also { cachedLocalTracks = it } ?: emptyList()
+                        localTracksProvider?.invoke()?.also { updateLocalTrackCache(it) } ?: emptyList()
                     } catch (_: Exception) {
                         emptyList()
                     }
@@ -1324,20 +1407,32 @@ class SyncViewModel(
         _pendingFamilyPairingDevice.value = null
     }
 
-    override fun onCleared() {
-        super.onCleared()
+    fun cleanup() {
         autoReconnectJob?.cancel()
+        connectJob?.cancel()
+        burstDiscoveryJob?.cancel()
+        positionTickerJob?.cancel()
+        incomingFramesJob?.cancel()
+        connectionStateJob?.cancel()
+        discoveryObserverJob?.cancel()
         networkCallback?.let { cb ->
             try {
                 val cm = context?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 cm?.unregisterNetworkCallback(cb)
             } catch (_: Exception) {}
+            networkCallback = null
         }
-        burstDiscoveryJob?.cancel()
         discoveryManager?.stopDiscovery()
-        viewModelScope.launch {
-            transport.disconnect()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                transport.disconnect()
+            } catch (_: Exception) {}
         }
+    }
+
+    override fun onCleared() {
+        cleanup()
+        super.onCleared()
     }
 }
 
