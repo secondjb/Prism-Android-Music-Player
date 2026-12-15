@@ -31,7 +31,8 @@ data class SleepTimerState(
     val remainingTracks: Int = 0,
     val finishLastSong: Boolean = false,
     val playToEndOfQueue: Boolean = false,
-    val waitingForLastSongToFinish: Boolean = false
+    val waitingForLastSongToFinish: Boolean = false,
+    val switchedFromEndOfQueueByRepeatOne: Boolean = false
 )
 
 class SleepTimerManager(
@@ -46,6 +47,8 @@ class SleepTimerManager(
     private var scheduledCutoffTrackKey: String? = null
     private var scheduledCutoffTargetMs: Long = 0L
     private var lastObservedTrackKey: String? = null
+    private var lastObservedPositionMs: Long = 0L
+    private var lastObservedDurationMs: Long = 0L
     private var lastObservedState: PlaybackState? = null
 
     var isDrivenExternally: Boolean = false
@@ -85,16 +88,24 @@ class SleepTimerManager(
         if (timer.waitingForLastSongToFinish) return true
         if (timer.mode == SleepTimerMode.TRACKS && timer.remainingTracks <= 1) return true
         if (timer.mode == SleepTimerMode.END_OF_QUEUE) {
-            val localEngine = playbackController as? LocalPlaybackEngine
-            val hasCustomQueue = (localEngine?.customQueueIds?.isNotEmpty() == true) || state.userQueue.isNotEmpty()
-            val customQueueRemaining = if (hasCustomQueue) {
-                state.userQueue.size + 1
-            } else {
-                (state.queue.size - state.queueIndex).coerceAtLeast(1)
-            }
-            if (customQueueRemaining <= 1) return true
+            return state.userQueue.isEmpty()
         }
         return false
+    }
+
+    private fun switchEndOfQueueToFinishCurrentSong(state: PlaybackState, finishLastSong: Boolean = _timerState.value.finishLastSong) {
+        lastObservedTrackKey = getTrackKey(state.currentTrack)
+        lastObservedPositionMs = state.positionMs
+        lastObservedDurationMs = state.durationMs
+        _timerState.value = SleepTimerState(
+            isActive = true,
+            mode = SleepTimerMode.TRACKS,
+            remainingTracks = 1,
+            finishLastSong = finishLastSong,
+            playToEndOfQueue = false,
+            switchedFromEndOfQueueByRepeatOne = true
+        )
+        onStartSleepTimerCallback?.invoke(SleepTimerMode.TRACKS, 1L)
     }
 
     private fun scheduleCutoffTimerIfNeeded(
@@ -137,7 +148,17 @@ class SleepTimerManager(
     }
 
     fun handlePlaybackStateUpdate(state: PlaybackState) {
+        val prevState = lastObservedState
         lastObservedState = state
+
+        val activeBeforeRepeatCheck = _timerState.value
+        if (activeBeforeRepeatCheck.isActive &&
+            activeBeforeRepeatCheck.mode == SleepTimerMode.END_OF_QUEUE &&
+            state.repeatMode == RepeatMode.ONE
+        ) {
+            switchEndOfQueueToFinishCurrentSong(state)
+        }
+
         val currentTrack = state.currentTrack ?: return
         val currentTrackKey = getTrackKey(currentTrack) ?: return
 
@@ -150,11 +171,20 @@ class SleepTimerManager(
             }
         }
 
-        if (lastObservedTrackKey != null && lastObservedTrackKey != currentTrackKey) {
-            // Track transitioned!
-            onTrackFinished()
+        val trackChanged = lastObservedTrackKey != null && lastObservedTrackKey != currentTrackKey
+        val repeatOneWrapped = !trackChanged &&
+            lastObservedTrackKey == currentTrackKey &&
+            state.repeatMode == RepeatMode.ONE &&
+            state.isPlaying &&
+            lastObservedDurationMs > 5000L &&
+            lastObservedPositionMs >= (lastObservedDurationMs - 3000L) &&
+            state.positionMs < 1500L
+        if (trackChanged || repeatOneWrapped) {
+            onTrackFinished(prevState)
         }
         lastObservedTrackKey = currentTrackKey
+        lastObservedPositionMs = state.positionMs
+        lastObservedDurationMs = state.durationMs
         scheduleCutoffTimerIfNeeded(state, currentTrackKey, _timerState.value)
     }
 
@@ -166,7 +196,15 @@ class SleepTimerManager(
         if (playToEndOfQueue) {
             cancelTimer()
             val currentState = lastObservedState ?: playbackController.playbackState.value
+            lastObservedState = currentState
             lastObservedTrackKey = getTrackKey(currentState.currentTrack)
+            lastObservedPositionMs = currentState.positionMs
+            lastObservedDurationMs = currentState.durationMs
+            if (currentState.repeatMode == RepeatMode.ONE) {
+                switchEndOfQueueToFinishCurrentSong(currentState, finishLastSong = finishLastSong)
+                scheduleCutoffTimerIfNeeded(currentState, lastObservedTrackKey, _timerState.value)
+                return
+            }
             _timerState.value = SleepTimerState(
                 isActive = true,
                 mode = SleepTimerMode.END_OF_QUEUE,
@@ -228,8 +266,17 @@ class SleepTimerManager(
 
         // Snapshot current track key so we only count down when a track actually finishes
         val currentState = lastObservedState ?: playbackController.playbackState.value
+        lastObservedState = currentState
         val currentTrack = currentState.currentTrack
         lastObservedTrackKey = getTrackKey(currentTrack)
+        lastObservedPositionMs = currentState.positionMs
+        lastObservedDurationMs = currentState.durationMs
+
+        if (playToEndOfQueue && currentState.repeatMode == RepeatMode.ONE) {
+            switchEndOfQueueToFinishCurrentSong(currentState, finishLastSong = finishLastSong)
+            scheduleCutoffTimerIfNeeded(currentState, lastObservedTrackKey, _timerState.value)
+            return
+        }
 
         _timerState.value = SleepTimerState(
             isActive = true,
@@ -250,11 +297,13 @@ class SleepTimerManager(
         scheduledCutoffTrackKey = null
         scheduledCutoffTargetMs = 0L
         lastObservedTrackKey = null
+        lastObservedPositionMs = 0L
+        lastObservedDurationMs = 0L
         _timerState.value = SleepTimerState()
         onCancelSleepTimerCallback?.invoke()
     }
 
-    private fun onTrackFinished() {
+    private fun onTrackFinished(prevState: PlaybackState?) {
         val current = _timerState.value
         if (!current.isActive) return
 
@@ -273,19 +322,9 @@ class SleepTimerManager(
             return
         }
 
-        if (current.playToEndOfQueue) {
-            val localEngine = playbackController as? LocalPlaybackEngine
-            val queue = playbackController.playbackState.value.queue
-            val queueIdx = playbackController.playbackState.value.queueIndex
-
-            // If user added specific custom queue tracks and we're at or past the end of the custom queue
-            if (localEngine != null && localEngine.customQueueIds.isNotEmpty()) {
-                val currentTrack = playbackController.playbackState.value.currentTrack
-                if (currentTrack != null && !localEngine.customQueueIds.contains(currentTrack.id)) {
-                    stopPlayback()
-                    return
-                }
-            } else if (queueIdx >= queue.lastIndex) {
+        if (current.mode == SleepTimerMode.END_OF_QUEUE || current.playToEndOfQueue) {
+            // If userQueue was already empty before this transition, the last custom-queue track just finished.
+            if (prevState == null || prevState.userQueue.isEmpty()) {
                 stopPlayback()
                 return
             }
@@ -457,3 +496,28 @@ fun formatSleepTimerEstimate(
         if (rem == 0L) "${prefix}${hrs}h" else "${prefix}${hrs}h ${rem}m"
     }
 }
+
+/**
+ * Formats a minute duration for the Sleep Timer slider/modal header (e.g. "End of song", "5 minutes", "1 hr 30 mins").
+ */
+fun formatSleepTimerMinutes(minutes: Int): String = when {
+    minutes <= 0 -> "End of song"
+    minutes == 1 -> "1 minute"
+    minutes < 60 -> "$minutes minutes"
+    else -> {
+        val hrs = minutes / 60
+        val rem = minutes % 60
+        if (rem == 0) {
+            if (hrs == 1) "1 hour" else "$hrs hours"
+        } else {
+            val minUnit = if (rem == 1) "min" else "mins"
+            "$hrs hr $rem $minUnit"
+        }
+    }
+}
+
+/**
+ * Formats a track count for the Sleep Timer slider/modal header (e.g. "Finish this track", "3 tracks").
+ */
+fun formatSleepTimerTracks(tracks: Int): String =
+    if (tracks <= 1) "Finish this track" else "$tracks tracks"
