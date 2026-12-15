@@ -35,9 +35,10 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 +-----------------------------------------▼-----------------------------------------+
 |                               Core Subsystems & Services                          |
 |                                                                                   |
-|  [PlaybackEngine.kt] (AndroidX Media3 / ExoPlayer Engine)                         |
-|     ├── Audio Focus, Gapless Transition, Local Output Muting                      |
-|     └── [SleepTimerManager.kt] Countdown Timers & Pause Triggers                 |
+|     ├── [PlaybackEngine.kt] / [LocalPlaybackEngine.kt] + [PlaybackQueueManager.kt]    |
+|     │     ├── Two-Tier Queue, Reshuffle-on-Wrap, Cycle Preservation & Lyrics Bridge   |
+|     │     └── [ReplayGainEngine.kt] (Sample-Accurate PCM Gain + Peak Limiter Sink)  |
+|     └── [PrismPlaybackService.kt] (ExoPlayer + PrismRenderersFactory + MediaSession)  |
 |                                                                                   |
 |  [P2pSyncClient.kt] (OkHttp WebSocket Client + NsdManager mDNS)                   |
 |     ├── Bi-directional SyncFrame Protocol (`command`, `state_sync`, `stats_sync`) |
@@ -45,8 +46,8 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |                                                                                   |
 |  Storage & Persistence:                                                           |
 |     ├── [MediaStoreAudioRepository.kt] Local Device Audio & Tag Extraction        |
-|     ├── [AudioTagMetadataExtractor.kt] Embedded Quality, Bitrate, Format Badges    |
-|     ├── [PrismPreferencesRepository.kt] Jetpack DataStore (Settings & Pairing)    |
+|     ├── [AudioTagMetadataExtractor.kt] (Lyrics, ReplayGain Vorbis/ID3v2/APEv2/MP4)  |
+|     ├── [PrismPreferencesRepository.kt] SharedPrefs & Persisted Queue (`originalQueue`) |
 |     ├── [PlaylistRepository.kt] JSON Custom Playlists                             |
 |     └── [ListeningStatsEngine.kt] SQLite Database (`listening_stats.db`)          |
 +-----------------------------------------------------------------------------------+
@@ -56,11 +57,16 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 
 ## 2. Audio Playback & Engine Architecture (`core/playback/`)
 
-### 2.1 Playback Engine (`PlaybackEngine.kt`, `LocalPlaybackEngine.kt`, `PrismPlaybackService.kt`)
+### 2.1 Playback Engine (`PlaybackEngine.kt`, `LocalPlaybackEngine.kt`, `PlaybackQueueManager.kt`, `PrismPlaybackService.kt`)
 Playback is powered by **AndroidX Media3 (ExoPlayer)**:
-1. **Audio Quality & Buffering**:
-   - `PrismPlaybackService` configures `DefaultRenderersFactory` with `setEnableAudioFloatOutput(true)` for 32-bit float PCM output on hi-res lossless tracks (24-bit/32-bit FLAC/WAV) and `DefaultLoadControl` tuned for local/LAN playback (`15s`–`30s` buffers) to minimize RAM footprint. `ForwardingPlayer` is the single dispatch point for external next/previous media commands, and `onDestroy()` preserves activity/engine-owned `MediaSessionBridge` callbacks.
-   - `LocalPlaybackEngine` maintains ExoPlayer as a 2-item sliding window (`[current, next]`, including on `handoffFromRemote` and `syncFromRemoteQueue`), keeps `_positionMsFlow` synced on seeks/transitions, flushes active elapsed listening time on lifecycle/pause/transition boundaries (deduplicating `STATE_ENDED` vs `advanceNextTrack`), and inspects ExoPlayer's active `Tracks` (`onTracksChanged`) to report real decoded `sampleRate`, `bitDepth`, `channels`, and `bitRateKbps` on `currentTrack`.
+1. **Audio Quality, ReplayGain & Buffering**:
+   - `PrismPlaybackService` configures `PrismRenderersFactory` (`enableAudioFloatOutput(true)` for 24-bit/32-bit lossless float PCM + `enableAudioTrackPlaybackParams(true)`) and `DefaultLoadControl` tuned for local/LAN playback (`15s`–`30s` buffers) to minimize RAM footprint. `ForwardingPlayer` is the single dispatch point for external next/previous media commands, and `onDestroy()` preserves activity/engine-owned `MediaSessionBridge` callbacks.
+   - `LocalPlaybackEngine` delegates queue, shuffle, persistence hydration, and remote reconciliation state to pure-Kotlin `PlaybackQueueManager`, maintaining ExoPlayer as a normalized 2-item sliding window (`[current, next]`, trimming consumed items before `currentMediaItemIndex` and verifying `mediaId` continuity across gapless transitions), keeps `_positionMsFlow` synced, and inspects ExoPlayer's active `Tracks` (`onTracksChanged`) to report real decoded `sampleRate`, `bitDepth`, `channels`, and `bitRateKbps` on `currentTrack`.
+   - **Shuffle & Queue Integrity**: `PlaybackQueueManager` preserves `originalQueue` in `persisted_queue.json`, hydrates `isShuffleEnabled`/`repeatMode` preferences even on cold empty state, supports direct `shufflePlay(...)` from all-library/playlist actions, isolates `toggleShuffle()` when playing transient `userQueue` tracks, reshuffles on `RepeatMode.ALL` wraps without consecutive duplicates, keeps `currentQueueIndex` pinned across `reorderQueue`, and preserves larger local superset queues against 100-track remote sync slices (`p2pSync.ts`).
+2. **ReplayGain Pipeline (`ReplayGainEngine.kt`, `AudioTagMetadataExtractor.kt`)**:
+   - `AudioTagMetadataExtractor` extracts `ReplayGainTags` (`REPLAYGAIN_TRACK_GAIN`/`PEAK`, `REPLAYGAIN_ALBUM_GAIN`/`PEAK`, `RVA2`, and Opus `R128_*` Q7.8) across FLAC Vorbis Comments, Ogg Vorbis/Opus, ID3v2.3/2.4 (`TXXX`/`RVA2`), RIFF WAV `id3 `, seekable APEv2 footers, and seekable MP4/M4A `moov.udta.meta.ilst.----` atoms.
+   - Because ExoPlayer bypasses `audioProcessorChain` when float PCM output is active, `PrismRenderersFactory` wraps `DefaultAudioSink` in `ReplayGainAudioSink` (`ForwardingAudioSink`) and subclasses `MediaCodecAudioRenderer` (`PrismMediaCodecAudioRenderer`) so `activeTrackId` switches sample-accurately on `onProcessedStreamChange` / `onPositionReset`.
+   - `ReplayGainCalculator` applies `ReplayGainMode` (`TRACK` / `ALBUM` / `OFF`) with `-6.5 dB` untagged preamp fallback matching Prism Windows and peak ceiling anti-clipping (`min(linear, 1.0f / peak)`), scaling `8/16/24/32-bit` integer and `32-bit float` PCM buffers via `PcmGainScaler`.
 2. **Audio Routing**:
    - Supports seamless switching between `local` and `desktop` output modes.
    - When Desktop Output is active in remote-only mode (`isRemoteOnlyActive = true`), local ExoPlayer audio output is muted or paused while maintaining UI state synchronization.
@@ -144,8 +150,9 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
    - Always use standard **Material Design 3 icons** (`Icons.Outlined.*`, `Icons.Default.*`).
    - Outlined Timer: Use `Icons.Outlined.Timer` directly (`androidx.compose.material.icons.outlined.Timer`).
    - Custom Vector Drawables are reserved exclusively for brand-specific or non-standard icons (e.g. Lucide's tilted handheld karaoke mic `ic_karaoke_mic.xml`).
-2. **Text Contrast over Album Art**:
+2. **Text Contrast & Layout Stability over Album Art**:
    - Now Playing screens and lyric preview cards sit on top of dynamic fluid artwork backdrops.
    - Text elements must specify high-contrast colors (e.g. `Color.White`, `Color.White.copy(alpha = 0.8f)`) to remain fully legible regardless of artwork palette extraction.
+   - `NowPlayingScreen` single-line metadata fields (album, title, artist) use `StableSingleLineTextSlot` with fixed font-scaled heights and `PlatformTextStyle(includeFontPadding = false)` / `LineHeightStyle.Trim.Both` so CJK / non-Latin fallback fonts never shift downstream elements vertically.
 3. **Regression Testing**:
-   - All code changes must pass the 26 unit and integration tests via `.\Run-Regression-Tests.bat`.
+   - All code changes must pass the regression suite (`PrismRegressionTestSuite` covering domain, playback, ReplayGain, queue/shuffle, metadata extraction, lyrics, stats, and sync) via `.\Run-Regression-Tests.bat` / `.\gradlew.bat testDebugUnitTest`.

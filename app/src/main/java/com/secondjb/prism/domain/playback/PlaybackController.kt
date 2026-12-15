@@ -19,6 +19,12 @@ interface PlaybackController {
     fun playTrack(track: Track, queue: List<Track>, startIndex: Int, playlistId: String?) {
         playTrack(track, queue, startIndex)
     }
+    fun shufflePlay(tracks: List<Track>, playlistId: String? = null) {
+        if (tracks.isNotEmpty()) {
+            val shuffled = tracks.shuffled()
+            playTrack(shuffled.first(), shuffled, 0, playlistId)
+        }
+    }
     fun playQueueIndex(index: Int) {}
     fun playUserQueueIndex(index: Int) {}
     fun prepareTrack(track: Track, queue: List<Track> = listOf(track), startIndex: Int = -1) {}

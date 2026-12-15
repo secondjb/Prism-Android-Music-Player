@@ -30,6 +30,7 @@ data class PairedDevice(
 data class PersistedQueueState(
     val userQueue: List<Track> = emptyList(),
     val contextQueue: List<Track> = emptyList(),
+    val originalQueue: List<Track> = emptyList(),
     val currentIndex: Int = -1,
     val currentTrackId: String? = null,
     val activePlaylistId: String? = null,
@@ -383,6 +384,7 @@ class PrismPreferencesRepository(context: Context) {
     fun saveQueueState(
         userQueue: List<Track>,
         contextQueue: List<Track>,
+        originalQueue: List<Track> = contextQueue,
         currentIndex: Int,
         currentTrackId: String?,
         activePlaylistId: String?,
@@ -393,6 +395,7 @@ class PrismPreferencesRepository(context: Context) {
         val state = PersistedQueueState(
             userQueue = userQueue,
             contextQueue = contextQueue,
+            originalQueue = originalQueue,
             currentIndex = currentIndex,
             currentTrackId = currentTrackId,
             activePlaylistId = activePlaylistId,

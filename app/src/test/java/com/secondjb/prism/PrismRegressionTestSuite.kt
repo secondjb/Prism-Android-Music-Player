@@ -7,6 +7,8 @@ import com.secondjb.prism.data.MediaStoreAudioRepositoryTest
 import com.secondjb.prism.domain.DomainModelsTest
 import com.secondjb.prism.playback.PlaybackEngineTest
 import com.secondjb.prism.playback.PlaybackRegressionTest
+import com.secondjb.prism.playback.QueueAndShuffleTest
+import com.secondjb.prism.playback.ReplayGainEngineTest
 import com.secondjb.prism.playback.SleepTimerManagerTest
 import com.secondjb.prism.stats.ListeningStatsTest
 import com.secondjb.prism.sync.SyncProtocolTest
@@ -28,6 +30,8 @@ import org.junit.runners.Suite
     PaletteThemingTest::class,
     PlaybackEngineTest::class,
     PlaybackRegressionTest::class,
+    ReplayGainEngineTest::class,
+    QueueAndShuffleTest::class,
     SleepTimerManagerTest::class,
     MediaStoreAudioRepositoryTest::class,
     LibraryUiStateTest::class,
