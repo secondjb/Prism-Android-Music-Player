@@ -3,6 +3,8 @@ package com.secondjb.prism.playback
 import com.secondjb.prism.core.playback.SleepTimerManager
 import com.secondjb.prism.core.playback.SleepTimerMode
 import com.secondjb.prism.core.playback.calculateCustomQueueRemainingSeconds
+import com.secondjb.prism.core.playback.calculateTimeBasedSleepTimerSeconds
+import com.secondjb.prism.core.playback.calculateTracksSleepTimerRemainingSeconds
 import com.secondjb.prism.core.playback.formatSleepTimerEstimate
 import com.secondjb.prism.domain.model.PlaybackState
 import com.secondjb.prism.domain.model.RepeatMode
@@ -132,5 +134,118 @@ class SleepTimerManagerTest {
         // Over 1 hour formatting
         assertEquals("~1h 15m", formatSleepTimerEstimate(4500L, includeTilde = true))
         assertEquals("1h 15m", formatSleepTimerEstimate(4500L, includeTilde = false, minimumOneMinuteWhenPositive = true))
+    }
+
+    @Test
+    fun testZeroMinutesStartsEndOfCurrentSongWithoutImmediatePause() {
+        manager.startTimerByMinutes(0, finishLastSong = false, playToEndOfQueue = false)
+
+        val state = manager.timerState.value
+        assertTrue(state.isActive)
+        assertEquals(SleepTimerMode.TRACKS, state.mode)
+        assertEquals(1, state.remainingTracks)
+        assertFalse(controller.pauseCalled)
+
+        controller.transitionToTrack(track2)
+        assertTrue(controller.pauseCalled)
+        assertFalse(manager.timerState.value.isActive)
+    }
+
+    @Test
+    fun testStartTimerByMinutesWithPlayToEndOfQueueEntersEndOfQueueMode() {
+        manager.startTimerByMinutes(5, finishLastSong = true, playToEndOfQueue = true)
+
+        val state = manager.timerState.value
+        assertTrue(state.isActive)
+        assertEquals(SleepTimerMode.END_OF_QUEUE, state.mode)
+        assertTrue(state.playToEndOfQueue)
+        assertTrue(state.finishLastSong)
+        assertFalse(controller.pauseCalled)
+    }
+
+    @Test
+    fun testTimeBasedSleepTimerEstimationAccountsForFinishLastSong() {
+        // track1 = 180s (60s elapsed -> 120s left), track2 = 200s, track3 = 220s
+        val queue = listOf(track1, track2, track3)
+
+        // When finishLastSong is false, returns raw remaining timer seconds (180s)
+        val withoutFinishLast = calculateTimeBasedSleepTimerSeconds(
+            remainingTimerSeconds = 180L,
+            finishLastSong = false,
+            waitingForLastSongToFinish = false,
+            userQueue = emptyList(),
+            queue = queue,
+            queueIndex = 0,
+            currentTrackDurationMs = 180_000L,
+            currentTrackPositionMs = 60_000L
+        )
+        assertEquals(180L, withoutFinishLast)
+
+        // When finishLastSong is true and 180s expires 60s into track2 (200s), total is 120s + 200s = 320s
+        val withFinishLast = calculateTimeBasedSleepTimerSeconds(
+            remainingTimerSeconds = 180L,
+            finishLastSong = true,
+            waitingForLastSongToFinish = false,
+            userQueue = emptyList(),
+            queue = queue,
+            queueIndex = 0,
+            currentTrackDurationMs = 180_000L,
+            currentTrackPositionMs = 60_000L
+        )
+        assertEquals(320L, withFinishLast)
+
+        // User queue takes precedence over context queue: track3 (220s) queued next -> 120s + 220s = 340s
+        val withUserQueue = calculateTimeBasedSleepTimerSeconds(
+            remainingTimerSeconds = 180L,
+            finishLastSong = true,
+            waitingForLastSongToFinish = false,
+            userQueue = listOf(track3),
+            queue = queue,
+            queueIndex = 0,
+            currentTrackDurationMs = 180_000L,
+            currentTrackPositionMs = 60_000L
+        )
+        assertEquals(340L, withUserQueue)
+
+        // When waitingForLastSongToFinish is true, returns remaining time of current track
+        val waitingForFinish = calculateTimeBasedSleepTimerSeconds(
+            remainingTimerSeconds = 0L,
+            finishLastSong = true,
+            waitingForLastSongToFinish = true,
+            userQueue = emptyList(),
+            queue = queue,
+            queueIndex = 0,
+            currentTrackDurationMs = 180_000L,
+            currentTrackPositionMs = 90_000L
+        )
+        assertEquals(90L, waitingForFinish)
+
+        // RepeatMode.ONE extends to end of repeated current track: 120s + 180s = 300s
+        val repeatOne = calculateTimeBasedSleepTimerSeconds(
+            remainingTimerSeconds = 200L,
+            finishLastSong = true,
+            waitingForLastSongToFinish = false,
+            userQueue = emptyList(),
+            queue = queue,
+            queueIndex = 0,
+            currentTrackDurationMs = 180_000L,
+            currentTrackPositionMs = 60_000L,
+            repeatMode = RepeatMode.ONE
+        )
+        assertEquals(300L, repeatOne)
+    }
+
+    @Test
+    fun testTracksSleepTimerEstimationIncludesUserQueue() {
+        // track1 has 120s remaining; userQueue has track3 (220s); 2 tracks -> 120 + 220 = 340s
+        val secs = calculateTracksSleepTimerRemainingSeconds(
+            remainingTracks = 2,
+            userQueue = listOf(track3),
+            queue = listOf(track1, track2),
+            queueIndex = 0,
+            currentTrackDurationMs = 180_000L,
+            currentTrackPositionMs = 60_000L
+        )
+        assertEquals(340L, secs)
     }
 }

@@ -1,6 +1,7 @@
 package com.secondjb.prism.core.playback
 
 import com.secondjb.prism.domain.model.PlaybackState
+import com.secondjb.prism.domain.model.RepeatMode
 import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.domain.playback.PlaybackController
 import kotlinx.coroutines.CoroutineScope
@@ -162,16 +163,35 @@ class SleepTimerManager(
         finishLastSong: Boolean = false,
         playToEndOfQueue: Boolean = false
     ) {
+        if (playToEndOfQueue) {
+            cancelTimer()
+            val currentState = lastObservedState ?: playbackController.playbackState.value
+            lastObservedTrackKey = getTrackKey(currentState.currentTrack)
+            _timerState.value = SleepTimerState(
+                isActive = true,
+                mode = SleepTimerMode.END_OF_QUEUE,
+                finishLastSong = finishLastSong,
+                playToEndOfQueue = true
+            )
+            scheduleCutoffTimerIfNeeded(currentState, lastObservedTrackKey, _timerState.value)
+            return
+        }
+
+        if (minutes <= 0) {
+            startTimerByTracks(tracksCount = 1, finishLastSong = finishLastSong, playToEndOfQueue = false)
+            return
+        }
+
         cancelTimer()
         val totalSecs = (minutes * 60).toLong()
 
         _timerState.value = SleepTimerState(
             isActive = true,
-            mode = if (playToEndOfQueue) SleepTimerMode.END_OF_QUEUE else SleepTimerMode.TIME,
+            mode = SleepTimerMode.TIME,
             remainingSeconds = totalSecs,
             totalSeconds = totalSecs,
             finishLastSong = finishLastSong,
-            playToEndOfQueue = playToEndOfQueue
+            playToEndOfQueue = false
         )
         onStartSleepTimerCallback?.invoke(SleepTimerMode.TIME, minutes.toLong())
 
@@ -303,6 +323,118 @@ fun calculateCustomQueueRemainingSeconds(
     val currentTrackRemainingSecs =
         (currentTrackDurationMs - currentTrackPositionMs).coerceAtLeast(0L) / 1000L
     return currentTrackRemainingSecs + userQueue.sumOf { it.durationSecs }
+}
+
+/**
+ * Calculates estimated remaining playback duration in seconds for a track-count sleep timer,
+ * accounting for the current track's remaining duration, `userQueue`, and upcoming `queue` tracks.
+ */
+fun calculateTracksSleepTimerRemainingSeconds(
+    remainingTracks: Int,
+    userQueue: List<Track>,
+    queue: List<Track>,
+    queueIndex: Int,
+    currentTrackDurationMs: Long,
+    currentTrackPositionMs: Long,
+    fallbackTrackDurationSecs: Long = 210L
+): Long {
+    if (remainingTracks <= 0) return 0L
+    val currentTrackRemainingSecs = if (currentTrackDurationMs > 0L) {
+        (currentTrackDurationMs - currentTrackPositionMs).coerceAtLeast(0L) / 1000L
+    } else {
+        fallbackTrackDurationSecs
+    }
+    if (remainingTracks == 1) return currentTrackRemainingSecs
+
+    val upcomingNeeded = remainingTracks - 1
+    val contextUpcoming = if (queueIndex >= 0) queue.drop(queueIndex + 1) else queue
+    val upcomingPool = userQueue + contextUpcoming
+    val taken = upcomingPool.take(upcomingNeeded)
+    var totalSecs = currentTrackRemainingSecs + taken.sumOf {
+        if (it.durationSecs > 0L) it.durationSecs else fallbackTrackDurationSecs
+    }
+    if (taken.size < upcomingNeeded) {
+        totalSecs += (upcomingNeeded - taken.size) * fallbackTrackDurationSecs
+    }
+    return totalSecs
+}
+
+/**
+ * Estimates total seconds until playback actually stops for a time-based sleep timer.
+ * When [finishLastSong] is true (or [waitingForLastSongToFinish] is true), extends the estimate
+ * to the end of whichever track will be playing when the countdown expires.
+ */
+fun calculateTimeBasedSleepTimerSeconds(
+    remainingTimerSeconds: Long,
+    finishLastSong: Boolean,
+    waitingForLastSongToFinish: Boolean,
+    userQueue: List<Track>,
+    queue: List<Track>,
+    queueIndex: Int,
+    currentTrackDurationMs: Long,
+    currentTrackPositionMs: Long,
+    repeatMode: RepeatMode = RepeatMode.OFF
+): Long {
+    val currentRemainingSecs = if (currentTrackDurationMs > 0L) {
+        (currentTrackDurationMs - currentTrackPositionMs).coerceAtLeast(0L) / 1000L
+    } else {
+        0L
+    }
+
+    if (waitingForLastSongToFinish) {
+        return currentRemainingSecs
+    }
+    if (!finishLastSong) {
+        return if (remainingTimerSeconds <= 0L) currentRemainingSecs else remainingTimerSeconds
+    }
+    if (remainingTimerSeconds <= 0L) {
+        return currentRemainingSecs
+    }
+    if (currentTrackDurationMs <= 0L) {
+        return remainingTimerSeconds
+    }
+
+    var elapsedSecs = currentRemainingSecs
+    if (elapsedSecs >= remainingTimerSeconds) {
+        return elapsedSecs
+    }
+
+    if (repeatMode == RepeatMode.ONE) {
+        val trackSecs = currentTrackDurationMs / 1000L
+        if (trackSecs <= 0L) return remainingTimerSeconds
+        val needed = remainingTimerSeconds - elapsedSecs
+        val cycles = (needed + trackSecs - 1L) / trackSecs
+        return elapsedSecs + cycles * trackSecs
+    }
+
+    val contextUpcoming = if (queueIndex >= 0) queue.drop(queueIndex + 1) else emptyList()
+    val upcoming = userQueue + contextUpcoming
+    for (track in upcoming) {
+        val secs = track.durationSecs
+        if (secs > 0L) {
+            elapsedSecs += secs
+            if (elapsedSecs >= remainingTimerSeconds) return elapsedSecs
+        }
+    }
+
+    if (repeatMode == RepeatMode.ALL && queue.isNotEmpty()) {
+        val queueTotalSecs = queue.sumOf { it.durationSecs }
+        if (queueTotalSecs > 0L) {
+            val remainingNeeded = remainingTimerSeconds - elapsedSecs
+            val fullCycles = remainingNeeded / queueTotalSecs
+            elapsedSecs += fullCycles * queueTotalSecs
+            if (elapsedSecs >= remainingTimerSeconds) return elapsedSecs
+            for (track in queue) {
+                val secs = track.durationSecs
+                if (secs > 0L) {
+                    elapsedSecs += secs
+                    if (elapsedSecs >= remainingTimerSeconds) return elapsedSecs
+                }
+            }
+        }
+    }
+
+    return maxOf(remainingTimerSeconds, elapsedSecs)
 }
 
 /**

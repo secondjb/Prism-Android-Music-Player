@@ -38,6 +38,20 @@ data class PersistedQueueState(
     val repeatMode: String = "OFF"
 )
 
+enum class AllSongsQuickAction(val key: String, val label: String) {
+    FAVORITE("FAVORITE", "Favorite"),
+    ADD_TO_QUEUE("ADD_TO_QUEUE", "Add to Queue"),
+    PLAY_NEXT("PLAY_NEXT", "Play Next");
+
+    companion object {
+        fun fromKey(value: String?): AllSongsQuickAction {
+            return entries.firstOrNull {
+                it.key.equals(value, ignoreCase = true) || it.name.equals(value, ignoreCase = true)
+            } ?: FAVORITE
+        }
+    }
+}
+
 /**
  * Manages persisted user preferences for Prism Android with feature parity to Prism Windows.
  */
@@ -64,6 +78,8 @@ data class PrismPreferences(
     val artistSortOption: String = "NAME_ASC",
     val playlistSortOption: String = "NAME_ASC",
     val libraryFilterChip: String = "ALL_SONGS",
+    val allSongsQuickAction: String = AllSongsQuickAction.FAVORITE.key,
+    val sleepTimerFinishLastSong: Boolean = false,
     val downloadArtistImages: Boolean = true,
     val artistImagesWifiOnly: Boolean = true,
 
@@ -92,14 +108,19 @@ data class PrismPreferences(
     val checkUpdatesOnStartup: Boolean = true
 )
 
-class PrismPreferencesRepository(context: Context) {
+class PrismPreferencesRepository internal constructor(
+    private val prefs: SharedPreferences,
+    private val filesDir: File
+) {
+    constructor(context: Context) : this(
+        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+        filesDir = context.applicationContext.filesDir
+    )
 
-    private val appContext = context.applicationContext
-    private val prefs: SharedPreferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val queueFileLock = Any()
     private val persistedQueueFile: File by lazy {
-        File(appContext.filesDir, PERSISTED_QUEUE_FILE)
+        File(filesDir, PERSISTED_QUEUE_FILE)
     }
 
     private val _preferences = MutableStateFlow(loadPreferences())
@@ -143,6 +164,8 @@ class PrismPreferencesRepository(context: Context) {
             artistSortOption = prefs.getString(KEY_ARTIST_SORT_OPTION, "NAME_ASC") ?: "NAME_ASC",
             playlistSortOption = prefs.getString(KEY_PLAYLIST_SORT_OPTION, "NAME_ASC") ?: "NAME_ASC",
             libraryFilterChip = prefs.getString(KEY_LIBRARY_FILTER_CHIP, "ALL_SONGS") ?: "ALL_SONGS",
+            allSongsQuickAction = AllSongsQuickAction.fromKey(prefs.getString(KEY_ALL_SONGS_QUICK_ACTION, AllSongsQuickAction.FAVORITE.key)).key,
+            sleepTimerFinishLastSong = prefs.getBoolean(KEY_SLEEP_TIMER_FINISH_LAST_SONG, false),
             downloadArtistImages = prefs.getBoolean(KEY_DOWNLOAD_ARTIST_IMAGES, true),
             artistImagesWifiOnly = prefs.getBoolean(KEY_ARTIST_IMAGES_WIFI_ONLY, true)
         )
@@ -201,6 +224,17 @@ class PrismPreferencesRepository(context: Context) {
     fun setLibraryFilterChip(chip: String) {
         prefs.edit().putString(KEY_LIBRARY_FILTER_CHIP, chip).apply()
         _preferences.value = _preferences.value.copy(libraryFilterChip = chip)
+    }
+
+    fun setAllSongsQuickAction(action: String) {
+        val normalized = AllSongsQuickAction.fromKey(action).key
+        prefs.edit().putString(KEY_ALL_SONGS_QUICK_ACTION, normalized).apply()
+        _preferences.value = _preferences.value.copy(allSongsQuickAction = normalized)
+    }
+
+    fun setSleepTimerFinishLastSong(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SLEEP_TIMER_FINISH_LAST_SONG, enabled).apply()
+        _preferences.value = _preferences.value.copy(sleepTimerFinishLastSong = enabled)
     }
 
     fun savePcTrackOrderList(order: List<String>) {
@@ -487,6 +521,8 @@ class PrismPreferencesRepository(context: Context) {
         private const val KEY_ARTIST_SORT_OPTION = "key_artist_sort_option"
         private const val KEY_PLAYLIST_SORT_OPTION = "key_playlist_sort_option"
         private const val KEY_LIBRARY_FILTER_CHIP = "key_library_filter_chip"
+        private const val KEY_ALL_SONGS_QUICK_ACTION = "key_all_songs_quick_action"
+        private const val KEY_SLEEP_TIMER_FINISH_LAST_SONG = "key_sleep_timer_finish_last_song"
         private const val KEY_PC_TRACK_ORDER = "key_pc_track_order"
         private const val KEY_DOWNLOAD_ARTIST_IMAGES = "key_download_artist_images"
         private const val KEY_ARTIST_IMAGES_WIFI_ONLY = "key_artist_images_wifi_only"

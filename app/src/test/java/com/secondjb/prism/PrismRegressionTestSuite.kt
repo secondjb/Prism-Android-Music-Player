@@ -1,6 +1,7 @@
 package com.secondjb.prism
 
 import com.secondjb.prism.core.data.PlaylistRepositoryTest
+import com.secondjb.prism.core.data.PrismPreferencesRepositoryTest
 import com.secondjb.prism.core.metadata.AudioTagMetadataExtractorTest
 import com.secondjb.prism.core.update.UpdateCheckerTest
 import com.secondjb.prism.data.MediaStoreAudioRepositoryTest
@@ -35,6 +36,7 @@ import org.junit.runners.Suite
     LrcParserTest::class,
     AudioTagMetadataExtractorTest::class,
     PlaylistRepositoryTest::class,
+    PrismPreferencesRepositoryTest::class,
     SyncProtocolTest::class,
     ListeningStatsTest::class,
     UpdateCheckerTest::class

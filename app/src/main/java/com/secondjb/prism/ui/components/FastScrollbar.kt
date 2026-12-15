@@ -15,12 +15,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -134,13 +134,42 @@ fun rememberFastScrollableState(lazyGridState: LazyGridState): FastScrollableSta
 
 /**
  * Extracts a clean single section character/label for fast scroller indicators.
- * Skips leading non-alphanumeric punctuation; numbers group into '#'.
+ * Skips leading non-alphanumeric punctuation without substring allocations; numbers group into '#'.
  */
 fun getSectionHeader(text: String?): String {
-    if (text.isNullOrBlank()) return "#"
-    val trimmed = text.trim()
-    val firstAlphaNumeric = trimmed.firstOrNull { it.isLetterOrDigit() } ?: return "#"
-    return if (firstAlphaNumeric.isLetter()) firstAlphaNumeric.uppercaseChar().toString() else "#"
+    if (text.isNullOrEmpty()) return "#"
+    for (i in 0 until text.length) {
+        val ch = text[i]
+        if (ch.isLetterOrDigit()) {
+            return if (ch.isLetter()) ch.uppercaseChar().toString() else "#"
+        }
+    }
+    return "#"
+}
+
+/**
+ * Formats a track duration in milliseconds into a compact O(1) scrollbar label (e.g., "3:45", "1:02:05")
+ * without using `String.format` allocations during fast scrolling.
+ */
+fun formatScrollbarDuration(durationMs: Long): String {
+    if (durationMs <= 0L) return "0:00"
+    val totalSecs = durationMs / 1000L
+    val hours = totalSecs / 3600L
+    val minutes = (totalSecs % 3600L) / 60L
+    val seconds = totalSecs % 60L
+    return buildString(8) {
+        if (hours > 0L) {
+            append(hours)
+            append(':')
+            append((minutes / 10L).toInt())
+            append((minutes % 10L).toInt())
+        } else {
+            append(minutes)
+        }
+        append(':')
+        append((seconds / 10L).toInt())
+        append((seconds % 10L).toInt())
+    }
 }
 
 /**
@@ -360,17 +389,25 @@ fun FastScrollbar(
                 )
             }
 
-            // Section indicator bubble while dragging
-            val dragTargetIndex by remember(maxThumbOffset, totalItems) {
+            // Section indicator bubble while dragging: derivedStateOf ensures recomposition only when
+            // the resolved label text actually changes, avoiding per-frame recompositions during scroll.
+            val currentSectionLabel by rememberUpdatedState(sectionLabel)
+            val bubbleLabel by remember {
                 derivedStateOf {
-                    val fraction = if (maxThumbOffset > 0f) dragOffsetPx / maxThumbOffset else 0f
-                    calculateTargetIndex(fraction, totalItems)
+                    if (!isDragging) {
+                        null
+                    } else {
+                        val fn = currentSectionLabel ?: return@derivedStateOf null
+                        val maxOffset = currentMaxOffset
+                        val fraction = if (maxOffset > 0f) dragOffsetPx / maxOffset else 0f
+                        val idx = calculateTargetIndex(fraction, currentTotalItems)
+                        fn(idx)
+                    }
                 }
             }
-            val label = if (isDragging) sectionLabel?.invoke(dragTargetIndex) else null
 
             AnimatedVisibility(
-                visible = isDragging && !label.isNullOrBlank(),
+                visible = isDragging && !bubbleLabel.isNullOrBlank(),
                 enter = fadeIn(tween(120)) + scaleIn(tween(120)),
                 exit = fadeOut(tween(120)) + scaleOut(tween(120)),
                 modifier = Modifier
@@ -392,18 +429,31 @@ fun FastScrollbar(
                         )
                     }
             ) {
+                val displayText = bubbleLabel.orEmpty()
+                val isCompactLabel = displayText.length <= 2
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
                     shadowElevation = 6.dp,
-                    modifier = Modifier.size(46.dp)
+                    modifier = Modifier
+                        .height(46.dp)
+                        .defaultMinSize(minWidth = 46.dp, minHeight = 46.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = if (isCompactLabel) 0.dp else 12.dp)
+                    ) {
                         Text(
-                            text = label?.take(2)?.uppercase() ?: "",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = displayText,
+                            style = if (isCompactLabel) {
+                                MaterialTheme.typography.titleMedium
+                            } else {
+                                MaterialTheme.typography.labelLarge
+                            },
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }

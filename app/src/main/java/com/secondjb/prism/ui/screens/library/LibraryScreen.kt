@@ -55,6 +55,7 @@ import java.io.FileOutputStream
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
@@ -117,6 +118,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.secondjb.prism.core.data.AllSongsQuickAction
 import com.secondjb.prism.domain.model.Album
 import com.secondjb.prism.domain.model.Artist
 import com.secondjb.prism.domain.model.Playlist
@@ -468,6 +470,7 @@ fun LibraryScreen(
                         if (uiState.isGridView) {
                             TrackGridView(
                                 tracks = uiState.filteredTracks,
+                                songSortOption = uiState.songSortOption,
                                 pinnedIds = uiState.pinnedIds,
                                 selectedTrackIds = selectedTrackIds,
                                 searchQuery = uiState.searchQuery,
@@ -479,6 +482,10 @@ fun LibraryScreen(
                                     }
                                 },
                                 onTogglePin = onTogglePin,
+                                onMoreClick = {
+                                    actionTrack = it
+                                    actionTrackIsInPlaylist = false
+                                },
                                 onTrackClick = onTrackClick
                             )
                         } else {
@@ -487,6 +494,8 @@ fun LibraryScreen(
                                 uiState.songSortOption == SongSortOption.DEVICE_FAMILY_ORDER
                             TrackListView(
                                 tracks = uiState.filteredTracks,
+                                songSortOption = uiState.songSortOption,
+                                quickAction = uiState.allSongsQuickAction,
                                 pinnedIds = uiState.pinnedIds,
                                 likedTrackIds = uiState.likedTrackIds,
                                 selectedTrackIds = selectedTrackIds,
@@ -503,6 +512,26 @@ fun LibraryScreen(
                                 },
                                 onTogglePin = onTogglePin,
                                 onToggleLike = onToggleLikeTrack,
+                                onAddToQueue = { track ->
+                                    onAddToQueue(track)
+                                    coroutineScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar(
+                                            message = "Added \"${track.title}\" to queue",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                    }
+                                },
+                                onPlayNext = { track ->
+                                    onPlayNext(track)
+                                    coroutineScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar(
+                                            message = "Playing \"${track.title}\" next",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                    }
+                                },
                                 onAddToPlaylist = { trackForPlaylistDialog = it },
                                 onMoreClick = {
                                     actionTrack = it
@@ -515,6 +544,7 @@ fun LibraryScreen(
                     LibraryFilterChip.PLAYLISTS -> {
                         PlaylistView(
                             playlists = uiState.filteredPlaylists,
+                            playlistSortOption = uiState.playlistSortOption,
                             allTracks = uiState.tracks,
                             trackArtMap = trackArtMap,
                             pinnedIds = uiState.pinnedIds,
@@ -532,6 +562,7 @@ fun LibraryScreen(
                     LibraryFilterChip.ALBUMS -> {
                         AlbumGridView(
                             albums = uiState.filteredAlbums,
+                            albumSortOption = uiState.albumSortOption,
                             pinnedIds = uiState.pinnedIds,
                             onTogglePin = onTogglePin,
                             onSelectAlbum = onOpenAlbum
@@ -540,6 +571,7 @@ fun LibraryScreen(
                     LibraryFilterChip.ARTISTS -> {
                         ArtistListView(
                             artists = uiState.filteredArtists,
+                            artistSortOption = uiState.artistSortOption,
                             pinnedIds = uiState.pinnedIds,
                             onTogglePin = onTogglePin,
                             onSelectArtist = onOpenArtist
@@ -1405,6 +1437,8 @@ private fun AddToPlaylistDialog(
 @Composable
 private fun TrackListView(
     tracks: List<Track>,
+    songSortOption: SongSortOption = SongSortOption.TITLE_ASC,
+    quickAction: AllSongsQuickAction = AllSongsQuickAction.FAVORITE,
     pinnedIds: Set<String>,
     likedTrackIds: Set<String> = emptySet(),
     selectedTrackIds: Set<String> = emptySet(),
@@ -1415,6 +1449,8 @@ private fun TrackListView(
     onToggleSelectTrack: (String) -> Unit = {},
     onTogglePin: (String) -> Unit,
     onToggleLike: (String) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
+    onPlayNext: (Track) -> Unit = {},
     onAddToPlaylist: (Track) -> Unit = {},
     onMoreClick: (Track) -> Unit = {},
     onTrackClick: (Track, List<Track>) -> Unit
@@ -1532,27 +1568,49 @@ private fun TrackListView(
                             }
                         }
 
-                        // Like Toggle
+                        // Configurable Trailing Quick Action (Favorite, Add to Queue, or Play Next)
                         IconButton(
-                            onClick = { onToggleLike(track.id) },
+                            onClick = {
+                                dispatchAllSongsQuickAction(
+                                    action = quickAction,
+                                    track = track,
+                                    onToggleLike = onToggleLike,
+                                    onAddToQueue = onAddToQueue,
+                                    onPlayNext = onPlayNext
+                                )
+                            },
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(
-                                imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = "Like",
-                                tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            when (quickAction) {
+                                AllSongsQuickAction.FAVORITE -> Icon(
+                                    imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = "Like",
+                                    tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                AllSongsQuickAction.ADD_TO_QUEUE -> Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                    contentDescription = "Add to Queue",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                AllSongsQuickAction.PLAY_NEXT -> Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = "Play Next",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
 
-                        // Add to Playlist Button
+                        // More Options Button
                         IconButton(
                             onClick = { onMoreClick(track) },
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Add to playlist",
+                                contentDescription = "More options",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -1562,10 +1620,13 @@ private fun TrackListView(
             }
         }
 
+        val showScrollBubble = isTrackScrollBubbleEnabled(songSortOption)
         FastScrollbar(
             state = listState,
             itemCount = sortedTracks.size,
-            sectionLabel = { index -> getSectionHeader(sortedTracks.getOrNull(index)?.title) },
+            sectionLabel = if (showScrollBubble) {
+                { index -> getTrackScrollBubbleLabel(sortedTracks.getOrNull(index), songSortOption) }
+            } else null,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 8.dp, bottom = 120.dp)
@@ -1577,6 +1638,7 @@ private fun TrackListView(
 @Composable
 private fun TrackGridView(
     tracks: List<Track>,
+    songSortOption: SongSortOption = SongSortOption.TITLE_ASC,
     pinnedIds: Set<String>,
     selectedTrackIds: Set<String> = emptySet(),
     searchQuery: String = "",
@@ -1714,10 +1776,13 @@ private fun TrackGridView(
             }
         }
 
+        val showScrollBubble = isTrackScrollBubbleEnabled(songSortOption)
         FastScrollbar(
             state = gridState,
             itemCount = sortedTracks.size,
-            sectionLabel = { index -> getSectionHeader(sortedTracks.getOrNull(index)?.title) },
+            sectionLabel = if (showScrollBubble) {
+                { index -> getTrackScrollBubbleLabel(sortedTracks.getOrNull(index), songSortOption) }
+            } else null,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 8.dp, bottom = 120.dp)
@@ -1728,6 +1793,7 @@ private fun TrackGridView(
 @Composable
 private fun PlaylistView(
     playlists: List<Playlist>,
+    playlistSortOption: PlaylistSortOption = PlaylistSortOption.NAME_ASC,
     allTracks: List<Track>,
     trackArtMap: Map<String, String?>,
     pinnedIds: Set<String>,
@@ -1803,10 +1869,13 @@ private fun PlaylistView(
                 }
             }
 
+            val showScrollBubble = isPlaylistScrollBubbleEnabled(playlistSortOption)
             FastScrollbar(
                 state = gridState,
                 itemCount = playlists.size,
-                sectionLabel = { index -> getSectionHeader(playlists.getOrNull(index)?.name) },
+                sectionLabel = if (showScrollBubble) {
+                    { index -> getPlaylistScrollBubbleLabel(playlists.getOrNull(index), playlistSortOption) }
+                } else null,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 8.dp, bottom = 120.dp)
@@ -1873,10 +1942,13 @@ private fun PlaylistView(
                 }
             }
 
+            val showScrollBubble = isPlaylistScrollBubbleEnabled(playlistSortOption)
             FastScrollbar(
                 state = listState,
                 itemCount = playlists.size,
-                sectionLabel = { index -> getSectionHeader(playlists.getOrNull(index)?.name) },
+                sectionLabel = if (showScrollBubble) {
+                    { index -> getPlaylistScrollBubbleLabel(playlists.getOrNull(index), playlistSortOption) }
+                } else null,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 8.dp, bottom = 120.dp)
@@ -1888,6 +1960,7 @@ private fun PlaylistView(
 @Composable
 private fun AlbumGridView(
     albums: List<Album>,
+    albumSortOption: AlbumSortOption = AlbumSortOption.TITLE_ASC,
     pinnedIds: Set<String>,
     onTogglePin: (String) -> Unit,
     onSelectAlbum: (Album) -> Unit = {}
@@ -1944,10 +2017,13 @@ private fun AlbumGridView(
             }
         }
 
+        val showScrollBubble = isAlbumScrollBubbleEnabled(albumSortOption)
         FastScrollbar(
             state = gridState,
             itemCount = albums.size,
-            sectionLabel = { index -> getSectionHeader(albums.getOrNull(index)?.title) },
+            sectionLabel = if (showScrollBubble) {
+                { index -> getAlbumScrollBubbleLabel(albums.getOrNull(index), albumSortOption) }
+            } else null,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 8.dp, bottom = 120.dp)
@@ -1958,6 +2034,7 @@ private fun AlbumGridView(
 @Composable
 private fun ArtistListView(
     artists: List<Artist>,
+    artistSortOption: ArtistSortOption = ArtistSortOption.NAME_ASC,
     pinnedIds: Set<String>,
     onTogglePin: (String) -> Unit,
     onSelectArtist: (Artist) -> Unit = {}
@@ -2025,10 +2102,13 @@ private fun ArtistListView(
             }
         }
 
+        val showScrollBubble = isArtistScrollBubbleEnabled(artistSortOption)
         FastScrollbar(
             state = listState,
             itemCount = artists.size,
-            sectionLabel = { index -> getSectionHeader(artists.getOrNull(index)?.name) },
+            sectionLabel = if (showScrollBubble) {
+                { index -> getArtistScrollBubbleLabel(artists.getOrNull(index), artistSortOption) }
+            } else null,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 8.dp, bottom = 120.dp)
