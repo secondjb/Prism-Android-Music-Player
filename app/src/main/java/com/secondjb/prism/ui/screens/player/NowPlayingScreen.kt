@@ -151,6 +151,8 @@ fun NowPlayingScreen(
     onConnectToPairedDevice: (PairedDevice) -> Unit = {},
     onDeletePairing: (PairedDevice) -> Unit = {},
     onDisconnect: () -> Unit = {},
+    artistSplitSnapshot: com.secondjb.prism.core.data.ArtistSplitSnapshot = com.secondjb.prism.core.data.ArtistSplitSnapshot(),
+    onGoToArtist: (String) -> Unit = {},
     preferencesRepository: PrismPreferencesRepository? = null,
     positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
     modifier: Modifier = Modifier
@@ -162,6 +164,9 @@ fun NowPlayingScreen(
         }
     }
     val track = playbackState.currentTrack ?: cachedTrack ?: return
+    val resolvedTrackArtists = remember(track, artistSplitSnapshot) {
+        com.secondjb.prism.core.data.MediaStoreAudioRepository.resolveArtistsForTrack(track, artistSplitSnapshot)
+    }
 
     var showQueueSheet by remember { mutableStateOf(false) }
     var showDeviceSheet by remember { mutableStateOf(false) }
@@ -229,6 +234,11 @@ fun NowPlayingScreen(
                         resolvedLyrics = fetched
                     }
                 }
+            },
+            resolvedArtists = resolvedTrackArtists,
+            onGoToArtist = { artistName ->
+                isLyricsFullscreen = false
+                onGoToArtist(artistName)
             }
         )
         return
@@ -341,8 +351,10 @@ fun NowPlayingScreen(
                 modifier = Modifier.fillMaxWidth(0.92f)
             )
             Spacer(Modifier.height(2.dp))
-            StableSingleLineTextSlot(
-                text = track.artist,
+            StableSingleLineArtistSlot(
+                artists = resolvedTrackArtists,
+                fallbackArtist = track.artist,
+                onArtistClick = onGoToArtist,
                 style = MaterialTheme.typography.titleMedium,
                 slotHeightSp = 26.sp,
                 color = Color.White.copy(alpha = 0.8f),
@@ -881,6 +893,44 @@ private fun StableSingleLineTextSlot(
             } else {
                 Modifier.fillMaxWidth()
             }
+        )
+    }
+}
+
+@Composable
+private fun StableSingleLineArtistSlot(
+    artists: List<String>,
+    fallbackArtist: String,
+    onArtistClick: (String) -> Unit,
+    style: TextStyle,
+    slotHeightSp: TextUnit,
+    color: Color,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null
+) {
+    val slotHeight: Dp = with(LocalDensity.current) { slotHeightSp.toDp() }
+    val normalizedStyle = style.copy(
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.Both
+        ),
+        textAlign = TextAlign.Center
+    )
+    Box(
+        modifier = modifier.height(slotHeight),
+        contentAlignment = Alignment.Center
+    ) {
+        com.secondjb.prism.ui.components.ClickableArtistLinks(
+            artists = artists,
+            fallbackText = fallbackArtist,
+            onArtistClick = onArtistClick,
+            style = normalizedStyle,
+            fontWeight = fontWeight,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
