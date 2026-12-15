@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -148,15 +149,23 @@ fun getSectionHeader(text: String?): String {
 }
 
 /**
- * Formats a track duration in milliseconds into a compact O(1) scrollbar label (e.g., "3:45", "1:02:05")
+ * Formats a track duration in milliseconds into a compact O(1) scrollbar label (e.g., "3:50", "1:02:00")
  * without using `String.format` allocations during fast scrolling.
+ *
+ * Rounds positive durations to the nearest [roundToSeconds] (default 10s) so the bubble stays
+ * steady while dragging through large libraries.
  */
-fun formatScrollbarDuration(durationMs: Long): String {
+fun formatScrollbarDuration(durationMs: Long, roundToSeconds: Int = 10): String {
     if (durationMs <= 0L) return "0:00"
-    val totalSecs = durationMs / 1000L
-    val hours = totalSecs / 3600L
-    val minutes = (totalSecs % 3600L) / 60L
-    val seconds = totalSecs % 60L
+    val totalSecs = (durationMs + 500L) / 1000L
+    val roundedSecs = if (roundToSeconds > 1) {
+        ((totalSecs + roundToSeconds / 2L) / roundToSeconds) * roundToSeconds
+    } else {
+        totalSecs
+    }
+    val hours = roundedSecs / 3600L
+    val minutes = (roundedSecs % 3600L) / 60L
+    val seconds = roundedSecs % 60L
     return buildString(8) {
         if (hours > 0L) {
             append(hours)
@@ -412,6 +421,8 @@ fun FastScrollbar(
                 exit = fadeOut(tween(120)) + scaleOut(tween(120)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    // Allow pill labels wider than the 36dp scrollbar touch strip without clipping.
+                    .wrapContentWidth(align = Alignment.End, unbounded = true)
                     .offset {
                         val thumbOffset = if (isDragging) {
                             dragOffsetPx.coerceIn(0f, maxThumbOffset)
@@ -430,7 +441,7 @@ fun FastScrollbar(
                     }
             ) {
                 val displayText = bubbleLabel.orEmpty()
-                val isCompactLabel = displayText.length <= 2
+                val isSingleChar = displayText.length <= 1
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
@@ -441,11 +452,17 @@ fun FastScrollbar(
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = if (isCompactLabel) 0.dp else 12.dp)
+                        modifier = Modifier.padding(
+                            horizontal = when {
+                                isSingleChar -> 0.dp
+                                displayText.length == 2 -> 10.dp
+                                else -> 14.dp
+                            }
+                        )
                     ) {
                         Text(
                             text = displayText,
-                            style = if (isCompactLabel) {
+                            style = if (isSingleChar) {
                                 MaterialTheme.typography.titleMedium
                             } else {
                                 MaterialTheme.typography.labelLarge
