@@ -78,13 +78,13 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
 
 ### 2.2 Sleep Timer (`SleepTimerManager.kt`)
 - Supports 3 modes:
-  1. **Time-Based**: Countdown by minutes (with slider `0` acting as "End of song" / 1-track stop).
-  2. **Track-Based**: Countdown by remaining track completions (`1` = "Finish this track", `2+` = this + upcoming tracks) using normalized composite keys (`title|artist`) to prevent duplicate transitions across multi-room state echoes.
-  3. **End-of-Queue**: Stops playback once the active custom queue (`userQueue`) runs out; remaining duration is computed via shared `calculateCustomQueueRemainingSeconds`, `calculateTracksSleepTimerRemainingSeconds`, `calculateTimeBasedSleepTimerSeconds`, and `formatSleepTimerEstimate` helpers.
+  1. **Time-Based**: Countdown by minutes (with slider `0` acting as "End of song" / 1-track stop, and custom input supporting durations beyond the 60-minute slider max).
+  2. **Track-Based**: Countdown by remaining track completions (`1` = "Finish this track", `2+` = this + upcoming tracks, with clickable custom track count input supporting values beyond the 20-track slider max) using normalized keys plus Repeat-One wraparound detection.
+  3. **End-of-Queue**: Stops playback once the active custom queue (`userQueue`) runs out; dynamically tracks `userQueue` additions/removals and automatically converts to single-track finish (`SleepTimerMode.TRACKS`, `remainingTracks = 1`, `switchedFromEndOfQueueByRepeatOne = true`) if `RepeatMode.ONE` is active or toggled on. Remaining duration is computed via shared `calculateCustomQueueRemainingSeconds`, `calculateTracksSleepTimerRemainingSeconds`, `calculateTimeBasedSleepTimerSeconds`, `formatSleepTimerEstimate`, `formatSleepTimerMinutes`, and `formatSleepTimerTracks` helpers.
 - Options:
-  - `finishLastSong`: Persisted via `PrismPreferencesRepository` (`sleepTimerFinishLastSong`); waits for the currently playing track to finish before executing the pause, and is factored into both modal and Now Playing stop-time estimates (visually grayed out/overridden while still toggleable when `playToEndOfQueue` is active).
+  - `finishLastSong`: Persisted via `PrismPreferencesRepository` (`sleepTimerFinishLastSong`); waits for the currently playing track to finish before executing the pause, and is factored into both modal ("Will finish last song") and Now Playing stop-time estimates (visually grayed out/overridden while still toggleable when `playToEndOfQueue` is active).
 - Coordinates pause events locally and dispatches remote pause commands to the paired desktop over WebSocket with a 3-second multi-room sync latch (`sleepTimerJustPaused`) to prevent rapid pause/play oscillation, backed by a background-safe pre-end cutoff timer when the UI ticker is paused on `ON_STOP`.
-- UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); `SleepTimerModal.kt` defaults to a compact scrollable height showing the seekbar card first with options tucked below the fold.
+- UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); `SleepTimerModal.kt` defaults to a compact scrollable height showing the seekbar card cleanly without bisecting options below, collapses/dims the seekbar card with tap-to-reopen when `playToEndOfQueue` is active, and dims the slider when a custom value exceeds the seekbar max while displaying the full custom value.
 
 ### 2.3 ColorOS Live Lyrics Integration (`ColorOSLyricInfoFormatter.kt`, `LocalPlaybackEngine.kt`, `PrismPlaybackService.kt`)
 - **Direct `MediaMetadata["lyricInfo"]` Publication**:
