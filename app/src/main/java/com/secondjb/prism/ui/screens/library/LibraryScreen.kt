@@ -1331,8 +1331,9 @@ private fun PlaylistDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
                             ClickableArtistLinks(
-                                artists = resolveArtists(track),
+                                artists = rowArtists,
                                 fallbackText = track.artist,
                                 onArtistClick = onArtistClick,
                                 style = MaterialTheme.typography.bodySmall,
@@ -1683,8 +1684,9 @@ private fun TrackListView(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
                                 ClickableArtistLinks(
-                                    artists = resolveArtists(track),
+                                    artists = rowArtists,
                                     fallbackText = track.artist,
                                     onArtistClick = onArtistClick,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1915,8 +1917,9 @@ private fun TrackGridView(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
                                 ClickableArtistLinks(
-                                    artists = resolveArtists(track),
+                                    artists = rowArtists,
                                     fallbackText = track.artist,
                                     onArtistClick = onArtistClick,
                                     style = MaterialTheme.typography.bodySmall,
@@ -2567,7 +2570,7 @@ private fun AlbumDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val rowArtists = resolveArtists(track)
+                            val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -2787,7 +2790,7 @@ private fun ArtistDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val rowArtists = resolveArtists(track)
+                            val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
                             Text(
                                 text = "${track.album} • ${formatDuration(track.durationMs)}",
                                 style = MaterialTheme.typography.bodySmall,

@@ -1,6 +1,7 @@
 package com.secondjb.prism.core.metadata
 
 import com.secondjb.prism.domain.model.Track
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Pure-Kotlin parser and resolver for artist metadata, featured-artist title credits,
@@ -39,6 +40,23 @@ object ArtistNameParser {
     private val CANONICAL_MAP: Map<String, String> =
         CANONICAL_PROTECTED_ARTISTS.associateBy { it.lowercase() }
 
+    private val CANONICAL_PROTECTED_PATTERNS: List<Pair<String, Regex>> =
+        CANONICAL_PROTECTED_ARTISTS.map { name -> name to compileProtectedPattern(name) }
+
+    private val extraProtectedPatternCache = ConcurrentHashMap<String, Regex>()
+
+    private fun compileProtectedPattern(protectedName: String): Regex {
+        val escaped = Regex.escape(protectedName)
+        return Regex("(?i)(?<![\\p{L}\\p{N}])$escaped(?![\\p{L}\\p{N}])")
+    }
+
+    private fun getProtectedPattern(protectedName: String): Regex {
+        val key = protectedName.lowercase()
+        return extraProtectedPatternCache.getOrPut(key) {
+            compileProtectedPattern(protectedName)
+        }
+    }
+
     private val BRACKETED_FEATURE_REGEX = Regex(
         """\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^\)\]]+?)[\)\]]""",
         RegexOption.IGNORE_CASE
@@ -59,8 +77,24 @@ object ArtistNameParser {
 
     private val DELIMITER_SPLIT_REGEX = Regex("""\s*[;,]\s*""")
 
+    private val SEMICOLON_SPLIT_REGEX = Regex("""\s*;\s*""")
+
     private val NUMERIC_COMMA_REGEX = Regex("""(\d),(\d)""")
     private const val NUMERIC_COMMA_TOKEN = "__PRISM_NUM_COMMA__"
+
+    private val LEADING_TRACK_NUM_REGEX = Regex("^\\d+[\\s.-]+")
+    private val BRACKETED_TITLE_FEATURE_STRIP_REGEX = Regex(
+        "\\s*[\\(\\[](feat\\.?|ft\\.?|featuring|with|prod\\.)[^\\)\\]]*[\\)\\]]",
+        RegexOption.IGNORE_CASE
+    )
+    private val BRACKETED_EDITION_STRIP_REGEX = Regex(
+        "\\s*[\\(\\[](remaster(ed)?|deluxe|bonus|anniversary|live|explicit|official\\s*(video|audio|music\\s*video)?|mv|lyrics?|audio)[^\\)\\]]*[\\)\\]]",
+        RegexOption.IGNORE_CASE
+    )
+    private val TRAILING_DASH_EDITION_STRIP_REGEX = Regex(
+        "\\s*-\\s*(remaster(ed)?|deluxe|bonus|live|official\\s*(video|audio)?).*$",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * Extracts featured artist names from a track [title], supporting bracketed `(feat. ...)`,
@@ -71,6 +105,12 @@ object ArtistNameParser {
         extraProtectedArtists: Set<String> = emptySet()
     ): List<String> {
         if (title.isBlank()) return emptyList()
+        if (!title.contains("feat", ignoreCase = true) &&
+            !title.contains("ft", ignoreCase = true) &&
+            !title.contains("with", ignoreCase = true)
+        ) {
+            return emptyList()
+        }
 
         val capturedClauses = mutableListOf<String>()
         var remaining = title
@@ -112,11 +152,11 @@ object ArtistNameParser {
     fun stripFeaturedFromTitle(title: String): String {
         if (title.isBlank()) return ""
         return title
-            .replace(Regex("^\\d+[\\s.-]+"), "")
-            .replace(Regex("\\s*[\\(\\[](feat\\.?|ft\\.?|featuring|with|prod\\.)[^\\)\\]]*[\\)\\]]", RegexOption.IGNORE_CASE), "")
+            .replace(LEADING_TRACK_NUM_REGEX, "")
+            .replace(BRACKETED_TITLE_FEATURE_STRIP_REGEX, "")
             .replace(UNBRACKETED_FEATURE_REGEX, "")
-            .replace(Regex("\\s*[\\(\\[](remaster(ed)?|deluxe|bonus|anniversary|live|explicit|official\\s*(video|audio|music\\s*video)?|mv|lyrics?|audio)[^\\)\\]]*[\\)\\]]", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\s*-\\s*(remaster(ed)?|deluxe|bonus|live|official\\s*(video|audio)?).*$", RegexOption.IGNORE_CASE), "")
+            .replace(BRACKETED_EDITION_STRIP_REGEX, "")
+            .replace(TRAILING_DASH_EDITION_STRIP_REGEX, "")
             .trim()
     }
 
@@ -139,16 +179,29 @@ object ArtistNameParser {
             return listOf("Unknown Artist")
         }
 
+        // Fast-path: no possible split delimiters or inline feature markers
+        if (!trimmed.contains(',') &&
+            !trimmed.contains(';') &&
+            !trimmed.contains("feat", ignoreCase = true) &&
+            !trimmed.contains("ft", ignoreCase = true)
+        ) {
+            return listOf(trimmed)
+        }
+
         // Fast exact canonical/protected match
         findExactProtectedMatch(trimmed, extraProtectedArtists)?.let {
             return listOf(it)
         }
 
-        val featureSplitParts = splitWithProtected(
-            raw = trimmed,
-            splitRegex = INLINE_FEATURE_SPLIT_REGEX,
-            extraProtectedArtists = extraProtectedArtists
-        )
+        val featureSplitParts = if (trimmed.contains("feat", ignoreCase = true) || trimmed.contains("ft", ignoreCase = true)) {
+            splitWithProtected(
+                raw = trimmed,
+                splitRegex = INLINE_FEATURE_SPLIT_REGEX,
+                extraProtectedArtists = extraProtectedArtists
+            )
+        } else {
+            listOf(trimmed)
+        }
 
         val parsed = mutableListOf<String>()
         for (part in featureSplitParts) {
@@ -209,7 +262,7 @@ object ArtistNameParser {
                 } else if (INLINE_FEATURE_SPLIT_REGEX.containsMatchIn(cleanedEntry) || cleanedEntry.contains(';')) {
                     val featParts = splitWithProtected(cleanedEntry, INLINE_FEATURE_SPLIT_REGEX, extraProtectedArtists)
                     for (fp in featParts) {
-                        fromTags.addAll(splitWithProtected(fp, Regex("""\s*;\s*"""), extraProtectedArtists))
+                        fromTags.addAll(splitWithProtected(fp, SEMICOLON_SPLIT_REGEX, extraProtectedArtists))
                     }
                 } else {
                     fromTags.add(cleanedEntry)
@@ -288,14 +341,18 @@ object ArtistNameParser {
 
         // Combine canonical + verified extra names, longest first so e.g.
         // "Crosby, Stills, Nash & Young" matches before "Crosby, Stills & Nash".
-        val protectedList = buildList {
-            addAll(extraProtectedArtists.map { it.trim() }.filter { it.isNotEmpty() })
-            addAll(CANONICAL_PROTECTED_ARTISTS)
-        }.distinctBy { it.lowercase() }.sortedByDescending { it.length }
+        val patterns: List<Pair<String, Regex>> = if (extraProtectedArtists.isEmpty()) {
+            CANONICAL_PROTECTED_PATTERNS
+        } else {
+            val combinedNames = buildList {
+                addAll(extraProtectedArtists.map { it.trim() }.filter { it.isNotEmpty() })
+                addAll(CANONICAL_PROTECTED_ARTISTS)
+            }.distinctBy { it.lowercase() }.sortedByDescending { it.length }
+            combinedNames.map { name -> name to (CANONICAL_PROTECTED_PATTERNS.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second ?: getProtectedPattern(name)) }
+        }
 
-        for (protectedName in protectedList) {
-            val escaped = Regex.escape(protectedName)
-            val pattern = Regex("(?i)(?<![\\p{L}\\p{N}])$escaped(?![\\p{L}\\p{N}])")
+        for ((protectedName, pattern) in patterns) {
+            if (!working.contains(protectedName, ignoreCase = true)) continue
             working = pattern.replace(working) { match ->
                 val token = "__PRISM_ARTIST_${tokenIndex++}__"
                 placeholders[token] = match.value.trim()
