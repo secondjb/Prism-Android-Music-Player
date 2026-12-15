@@ -12,6 +12,8 @@ import com.secondjb.prism.playback.QueueAndShuffleTest
 import com.secondjb.prism.playback.ReplayGainEngineTest
 import com.secondjb.prism.playback.SleepTimerManagerTest
 import com.secondjb.prism.stats.ListeningStatsTest
+import com.secondjb.prism.sync.DeviceHandoffAndSyncTest
+import com.secondjb.prism.sync.StatsOnlySyncAndDiscoveryTest
 import com.secondjb.prism.sync.SyncProtocolTest
 import com.secondjb.prism.theme.PaletteThemingTest
 import com.secondjb.prism.ui.ComponentsTest
@@ -42,6 +44,9 @@ import org.junit.runners.Suite
     PlaylistRepositoryTest::class,
     PrismPreferencesRepositoryTest::class,
     SyncProtocolTest::class,
+    DeviceHandoffAndSyncTest::class,
+    StatsOnlySyncAndDiscoveryTest::class,
+    SyncBackoffAndLifecycleTest::class,
     ListeningStatsTest::class,
     UpdateCheckerTest::class
 )
