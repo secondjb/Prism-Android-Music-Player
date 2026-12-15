@@ -162,6 +162,40 @@ fun getPlaylistScrollBubbleLabel(playlist: Playlist?, sortOption: PlaylistSortOp
 }
 
 /**
+ * Maps a persisted `defaultStartupScreen` key to its corresponding [LibraryFilterChip],
+ * or returns null when the startup screen is not a specific Library tab.
+ */
+fun startupScreenToFilterChip(defaultStartupScreen: String): LibraryFilterChip? {
+    return when (defaultStartupScreen) {
+        "Library: Songs" -> LibraryFilterChip.ALL_SONGS
+        "Library: Playlists" -> LibraryFilterChip.PLAYLISTS
+        "Library: Albums" -> LibraryFilterChip.ALBUMS
+        "Library: Artists" -> LibraryFilterChip.ARTISTS
+        else -> null
+    }
+}
+
+/**
+ * Resolves the initial [LibraryFilterChip] on ViewModel creation.
+ * When [preferInitialFilterChip] is true (explicit Library startup screen), [initialFilterChip]
+ * takes precedence over the last persisted chip so the pager opens directly on that tab.
+ */
+fun resolveInitialFilterChip(
+    persistedChipName: String?,
+    initialFilterChip: LibraryFilterChip,
+    preferInitialFilterChip: Boolean
+): LibraryFilterChip {
+    if (preferInitialFilterChip) return initialFilterChip
+    return persistedChipName?.let {
+        try {
+            LibraryFilterChip.valueOf(it)
+        } catch (_: Exception) {
+            initialFilterChip
+        }
+    } ?: initialFilterChip
+}
+
+/**
  * Dispatches the configured trailing quick action on an All Songs row.
  */
 fun dispatchAllSongsQuickAction(
@@ -395,7 +429,8 @@ class LibraryViewModel(
     private val artistImageRepository: com.secondjb.prism.core.data.ArtistImageRepository? = null,
     private val preferencesRepository: com.secondjb.prism.core.data.PrismPreferencesRepository? = null,
     private val artistSplitRepository: ArtistSplitRepository? = null,
-    initialFilterChip: LibraryFilterChip = LibraryFilterChip.ALL_SONGS
+    initialFilterChip: LibraryFilterChip = LibraryFilterChip.ALL_SONGS,
+    preferInitialFilterChip: Boolean = false
 ) : ViewModel() {
 
     var onTrackAddedToPlaylist: ((Track, String) -> Unit)? = null
@@ -403,9 +438,11 @@ class LibraryViewModel(
 
     private val _uiState = MutableStateFlow(
         run {
-            val chip = preferencesRepository?.preferences?.value?.libraryFilterChip?.let {
-                try { LibraryFilterChip.valueOf(it) } catch (e: Exception) { initialFilterChip }
-            } ?: initialFilterChip
+            val chip = resolveInitialFilterChip(
+                persistedChipName = preferencesRepository?.preferences?.value?.libraryFilterChip,
+                initialFilterChip = initialFilterChip,
+                preferInitialFilterChip = preferInitialFilterChip
+            )
             val songSort = preferencesRepository?.preferences?.value?.songSortOption?.let {
                 try { SongSortOption.valueOf(it) } catch (e: Exception) { SongSortOption.TITLE_ASC }
             } ?: SongSortOption.TITLE_ASC
