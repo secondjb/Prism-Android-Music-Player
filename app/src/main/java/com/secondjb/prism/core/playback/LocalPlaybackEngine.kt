@@ -80,9 +80,9 @@ class LocalPlaybackEngine(
         if (isForeground) {
             mediaController?.let { controller ->
                 val pos = controller.currentPosition.coerceAtLeast(0L)
-                val dur = controller.duration.coerceAtLeast(0L)
+                val dur = controller.duration
                 _positionMsFlow.value = pos
-                if (_playbackState.value.durationMs != dur) {
+                if (dur > 0L && _playbackState.value.durationMs != dur) {
                     _playbackState.update { it.copy(durationMs = dur) }
                 }
                 if (controller.isPlaying) {
@@ -455,8 +455,10 @@ class LocalPlaybackEngine(
             }
 
             override fun onPlaybackStateChanged(playbackStateInt: Int) {
-                val duration = controller.duration.coerceAtLeast(0L)
-                _playbackState.update { it.copy(durationMs = duration) }
+                val duration = controller.duration
+                if (duration > 0L) {
+                    _playbackState.update { it.copy(durationMs = duration) }
+                }
                 if (playbackStateInt == Player.STATE_ENDED) {
                     flushActiveListeningTime(isPaused = true)
                     val prevTrack = currentScrobbleTrack
@@ -588,9 +590,9 @@ class LocalPlaybackEngine(
                     }
 
                     val pos = controller.currentPosition.coerceAtLeast(0L)
-                    val dur = controller.duration.coerceAtLeast(0L)
+                    val dur = controller.duration
                     _positionMsFlow.value = pos
-                    if (_playbackState.value.durationMs != dur) {
+                    if (dur > 0L && _playbackState.value.durationMs != dur) {
                         _playbackState.update { it.copy(durationMs = dur) }
                     }
                 } else {
