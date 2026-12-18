@@ -66,10 +66,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -195,7 +201,8 @@ fun SleepTimerModal(
     val navBarBottomPx = with(density) {
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx()
     }
-    val bottomPeekPaddingPx = 0f
+    val bottomPeekPaddingPx = with(density) { 16.dp.toPx() }
+    val contentScrollState = rememberScrollState()
 
     var fullSheetHeightPx by remember { mutableFloatStateOf(0f) }
     var handleHeightPx by remember { mutableFloatStateOf(0f) }
@@ -254,6 +261,100 @@ fun SleepTimerModal(
         }
     }
 
+    fun settleSheet(velocity: Float) {
+        if (isDismissing || fullSheetHeightPx <= 0f) return
+        val current = offsetY.value
+        val dismissThreshold = collapsedOffsetPx +
+            ((fullSheetHeightPx - collapsedOffsetPx) * 0.35f).coerceAtLeast(1f)
+        when {
+            velocity < -600f && collapsedOffsetPx > 0f -> {
+                isExpanded = true
+                scope.launch {
+                    offsetY.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                }
+            }
+            velocity > 600f -> {
+                if (isExpanded && current < collapsedOffsetPx && collapsedOffsetPx > 0f) {
+                    isExpanded = false
+                    scope.launch {
+                        offsetY.animateTo(collapsedOffsetPx, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                    }
+                } else {
+                    dismissWithAnimation()
+                }
+            }
+            current < collapsedOffsetPx * 0.5f && collapsedOffsetPx > 0f -> {
+                isExpanded = true
+                scope.launch {
+                    offsetY.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                }
+            }
+            current > dismissThreshold -> {
+                dismissWithAnimation()
+            }
+            else -> {
+                isExpanded = false
+                scope.launch {
+                    offsetY.animateTo(collapsedOffsetPx, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                }
+            }
+        }
+    }
+
+    val currentFullSheetHeightPx by rememberUpdatedState(fullSheetHeightPx)
+    val currentCollapsedOffsetPx by rememberUpdatedState(collapsedOffsetPx)
+    val currentIsDismissing by rememberUpdatedState(isDismissing)
+    val currentSettleSheet by rememberUpdatedState(::settleSheet)
+
+    // Coordinates inner verticalScroll with sheet dragging so dragging anywhere in the middle
+    // of the expanded sheet collapses or dismisses it when scrolled to the top.
+    val sheetNestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || currentIsDismissing || currentFullSheetHeightPx <= 0f) {
+                    return Offset.Zero
+                }
+                val delta = available.y
+                if (delta < 0f && offsetY.value > 0f) {
+                    val next = (offsetY.value + delta).coerceIn(0f, currentFullSheetHeightPx)
+                    val consumed = next - offsetY.value
+                    scope.launch { offsetY.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+                if (delta > 0f && contentScrollState.value == 0) {
+                    val next = (offsetY.value + delta).coerceIn(0f, currentFullSheetHeightPx)
+                    val consumed = next - offsetY.value
+                    scope.launch { offsetY.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || currentIsDismissing || currentFullSheetHeightPx <= 0f) {
+                    return Offset.Zero
+                }
+                val delta = available.y
+                if (delta > 0f && contentScrollState.value == 0) {
+                    val next = (offsetY.value + delta).coerceIn(0f, currentFullSheetHeightPx)
+                    val applied = next - offsetY.value
+                    scope.launch { offsetY.snapTo(next) }
+                    return Offset(0f, applied)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (currentIsDismissing || currentFullSheetHeightPx <= 0f) return Velocity.Zero
+                if (offsetY.value > 0f || (contentScrollState.value == 0 && available.y > 0f)) {
+                    currentSettleSheet(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
     val draggableState = rememberDraggableState { delta ->
         if (!isDismissing && fullSheetHeightPx > 0f) {
             scope.launch {
@@ -291,47 +392,12 @@ fun SleepTimerModal(
                     .onSizeChanged { size ->
                         fullSheetHeightPx = size.height.toFloat()
                     }
+                    .nestedScroll(sheetNestedScrollConnection)
                     .draggable(
                         orientation = Orientation.Vertical,
                         state = draggableState,
                         onDragStopped = { velocity ->
-                            if (isDismissing || fullSheetHeightPx <= 0f) return@draggable
-                            val current = offsetY.value
-                            val dismissThreshold = collapsedOffsetPx +
-                                ((fullSheetHeightPx - collapsedOffsetPx) * 0.35f).coerceAtLeast(1f)
-                            when {
-                                velocity < -600f && collapsedOffsetPx > 0f -> {
-                                    isExpanded = true
-                                    scope.launch {
-                                        offsetY.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
-                                    }
-                                }
-                                velocity > 600f -> {
-                                    if (isExpanded && current < collapsedOffsetPx && collapsedOffsetPx > 0f) {
-                                        isExpanded = false
-                                        scope.launch {
-                                            offsetY.animateTo(collapsedOffsetPx, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
-                                        }
-                                    } else {
-                                        dismissWithAnimation()
-                                    }
-                                }
-                                current < collapsedOffsetPx * 0.5f && collapsedOffsetPx > 0f -> {
-                                    isExpanded = true
-                                    scope.launch {
-                                        offsetY.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
-                                    }
-                                }
-                                current > dismissThreshold -> {
-                                    dismissWithAnimation()
-                                }
-                                else -> {
-                                    isExpanded = false
-                                    scope.launch {
-                                        offsetY.animateTo(collapsedOffsetPx, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
-                                    }
-                                }
-                            }
+                            settleSheet(velocity)
                         }
                     ),
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -366,7 +432,7 @@ fun SleepTimerModal(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState(), enabled = isExpanded)
+                            .verticalScroll(contentScrollState, enabled = isExpanded)
                             .padding(horizontal = 16.dp)
                             .padding(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -778,7 +844,7 @@ fun SleepTimerModal(
                 }
                         } // End primary visible group (collapsed height)
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                 // Options: End of Custom Queue (top) & Finish Last Song Before Stopping (bottom)
