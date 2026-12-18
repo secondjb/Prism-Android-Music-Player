@@ -480,6 +480,183 @@ class StatsOnlySyncAndDiscoveryTest {
     }
 
     @Test
+    fun `disabling statsOnly locally restores desktop routing snapshot and resumes commands immediately`() = runTest {
+        val prefs = PrismPreferencesRepository(TestInMemorySharedPreferences(), tempFolder.root)
+        val transport = FakeSyncTransport()
+        val vm = SyncViewModel(
+            transport = transport,
+            preferencesRepository = prefs,
+            ioDispatcher = testDispatcher
+        )
+
+        withVm(vm) {
+            transport.simulateConnect("192.168.1.50", 9876, "tok-1")
+            transport.emitIncoming(
+                SyncFrame.HandshakeResponse(
+                    isApproved = true,
+                    serverDeviceName = "Studio PC",
+                    sessionId = "sess-1",
+                    deviceId = "desktop-uuid-1",
+                    statsOnly = false
+                )
+            )
+            // Switch output routing to Desktop-only before toggling Stats-Only Sync
+            transport.emitIncoming(
+                SyncFrame.OutputRoutingSync(
+                    isDesktopEnabled = true,
+                    isCompanionEnabled = false,
+                    starredDeviceId = "desktop"
+                )
+            )
+            assertTrue(vm.isDesktopOutputEnabled.value)
+            assertFalse(vm.isLocalOutputEnabled.value)
+
+            // Enable stats-only locally -> isolates to local playback
+            vm.setStatsOnlySync(true)
+            assertTrue(vm.effectiveStatsOnly.value)
+            assertFalse(vm.isDesktopOutputEnabled.value)
+            assertTrue(vm.isLocalOutputEnabled.value)
+            assertEquals("local", vm.activeDeviceId.value)
+            assertNull(vm.remotePlaybackState.value)
+
+            // Disable stats-only locally -> restores Desktop routing snapshot immediately and requests manifest
+            transport.sentFrames.clear()
+            vm.setStatsOnlySync(false)
+
+            assertFalse(vm.effectiveStatsOnly.value)
+            assertTrue(vm.isDesktopOutputEnabled.value)
+            assertFalse(vm.isLocalOutputEnabled.value)
+            assertEquals("remote", vm.activeDeviceId.value)
+            assertTrue(transport.sentFrames.any { it is SyncFrame.SyncModeUpdate && !it.statsOnly })
+            assertTrue(transport.sentFrames.any { it is SyncFrame.SyncModeQuery })
+            assertTrue(transport.sentFrames.any { it is SyncFrame.ManifestRequest })
+
+            // Outbound playback commands and incoming StateSync must work immediately without restart
+            transport.sentFrames.clear()
+            vm.sendRemoteCommand(CommandAction.SKIP_NEXT)
+            assertTrue(transport.sentFrames.any { it is SyncFrame.PlaybackCommand && it.action == CommandAction.SKIP_NEXT })
+
+            var reconciledCount = 0
+            vm.onRemoteStateReconciled = { reconciledCount++ }
+            transport.emitIncoming(
+                SyncFrame.StateSync(
+                    PlaybackState(
+                        currentTrack = createTrack(id = "t2", title = "Song B"),
+                        isPlaying = true,
+                        positionMs = 4_000L,
+                        durationMs = 200_000L,
+                        activeDeviceId = "desktop"
+                    )
+                )
+            )
+            assertEquals(1, reconciledCount)
+            assertEquals("Song B", vm.remotePlaybackState.value?.currentTrack?.title)
+        }
+    }
+
+    @Test
+    fun `peer toggling statsOnly on and off isolates then immediately restores routing and sync`() = runTest {
+        val prefs = PrismPreferencesRepository(TestInMemorySharedPreferences(), tempFolder.root)
+        val transport = FakeSyncTransport()
+        val vm = SyncViewModel(
+            transport = transport,
+            preferencesRepository = prefs,
+            ioDispatcher = testDispatcher
+        )
+
+        withVm(vm) {
+            transport.simulateConnect("192.168.1.50", 9876, "tok-1")
+            transport.emitIncoming(
+                SyncFrame.HandshakeResponse(
+                    isApproved = true,
+                    serverDeviceName = "Studio PC",
+                    sessionId = "sess-1",
+                    deviceId = "desktop-uuid-1",
+                    statsOnly = false
+                )
+            )
+            transport.emitIncoming(
+                SyncFrame.OutputRoutingSync(
+                    isDesktopEnabled = true,
+                    isCompanionEnabled = false,
+                    starredDeviceId = "desktop"
+                )
+            )
+            assertTrue(vm.isDesktopOutputEnabled.value)
+
+            // Peer enables stats-only mode -> isolates cleanly without leaving remote state
+            transport.emitIncoming(SyncFrame.SyncModeUpdate(statsOnly = true, senderDeviceId = "desktop-uuid-1"))
+            assertTrue(vm.effectiveStatsOnly.value)
+            assertFalse(vm.isDesktopOutputEnabled.value)
+            assertTrue(vm.isLocalOutputEnabled.value)
+            assertEquals("local", vm.activeDeviceId.value)
+            assertNull(vm.remotePlaybackState.value)
+
+            // Peer disables stats-only mode -> restores desktop routing snapshot immediately
+            transport.sentFrames.clear()
+            transport.emitIncoming(SyncFrame.SyncModeUpdate(statsOnly = false, senderDeviceId = "desktop-uuid-1"))
+            assertFalse(vm.effectiveStatsOnly.value)
+            assertTrue(vm.isDesktopOutputEnabled.value)
+            assertFalse(vm.isLocalOutputEnabled.value)
+            assertEquals("remote", vm.activeDeviceId.value)
+            assertTrue(transport.sentFrames.any { it is SyncFrame.ManifestRequest })
+
+            // Subsequent StateSync is reconciled immediately
+            var reconciledCount = 0
+            vm.onRemoteStateReconciled = { reconciledCount++ }
+            transport.emitIncoming(
+                SyncFrame.StateSync(
+                    PlaybackState(
+                        currentTrack = createTrack(id = "t3", title = "Song C"),
+                        isPlaying = true,
+                        positionMs = 9_000L,
+                        durationMs = 210_000L,
+                        activeDeviceId = "desktop"
+                    )
+                )
+            )
+            assertEquals(1, reconciledCount)
+            assertEquals("Song C", vm.remotePlaybackState.value?.currentTrack?.title)
+        }
+    }
+
+    @Test
+    fun `disabling statsOnly while disconnected stays local and triggers reconnect`() = runTest {
+        val prefs = PrismPreferencesRepository(TestInMemorySharedPreferences(), tempFolder.root)
+        prefs.setStatsOnlySync(true)
+        prefs.savePairedDevice(
+            PairedDevice(
+                id = "desktop-uuid-1",
+                deviceId = "desktop-uuid-1",
+                name = "Studio PC",
+                host = "192.168.1.50",
+                port = 9876,
+                token = "valid-token"
+            )
+        )
+        val transport = FakeSyncTransport()
+        val vm = SyncViewModel(
+            transport = transport,
+            preferencesRepository = prefs,
+            ioDispatcher = testDispatcher
+        )
+
+        withVm(vm) {
+            assertTrue(vm.effectiveStatsOnly.value)
+            transport.disconnect()
+            transport.connectCount = 0
+
+            vm.setStatsOnlySync(false)
+
+            assertFalse(vm.effectiveStatsOnly.value)
+            assertFalse(vm.isDesktopOutputEnabled.value)
+            assertTrue(vm.isLocalOutputEnabled.value)
+            assertEquals("local", vm.activeDeviceId.value)
+            assertTrue("Exiting stats-only while disconnected should attempt reconnect", transport.connectCount >= 1)
+        }
+    }
+
+    @Test
     fun `UdpLanDiscovery probeLanPeers discovers desktop responder over loopback UDP`() = runTest {
         val responder = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
         val testPort = responder.localPort
