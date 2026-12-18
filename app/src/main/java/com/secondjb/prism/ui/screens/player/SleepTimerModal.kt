@@ -1,16 +1,35 @@
 package com.secondjb.prism.ui.screens.player
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,6 +42,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,7 +50,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -39,21 +58,28 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.secondjb.prism.core.playback.SleepTimerMode
 import com.secondjb.prism.core.playback.SleepTimerState
 import com.secondjb.prism.core.playback.calculateCustomQueueRemainingSeconds
@@ -64,6 +90,7 @@ import com.secondjb.prism.core.playback.formatSleepTimerMinutes
 import com.secondjb.prism.core.playback.formatSleepTimerTracks
 import com.secondjb.prism.domain.model.RepeatMode
 import com.secondjb.prism.domain.model.Track
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,7 +110,6 @@ fun SleepTimerModal(
     onCancelTimer: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var isTrackMode by remember { mutableStateOf(timerState.mode == SleepTimerMode.TRACKS) }
 
     // Defaults: 5 mins for time (0-60 slider where 0 = end of song), 3 tracks for tracks (1-20 slider where 1 = finish this track)
@@ -164,18 +190,196 @@ fun SleepTimerModal(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val navBarBottomPx = with(density) {
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx()
+    }
+    val bottomPeekPaddingPx = with(density) { 16.dp.toPx() }
+
+    var fullSheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var handleHeightPx by remember { mutableFloatStateOf(0f) }
+    var primarySectionHeightPx by remember { mutableFloatStateOf(0f) }
+    var isExpanded by remember { mutableStateOf(false) }
+    var isDismissing by remember { mutableStateOf(false) }
+    var hasAnimatedIn by remember { mutableStateOf(false) }
+
+    val collapsedOffsetPx = (
+        fullSheetHeightPx - (handleHeightPx + primarySectionHeightPx + bottomPeekPaddingPx + navBarBottomPx)
+        ).coerceAtLeast(0f)
+
+    val offsetY = remember { Animatable(2000f) }
+    val scrimAlpha = remember { Animatable(0f) }
+
+    fun dismissWithAnimation() {
+        if (isDismissing) return
+        isDismissing = true
+        scope.launch {
+            launch {
+                scrimAlpha.animateTo(0f, animationSpec = tween(220))
+            }
+            val target = if (fullSheetHeightPx > 0f) fullSheetHeightPx else 2000f
+            offsetY.animateTo(
+                targetValue = target,
+                animationSpec = tween(240, easing = FastOutSlowInEasing)
+            )
+            onDismiss()
+        }
+    }
+
+    LaunchedEffect(fullSheetHeightPx, handleHeightPx, primarySectionHeightPx) {
+        if (isDismissing || fullSheetHeightPx <= 0f || primarySectionHeightPx <= 0f) return@LaunchedEffect
+        val targetOffset = if (isExpanded) 0f else collapsedOffsetPx
+        if (!hasAnimatedIn) {
+            hasAnimatedIn = true
+            offsetY.snapTo(fullSheetHeightPx)
+            launch {
+                scrimAlpha.animateTo(1f, animationSpec = tween(240))
+            }
+            offsetY.animateTo(
+                targetValue = targetOffset,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        } else {
+            offsetY.animateTo(
+                targetValue = targetOffset,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
+
+    val draggableState = rememberDraggableState { delta ->
+        if (!isDismissing && fullSheetHeightPx > 0f) {
+            scope.launch {
+                val next = (offsetY.value + delta).coerceIn(0f, fullSheetHeightPx)
+                offsetY.snapTo(next)
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { dismissWithAnimation() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Scrim background
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(BottomSheetDefaults.ScrimColor.copy(alpha = BottomSheetDefaults.ScrimColor.alpha * scrimAlpha.value))
+                    .pointerInput(Unit) {
+                        detectTapGestures { dismissWithAnimation() }
+                    }
+            )
+
+            // Expandable modal sheet anchored at bottom
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .offset { IntOffset(x = 0, y = offsetY.value.roundToInt()) }
+                    .onSizeChanged { size ->
+                        fullSheetHeightPx = size.height.toFloat()
+                    }
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = draggableState,
+                        onDragStopped = { velocity ->
+                            if (isDismissing || fullSheetHeightPx <= 0f) return@draggable
+                            val current = offsetY.value
+                            val dismissThreshold = collapsedOffsetPx +
+                                ((fullSheetHeightPx - collapsedOffsetPx) * 0.35f).coerceAtLeast(1f)
+                            when {
+                                velocity < -600f && collapsedOffsetPx > 0f -> {
+                                    isExpanded = true
+                                    scope.launch {
+                                        offsetY.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                                    }
+                                }
+                                velocity > 600f -> {
+                                    if (isExpanded && current < collapsedOffsetPx && collapsedOffsetPx > 0f) {
+                                        isExpanded = false
+                                        scope.launch {
+                                            offsetY.animateTo(collapsedOffsetPx, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                                        }
+                                    } else {
+                                        dismissWithAnimation()
+                                    }
+                                }
+                                current < collapsedOffsetPx * 0.5f && collapsedOffsetPx > 0f -> {
+                                    isExpanded = true
+                                    scope.launch {
+                                        offsetY.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                                    }
+                                }
+                                current > dismissThreshold -> {
+                                    dismissWithAnimation()
+                                }
+                                else -> {
+                                    isExpanded = false
+                                    scope.launch {
+                                        offsetY.animateTo(collapsedOffsetPx, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
+                                    }
+                                }
+                            }
+                        }
+                    ),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                ) {
+                    // Drag handle (tap to toggle collapsed/expanded)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { size ->
+                                handleHeightPx = size.height.toFloat()
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                if (collapsedOffsetPx > 0f) {
+                                    isExpanded = !isExpanded
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        BottomSheetDefaults.DragHandle()
+                    }
+
+                    // Full sheet content (no interior scroll on normal portrait heights)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState(), enabled = isExpanded)
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Primary visible group when collapsed: Header + optional Active Banner + Slider Card
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { size ->
+                                    primarySectionHeightPx = size.height.toFloat()
+                                },
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
             // Header Row: Title, Mode toggle switch ("Time" vs "Tracks"), Action icon button (check or trash), Close icon
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -234,7 +438,7 @@ fun SleepTimerModal(
                             IconButton(
                                 onClick = {
                                     triggerAutoStart()
-                                    onDismiss()
+                                    dismissWithAnimation()
                                 },
                                 modifier = Modifier.size(36.dp)
                             ) {
@@ -248,7 +452,7 @@ fun SleepTimerModal(
                         }
 
                         IconButton(
-                            onClick = onDismiss,
+                            onClick = { dismissWithAnimation() },
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
@@ -262,24 +466,6 @@ fun SleepTimerModal(
                 }
             }
 
-            // Scrollable body capped so only the seekbar (plus active banner if active) shows initially
-            // without bisecting the next option card below, while keeping options scrollable below.
-            val hasActiveSubtitle = timerState.isActive && (
-                (timerState.mode == SleepTimerMode.TIME && (timerState.finishLastSong || timerState.waitingForLastSongToFinish)) ||
-                    (timerState.mode == SleepTimerMode.TRACKS && timerState.switchedFromEndOfQueueByRepeatOne)
-                )
-            val maxBodyHeight = when {
-                !timerState.isActive -> 166.dp
-                hasActiveSubtitle -> 258.dp
-                else -> 244.dp
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = maxBodyHeight)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 // Status Banner if active
                 if (timerState.isActive) {
                     ElevatedCard(
@@ -450,7 +636,7 @@ fun SleepTimerModal(
                                         .padding(vertical = 2.dp)
                                 )
                                 val trackSubtitle = when {
-                                    isTracksPastMax -> "Est. $estLabel • Exceeds 20-track slider"
+                                    isTracksPastMax -> "Est. $estLabel • Tap tracks for custom"
                                     selectedTracks == 1 -> "Stops after current track ($estLabel) • Tap for custom"
                                     selectedTracks == 2 -> "This + next track ($estLabel) • Tap for custom"
                                     else -> "Est. $estLabel • Tap tracks for custom"
@@ -534,8 +720,8 @@ fun SleepTimerModal(
                                 val timeSubtitle = when {
                                     selectedMinutes <= 0 -> "Stops after current song (${estimateTrackDuration(1)})"
                                     isMinutesPastMax && estimatedSecs > selectedMinutes * 60L ->
-                                        "Est. ${formatSleepTimerEstimate(estimatedSecs, includeTilde = true)} with last song • Exceeds 60m slider"
-                                    isMinutesPastMax -> "Custom time (exceeds 60m slider) • Tap to change"
+                                        "Est. ${formatSleepTimerEstimate(estimatedSecs, includeTilde = true)} with last song • Tap for custom"
+                                    isMinutesPastMax -> "Tap time to enter custom minutes"
                                     estimatedSecs > selectedMinutes * 60L ->
                                         "Est. ${formatSleepTimerEstimate(estimatedSecs, includeTilde = true)} with last song • Tap for custom"
                                     else -> "Tap time to enter custom minutes"
@@ -590,6 +776,7 @@ fun SleepTimerModal(
                         }
                     }
                 }
+                        } // End primary visible group (collapsed height)
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -704,7 +891,9 @@ fun SleepTimerModal(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
+                    }
+                }
             }
         }
     }
