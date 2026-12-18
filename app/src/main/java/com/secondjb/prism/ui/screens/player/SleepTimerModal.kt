@@ -195,7 +195,7 @@ fun SleepTimerModal(
     val navBarBottomPx = with(density) {
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx()
     }
-    val bottomPeekPaddingPx = with(density) { 16.dp.toPx() }
+    val bottomPeekPaddingPx = 0f
 
     var fullSheetHeightPx by remember { mutableFloatStateOf(0f) }
     var handleHeightPx by remember { mutableFloatStateOf(0f) }
@@ -778,6 +778,7 @@ fun SleepTimerModal(
                 }
                         } // End primary visible group (collapsed height)
 
+                Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                 // Options: End of Custom Queue (top) & Finish Last Song Before Stopping (bottom)
