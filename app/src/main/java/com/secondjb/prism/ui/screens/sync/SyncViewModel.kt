@@ -141,6 +141,11 @@ class SyncViewModel(
     private val _isLocalOutputEnabled = MutableStateFlow(true)
     val isLocalOutputEnabled: StateFlow<Boolean> = _isLocalOutputEnabled.asStateFlow()
 
+    // Routing snapshot saved when entering stats-only isolation so exiting restores prior routing immediately.
+    private var preStatsOnlyDesktopOutputEnabled: Boolean? = null
+    private var preStatsOnlyLocalOutputEnabled: Boolean? = null
+    private var preStatsOnlyActiveDeviceId: String? = null
+
     private val _starredDeviceId = MutableStateFlow("desktop")
     val starredDeviceId: StateFlow<String> = _starredDeviceId.asStateFlow()
 
@@ -340,17 +345,34 @@ class SyncViewModel(
     private fun recomputeEffectiveStatsOnly() {
         val effective = _localStatsOnly.value || _peerStatsOnly.value
         val wasEffective = _effectiveStatsOnly.value
+        if (effective && !wasEffective) {
+            snapshotRoutingBeforeStatsOnly()
+        }
         _effectiveStatsOnly.value = effective
         _statsOnlyStatusMessage.value = if (_peerStatsOnly.value && !_localStatsOnly.value) {
             "Peer has Stats-Only Sync enabled"
         } else {
             null
         }
-        if (effective && !wasEffective) {
+        if (effective) {
             enterStatsOnlyIsolation()
-        } else if (effective) {
-            enterStatsOnlyIsolation()
+        } else if (wasEffective) {
+            exitStatsOnlyIsolation()
         }
+    }
+
+    private fun snapshotRoutingBeforeStatsOnly() {
+        if (preStatsOnlyDesktopOutputEnabled == null) {
+            preStatsOnlyDesktopOutputEnabled = _isDesktopOutputEnabled.value
+            preStatsOnlyLocalOutputEnabled = _isLocalOutputEnabled.value
+            preStatsOnlyActiveDeviceId = _activeDeviceId.value
+        }
+    }
+
+    private fun clearPreStatsOnlyRoutingSnapshot() {
+        preStatsOnlyDesktopOutputEnabled = null
+        preStatsOnlyLocalOutputEnabled = null
+        preStatsOnlyActiveDeviceId = null
     }
 
     private fun enterStatsOnlyIsolation() {
@@ -360,6 +382,42 @@ class SyncViewModel(
         _remotePlaybackState.value = null
         _remotePositionMsFlow.value = 0L
         _trackNotFoundPrompt.value = null
+    }
+
+    private fun exitStatsOnlyIsolation() {
+        val savedDesktop = preStatsOnlyDesktopOutputEnabled
+        val savedLocal = preStatsOnlyLocalOutputEnabled
+        val savedActive = preStatsOnlyActiveDeviceId
+        clearPreStatsOnlyRoutingSnapshot()
+
+        if (connectionState.value is TransportConnectionState.Connected) {
+            val useDesktop = savedDesktop ?: (_starredDeviceId.value == "desktop")
+            val useLocal = if (savedLocal != null) {
+                savedLocal
+            } else {
+                !useDesktop
+            }
+            val safeLocal = if (!useDesktop && !useLocal) true else useLocal
+            _isDesktopOutputEnabled.value = useDesktop
+            _isLocalOutputEnabled.value = safeLocal
+            _activeDeviceId.value = when {
+                useDesktop -> "remote"
+                !savedActive.isNullOrBlank() && savedActive != "local" -> savedActive
+                else -> "local"
+            }
+
+            viewModelScope.launch(ioDispatcher) {
+                transport.sendFrame(SyncFrame.ManifestRequest())
+            }
+        } else {
+            _isDesktopOutputEnabled.value = false
+            _isLocalOutputEnabled.value = true
+            _activeDeviceId.value = "local"
+            if (!isManuallyDisconnected && isAppForeground) {
+                triggerBurstDiscovery()
+                autoConnectRecentPairedDevice()
+            }
+        }
     }
 
     private fun matchesPairedDeviceNode(node: DeviceNode, paired: PairedDevice): Boolean {
@@ -666,6 +724,7 @@ class SyncViewModel(
                     }
                     is TransportConnectionState.Error -> {
                         manifestRequestedThisSession = false
+                        clearPreStatsOnlyRoutingSnapshot()
                         _peerStatsOnly.value = false
                         recomputeEffectiveStatsOnly()
                         _lastPairingError.value = state.message
@@ -675,6 +734,7 @@ class SyncViewModel(
                     }
                     is TransportConnectionState.Disconnected -> {
                         manifestRequestedThisSession = false
+                        clearPreStatsOnlyRoutingSnapshot()
                         _peerStatsOnly.value = false
                         recomputeEffectiveStatsOnly()
                         _isDesktopOutputEnabled.value = false
