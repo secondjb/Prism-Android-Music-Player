@@ -18,7 +18,7 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |     ├── [LibraryScreen.kt] Swipeable Library Tabs (Pager Sync Guard, Quick-Action Check) |
 |     │     └── [FastScrollbar.kt] Dynamic-Themed Fast Scroller (10s-Rounded Duration Pill) |
 |     ├── [NowPlayingScreen.kt] Fullscreen Player (Fluid Art, WavySeekBar, Lyrics)   |
-|     │     ├── [SleepTimerModal.kt] M3 Timer (Icons.Outlined.Timer, clean action icons) |
+|     │     ├── [SleepTimerModal.kt] M3 Expandable Sheet Timer (Icons.Outlined.Timer) |
 |     │     ├── [DeviceSwitcherSheet.kt] Local vs Desktop Output Routing & Disconnect |
 |     │     └── [QueueBottomSheet.kt] Queue Inspector, Drag Handles & Reorder Menu   |
 |     ├── [FullScreenLyricsPage.kt] Syllable/Line Synced Lyrics + Romanization      |
@@ -28,7 +28,7 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |     ├── [SettingsScreen.kt] Companion Pairing, Double-Counting, Storage Clears    |
 |     └── [PrismScreenPreviews.kt] Standalone @Preview Fixtures (Compose Preview)   |
 |                                                                                   |
-|  Theming: [Theme.kt] (Material 3 Dynamic Palette from Album Art; error = primary)  |
+|  Theming: [Theme.kt] & [PaletteHelper.kt] (Material Color Utilities Celebi+Score HCT) |
 |  State Holders: [LibraryViewModel], [SyncViewModel], [StatsViewModel]             |
 +-----------------------------------------▲-----------------------------------------+
                                           │ StateFlow / Coroutines
@@ -87,7 +87,7 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
 - Options:
   - `finishLastSong`: Persisted via `PrismPreferencesRepository` (`sleepTimerFinishLastSong`); waits for the currently playing track to finish before executing the pause, and is factored into both modal ("Will finish last song") and Now Playing stop-time estimates (visually grayed out/overridden while still toggleable when `playToEndOfQueue` is active).
 - Coordinates pause events locally and dispatches remote pause commands to the paired desktop over WebSocket with a 3-second multi-room sync latch (`sleepTimerJustPaused`) to prevent rapid pause/play oscillation, backed by a background-safe pre-end cutoff timer when the UI ticker is paused on `ON_STOP`.
-- UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); `SleepTimerModal.kt` defaults to a compact scrollable height showing the seekbar card cleanly without bisecting options below, collapses/dims the seekbar card with tap-to-reopen when `playToEndOfQueue` is active, and dims the slider when a custom value exceeds the seekbar max while displaying the full custom value.
+- UI: Plain text countdown displayed in the bottom bar middle space (`NowPlayingScreen.kt`); `SleepTimerModal.kt` uses a two-stage expandable modal sheet that opens compactly to the header/active banner/slider card without bisecting options below and drags upward as a whole sheet to reveal options (avoiding interior scrolling on standard portrait screens). It collapses/dims the seekbar card with tap-to-reopen when `playToEndOfQueue` is active and dims the slider when a custom value exceeds the seekbar max while displaying the full custom value without redundant "exceeds ... slider" text.
 
 ### 2.3 ColorOS Live Lyrics Integration (`ColorOSLyricInfoFormatter.kt`, `LocalPlaybackEngine.kt`, `PrismPlaybackService.kt`)
 - **Direct `MediaMetadata["lyricInfo"]` Publication**:

@@ -60,6 +60,7 @@ dependencies {
 	// Image loading & Dynamic Theming
 	implementation(libs.coil.compose)
 	implementation(libs.androidx.palette.ktx)
+	implementation(libs.material.color.utilities)
 	implementation(libs.reorderable)
 
 	// Navigation & Persistence
