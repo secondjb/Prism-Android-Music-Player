@@ -6,8 +6,11 @@ import com.secondjb.prism.ui.theme.PrismAlbumPalette
 import com.secondjb.prism.ui.theme.buildDynamicColorScheme
 import com.secondjb.prism.ui.theme.computePrismGradientStops
 import com.secondjb.prism.ui.theme.contrastContentColor
+import com.secondjb.prism.ui.theme.extractPaletteFromPixels
+import com.secondjb.prism.ui.theme.toHsl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaletteThemingTest {
@@ -69,5 +72,59 @@ class PaletteThemingTest {
         assertEquals(lightScheme.onPrimary, lightScheme.onError)
         assertEquals(lightScheme.primaryContainer, lightScheme.errorContainer)
         assertEquals(lightScheme.onPrimaryContainer, lightScheme.onErrorContainer)
+    }
+
+    @Test
+    fun testBlueCoverWithSmallGreenAccentPicksBlue() {
+        val totalPixels = 64 * 64
+        val blueArgb = 0xFF1E40AF.toInt() // Deep vivid blue
+        val greenSpeckArgb = 0xFF00FF66.toInt() // Tiny loud green accent (5% of image)
+        val pixels = IntArray(totalPixels) { idx ->
+            if (idx < (totalPixels * 0.05).toInt()) greenSpeckArgb else blueArgb
+        }
+
+        val palette = extractPaletteFromPixels(pixels)
+        val primaryHue = palette.primary.toHsl()[0]
+        // Blue lives roughly in [200°, 265°]; green lives in [80°, 170°]
+        assertTrue(
+            "Expected blue primary hue (200..265°), got $primaryHue°",
+            primaryHue in 200f..265f
+        )
+        assertTrue(
+            "Expected blue channel to dominate green channel",
+            palette.primary.blue > palette.primary.green
+        )
+
+        val darkScheme = buildDynamicColorScheme(palette, isDark = true)
+        assertTrue(
+            "Expected dark scheme primary blue > green",
+            darkScheme.primary.blue > darkScheme.primary.green
+        )
+    }
+
+    @Test
+    fun testWarmCoverPicksWarmHue() {
+        val redArgb = 0xFFD9381E.toInt()
+        val pixels = IntArray(32 * 32) { redArgb }
+
+        val palette = extractPaletteFromPixels(pixels)
+        val primaryHue = palette.primary.toHsl()[0]
+        assertTrue(
+            "Expected warm red/orange hue, got $primaryHue°",
+            primaryHue < 45f || primaryHue > 330f
+        )
+        assertTrue(palette.primary.red > palette.primary.blue)
+    }
+
+    @Test
+    fun testMonochromeAndEmptyCoversFallbackCleanly() {
+        val grayPixels = IntArray(32 * 32) { 0xFF808080.toInt() }
+        val grayPalette = extractPaletteFromPixels(grayPixels)
+        assertEquals(6, grayPalette.gradientStops.size)
+
+        val emptyPalette = extractPaletteFromPixels(IntArray(0))
+        assertEquals(6, emptyPalette.gradientStops.size)
+        assertNotNull(buildDynamicColorScheme(emptyPalette, isDark = true).primary)
+        assertNotNull(buildDynamicColorScheme(emptyPalette, isDark = false).primary)
     }
 }

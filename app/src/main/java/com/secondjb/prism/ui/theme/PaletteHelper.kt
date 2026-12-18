@@ -18,11 +18,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toBitmap
-import androidx.palette.graphics.Palette
-import coil.ImageLoader
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.materialkolor.hct.Hct
+import com.materialkolor.quantize.QuantizerCelebi
+import com.materialkolor.score.Score
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -88,71 +89,121 @@ data class PrismAlbumPalette(
     val gradientStops: List<Color> = computePrismGradientStops(primary, secondary, tertiary)
 )
 
+private const val DEFAULT_SEED_ARGB: Int = 0xFF8B5CF6.toInt() // Fallback vibrant Prism purple
+private const val DEFAULT_DOMINANT_ARGB: Int = 0xFF6750A4.toInt()
+
 /**
- * Extracts key swatches from a Bitmap using AndroidX Palette.
+ * Extracts key perceptual swatches from ARGB pixels using Material Color Utilities
+ * ([QuantizerCelebi] in CIE LAB space + [Score] HCT hue-window weighting),
+ * matching the MaterialKolor pipeline used by Grit.
+ *
+ * Pure JVM function so unit tests can verify color selection directly on pixel arrays.
  */
-fun extractPaletteFromBitmap(bitmap: Bitmap): PrismAlbumPalette {
-    val palette = Palette.from(bitmap)
-        .maximumColorCount(24)
-        .clearFilters() // include wide spectrum of colors
-        .generate()
+fun extractPaletteFromPixels(pixels: IntArray): PrismAlbumPalette {
+    val opaquePixels = pixels.filter { (it ushr 24) >= 250 }.toIntArray()
+    val quantInput = if (opaquePixels.isNotEmpty()) opaquePixels else pixels
 
-    val vibrant = palette.vibrantSwatch?.rgb?.let { Color(it) }
-    val darkVibrant = palette.darkVibrantSwatch?.rgb?.let { Color(it) }
-    val lightVibrant = palette.lightVibrantSwatch?.rgb?.let { Color(it) }
-    val muted = palette.mutedSwatch?.rgb?.let { Color(it) }
-    val dominant = palette.dominantSwatch?.rgb?.let { Color(it) } ?: Color(0xFF6750A4)
-
-    val defaultAccent = Color(0xFF8B5CF6) // Fallback vibrant purple
-    val candidatePrimary = vibrant ?: lightVibrant ?: dominant
-    val primaryColor = if (candidatePrimary.toHsl()[2] < 0.22f) {
-        lightVibrant ?: defaultAccent
+    val quantized: Map<Int, Int> = if (quantInput.isNotEmpty()) {
+        QuantizerCelebi.quantize(quantInput, maxColors = 128)
     } else {
-        candidatePrimary
+        emptyMap()
     }
 
-    val (h, s, l) = primaryColor.toHsl()
+    val rankedSeeds: List<Int> = if (quantized.isNotEmpty()) {
+        Score.score(
+            colorsToPopulation = quantized,
+            desired = 4,
+            fallbackColorArgb = DEFAULT_SEED_ARGB,
+            filter = true
+        )
+    } else {
+        listOf(DEFAULT_SEED_ARGB)
+    }
 
-    // Harmonious tonal palette: derive secondary and tertiary from the primary seed hue
-    // Secondary: same hue family (subtle 8° shift), slightly calmer saturation and tone
-    val secondaryColor = hslToColor(
-        h = (h + 8f) % 360f,
-        s = (s * 0.70f).coerceIn(0.25f, 0.65f),
-        l = (l * 0.90f).coerceIn(0.35f, 0.60f)
+    val seedArgb = rankedSeeds.firstOrNull() ?: DEFAULT_SEED_ARGB
+    val dominantArgb = quantized.maxByOrNull { it.value }?.key ?: seedArgb
+
+    val seedHct = Hct.fromInt(seedArgb)
+    val dominantColor = Color(dominantArgb)
+
+    // Keep source hue intact in perceptual HCT space (avoids RGB/HSL hue drift into green on blue covers)
+    val primaryChroma = when {
+        seedHct.chroma < 12.0 -> seedHct.chroma // respect near-monochrome covers
+        else -> seedHct.chroma.coerceIn(36.0, 88.0)
+    }
+    val primaryTone = seedHct.tone.coerceIn(42.0, 68.0)
+    val primaryColor = Color(Hct.from(seedHct.hue, primaryChroma, primaryTone).toInt())
+
+    // Secondary: same perceptual hue family, calmer chroma
+    val secondaryColor = Color(
+        Hct.from(
+            hue = seedHct.hue,
+            chroma = (primaryChroma * 0.45).coerceIn(10.0, 32.0),
+            tone = 52.0
+        ).toInt()
     )
 
-    // Tertiary: analogous tonal shift (22° shift), harmonious accent
-    val tertiaryColor = hslToColor(
-        h = (h + 22f) % 360f,
-        s = (s * 0.85f).coerceIn(0.30f, 0.75f),
-        l = (l * 1.05f).coerceIn(0.40f, 0.70f)
+    // Tertiary: cohesive analogous shift (+28° in HCT) preserving pleasant harmony
+    val tertiaryColor = Color(
+        Hct.from(
+            hue = (seedHct.hue + 28.0) % 360.0,
+            chroma = (primaryChroma * 0.72).coerceIn(14.0, 56.0),
+            tone = 58.0
+        ).toInt()
     )
+
+    val surfaceColor = Color(Hct.from(seedHct.hue, (primaryChroma * 0.18).coerceAtMost(12.0), 10.0).toInt())
 
     return PrismAlbumPalette(
         primary = primaryColor,
         secondary = secondaryColor,
         tertiary = tertiaryColor,
-        dominant = dominant,
-        surface = dominant.adjustLuminance(0.12f),
+        dominant = dominantColor,
+        surface = surfaceColor,
         onPrimary = primaryColor.contrastContentColor(),
         onSurface = Color.White
     )
 }
 
 /**
- * Builds a harmonious Material 3 ColorScheme from album art swatches, modeled after PixelPlayer and LastWave.
- * Keeps surface/background anchored to legible Material 3 tokens while using the album palette strictly
- * for vibrant accents (primary, primaryContainer, secondary, tertiary).
+ * Extracts key perceptual swatches from a [Bitmap] using [extractPaletteFromPixels].
+ */
+fun extractPaletteFromBitmap(bitmap: Bitmap): PrismAlbumPalette {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width <= 0 || height <= 0) {
+        return extractPaletteFromPixels(IntArray(0))
+    }
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+    return extractPaletteFromPixels(pixels)
+}
+
+/**
+ * Builds a harmonious Material 3 ColorScheme from album art swatches using perceptual HCT tones.
+ * Keeps surface/background anchored to legible Material 3 tokens while using the album palette
+ * for accurate, high-contrast accents (primary, primaryContainer, secondary, tertiary).
  */
 fun buildDynamicColorScheme(palette: PrismAlbumPalette, isDark: Boolean): ColorScheme {
+    val primaryHct = Hct.fromInt(palette.primary.toArgb())
+    val secondaryHct = Hct.fromInt(palette.secondary.toArgb())
+    val tertiaryHct = Hct.fromInt(palette.tertiary.toArgb())
+
     return if (isDark) {
-        // Guarantee accessible primary color with high contrast on dark surface (Tone ~80)
-        val primary = palette.primary.adjustLuminance(1.15f).clampLightness(minL = 0.68f, maxL = 0.88f)
-        val onPrimary = primary.contrastContentColor()
-        val primaryContainer = palette.primary.adjustLuminance(0.28f).clampLightness(minL = 0.18f, maxL = 0.32f)
-        val onPrimaryContainer = Color(0xFFEDEAEF)
-        val secondary = palette.secondary.adjustLuminance(1.1f).clampLightness(minL = 0.60f, maxL = 0.85f)
-        val secondaryContainer = palette.secondary.adjustLuminance(0.24f).clampLightness(minL = 0.15f, maxL = 0.30f)
+        val primaryChroma = primaryHct.chroma.coerceAtLeast(if (primaryHct.chroma < 12.0) 8.0 else 36.0)
+        val primary = Color(Hct.from(primaryHct.hue, primaryChroma, 80.0).toInt())
+        val onPrimary = Color(Hct.from(primaryHct.hue, primaryChroma, 20.0).toInt())
+        val primaryContainer = Color(Hct.from(primaryHct.hue, (primaryChroma * 0.85).coerceAtLeast(8.0), 30.0).toInt())
+        val onPrimaryContainer = Color(Hct.from(primaryHct.hue, (primaryChroma * 0.65).coerceAtLeast(8.0), 90.0).toInt())
+
+        val secondaryChroma = secondaryHct.chroma.coerceAtMost(32.0)
+        val secondary = Color(Hct.from(secondaryHct.hue, secondaryChroma, 80.0).toInt())
+        val onSecondary = Color(Hct.from(secondaryHct.hue, secondaryChroma, 20.0).toInt())
+        val secondaryContainer = Color(Hct.from(secondaryHct.hue, secondaryChroma, 30.0).toInt())
+        val onSecondaryContainer = Color(Hct.from(secondaryHct.hue, secondaryChroma, 90.0).toInt())
+
+        val tertiary = Color(Hct.from(tertiaryHct.hue, tertiaryHct.chroma.coerceAtMost(56.0), 80.0).toInt())
+        val onTertiary = Color(Hct.from(tertiaryHct.hue, tertiaryHct.chroma.coerceAtMost(56.0), 20.0).toInt())
 
         // Maintain rock-solid dark surface hierarchy (never black-out)
         val surfaceBase = Color(0xFF141519)
@@ -165,11 +216,11 @@ fun buildDynamicColorScheme(palette: PrismAlbumPalette, isDark: Boolean): ColorS
             primaryContainer = primaryContainer,
             onPrimaryContainer = onPrimaryContainer,
             secondary = secondary,
-            onSecondary = secondary.contrastContentColor(),
+            onSecondary = onSecondary,
             secondaryContainer = secondaryContainer,
-            onSecondaryContainer = Color(0xFFEDEAEF),
-            tertiary = palette.tertiary,
-            onTertiary = palette.tertiary.contrastContentColor(),
+            onSecondaryContainer = onSecondaryContainer,
+            tertiary = tertiary,
+            onTertiary = onTertiary,
             background = surfaceBase,
             onBackground = Color(0xFFEDEAEF),
             surface = surfaceContainer,
@@ -185,11 +236,20 @@ fun buildDynamicColorScheme(palette: PrismAlbumPalette, isDark: Boolean): ColorS
             onErrorContainer = onPrimaryContainer
         )
     } else {
-        val primary = palette.primary.adjustLuminance(0.85f)
-        val onPrimary = primary.contrastContentColor()
-        val primaryContainer = palette.primary.adjustLuminance(0.92f)
-        val onPrimaryContainer = palette.primary.adjustLuminance(0.2f)
-        val secondary = palette.secondary.adjustLuminance(0.80f)
+        val primaryChroma = primaryHct.chroma.coerceAtLeast(if (primaryHct.chroma < 12.0) 8.0 else 40.0)
+        val primary = Color(Hct.from(primaryHct.hue, primaryChroma, 40.0).toInt())
+        val onPrimary = Color(Hct.from(primaryHct.hue, primaryChroma, 100.0).toInt())
+        val primaryContainer = Color(Hct.from(primaryHct.hue, (primaryChroma * 0.85).coerceAtLeast(8.0), 90.0).toInt())
+        val onPrimaryContainer = Color(Hct.from(primaryHct.hue, (primaryChroma * 0.85).coerceAtLeast(8.0), 10.0).toInt())
+
+        val secondaryChroma = secondaryHct.chroma.coerceAtMost(32.0)
+        val secondary = Color(Hct.from(secondaryHct.hue, secondaryChroma, 40.0).toInt())
+        val onSecondary = Color(Hct.from(secondaryHct.hue, secondaryChroma, 100.0).toInt())
+        val secondaryContainer = Color(Hct.from(secondaryHct.hue, secondaryChroma, 90.0).toInt())
+        val onSecondaryContainer = Color(Hct.from(secondaryHct.hue, secondaryChroma, 10.0).toInt())
+
+        val tertiary = Color(Hct.from(tertiaryHct.hue, tertiaryHct.chroma.coerceAtMost(56.0), 40.0).toInt())
+        val onTertiary = Color(Hct.from(tertiaryHct.hue, tertiaryHct.chroma.coerceAtMost(56.0), 100.0).toInt())
 
         lightColorScheme(
             primary = primary,
@@ -197,11 +257,11 @@ fun buildDynamicColorScheme(palette: PrismAlbumPalette, isDark: Boolean): ColorS
             primaryContainer = primaryContainer,
             onPrimaryContainer = onPrimaryContainer,
             secondary = secondary,
-            onSecondary = secondary.contrastContentColor(),
-            secondaryContainer = palette.secondary.adjustLuminance(0.92f),
-            onSecondaryContainer = palette.secondary.adjustLuminance(0.2f),
-            tertiary = palette.tertiary,
-            onTertiary = palette.tertiary.contrastContentColor(),
+            onSecondary = onSecondary,
+            secondaryContainer = secondaryContainer,
+            onSecondaryContainer = onSecondaryContainer,
+            tertiary = tertiary,
+            onTertiary = onTertiary,
             background = Color(0xFFF9F9FC),
             onBackground = Color(0xFF1B1B1F),
             surface = Color(0xFFFFFFFF),
@@ -294,6 +354,8 @@ fun rememberAnimatedPrismGradient(
 
 private val paletteCache = LruCache<String, PrismAlbumPalette>(64)
 private const val PALETTE_PREFS_NAME = "prism_palette_cache"
+private const val PALETTE_CACHE_VERSION_KEY = "__cache_version__"
+private const val PALETTE_CACHE_VERSION = 2
 private const val LAST_PALETTE_KEY = "__last_active_palette__"
 
 private fun encodePalette(p: PrismAlbumPalette): String =
@@ -324,6 +386,12 @@ private fun decodePalette(raw: String?): PrismAlbumPalette? {
 private fun loadPersistedPalette(context: Context, key: String?, allowLastFallback: Boolean = false): PrismAlbumPalette? {
     return try {
         val prefs = context.applicationContext.getSharedPreferences(PALETTE_PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getInt(PALETTE_CACHE_VERSION_KEY, 0) != PALETTE_CACHE_VERSION) {
+            // Invalidate stale palettes generated by the legacy RGB median-cut extractor
+            paletteCache.evictAll()
+            prefs.edit().clear().putInt(PALETTE_CACHE_VERSION_KEY, PALETTE_CACHE_VERSION).apply()
+            return null
+        }
         val exactRaw = key?.let { prefs.getString(it, null) }
         if (exactRaw != null) {
             return decodePalette(exactRaw)?.also { decoded ->
@@ -345,9 +413,10 @@ private fun savePersistedPalette(context: Context, key: String, palette: PrismAl
         val prefs = context.applicationContext.getSharedPreferences(PALETTE_PREFS_NAME, Context.MODE_PRIVATE)
         val encoded = encodePalette(palette)
         val editor = prefs.edit()
-        if (prefs.all.size > 180) {
+        if (prefs.getInt(PALETTE_CACHE_VERSION_KEY, 0) != PALETTE_CACHE_VERSION || prefs.all.size > 180) {
             editor.clear()
         }
+        editor.putInt(PALETTE_CACHE_VERSION_KEY, PALETTE_CACHE_VERSION)
         editor.putString(key, encoded)
         editor.putString(LAST_PALETTE_KEY, encoded)
         editor.apply()
@@ -357,8 +426,9 @@ private fun savePersistedPalette(context: Context, key: String, palette: PrismAl
 }
 
 /**
- * Composable hook to asynchronously load artwork and extract its palette via Coil and AndroidX Palette.
- * Checks both in-memory LruCache and disk SharedPreferences so cold starts apply the theme on frame 1.
+ * Composable hook to asynchronously load artwork and extract its perceptual palette via Coil and
+ * Material Color Utilities ([QuantizerCelebi] + [Score] + HCT).
+ * Checks both in-memory LruCache and versioned disk SharedPreferences so cold starts apply the theme on frame 1.
  */
 @Composable
 fun rememberAlbumPalette(artworkData: Any?): PrismAlbumPalette? {
