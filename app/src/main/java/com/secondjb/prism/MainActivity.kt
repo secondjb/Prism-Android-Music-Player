@@ -247,8 +247,20 @@ class MainActivity : ComponentActivity() {
 
 			var lastKnownRemoteState by remember { mutableStateOf<PlaybackState?>(null) }
 			var skipNextDisconnectHandoff by remember { mutableStateOf(false) }
-			LaunchedEffect(effectiveStatsOnly) {
+			var wasStatsOnlyMode by remember { mutableStateOf(effectiveStatsOnly) }
+			LaunchedEffect(remotePlaybackState, effectiveStatsOnly) {
+				if (!effectiveStatsOnly && remotePlaybackState != null) {
+					lastKnownRemoteState = remotePlaybackState
+				}
+			}
+
+			LaunchedEffect(isDesktopConnected, effectiveStatsOnly) {
+				val exitedStatsOnly = !effectiveStatsOnly && wasStatsOnlyMode
+				wasStatsOnlyMode = effectiveStatsOnly
+
 				if (effectiveStatsOnly) {
+					// Never run disconnect handoff when entering/staying in stats-only mode:
+					// doing so could start phantom local playback or load an unplayable remote URI.
 					lastKnownRemoteState = null
 					skipNextDisconnectHandoff = false
 					playbackEngine.isRemoteOnlyActive = false
@@ -256,15 +268,22 @@ class MainActivity : ComponentActivity() {
 					com.secondjb.prism.core.service.MediaSessionBridge.isRemoteActive = false
 					com.secondjb.prism.core.service.MediaSessionBridge.isRemotePlaying = false
 					com.secondjb.prism.core.service.MediaSessionBridge.onStateChanged?.invoke()
+					return@LaunchedEffect
 				}
-			}
-			LaunchedEffect(remotePlaybackState, effectiveStatsOnly) {
-				if (!effectiveStatsOnly && remotePlaybackState != null) {
-					lastKnownRemoteState = remotePlaybackState
-				}
-			}
 
-			LaunchedEffect(isDesktopConnected) {
+				if (exitedStatsOnly) {
+					// Exiting stats-only mode should cleanly resume normal sync without a fake disconnect handoff.
+					skipNextDisconnectHandoff = false
+					lastKnownRemoteState = null
+					playbackEngine.isRemoteOnlyActive = isRemoteOnlyActive
+					if (isRemoteOnlyActive) {
+						playbackEngine.silenceLocalOutput()
+					} else {
+						playbackEngine.restoreLocalOutput()
+					}
+					return@LaunchedEffect
+				}
+
 				if (!isDesktopConnected) {
 					playbackEngine.restoreLocalOutput()
 					playbackEngine.isRemoteOnlyActive = false
