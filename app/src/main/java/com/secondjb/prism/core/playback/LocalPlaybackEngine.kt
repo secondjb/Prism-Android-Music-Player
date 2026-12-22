@@ -911,11 +911,15 @@ class LocalPlaybackEngine(
     }
 
     override fun skipNext() {
-        advanceNextTrack(isUserInitiated = true)
+        advanceNextTrack(isUserInitiated = true, playWhenReady = true)
     }
 
-    private fun advanceNextTrack(isUserInitiated: Boolean) {
-        flushActiveListeningTime()
+    override fun advanceToNextPaused() {
+        advanceNextTrack(isUserInitiated = false, playWhenReady = false)
+    }
+
+    private fun advanceNextTrack(isUserInitiated: Boolean, playWhenReady: Boolean = true) {
+        flushActiveListeningTime(isPaused = !playWhenReady)
         val prevTrack = currentScrobbleTrack
         val prevMs = activeListeningMs
         commitActiveListeningEvent(prevTrack, prevMs, isCompleted = !isUserInitiated)
@@ -931,9 +935,11 @@ class LocalPlaybackEngine(
         if (nextTrack != null) {
             currentScrobbleTrack = nextTrack
             activeListeningMs = 0L
-            lastPlayTickRealtime = SystemClock.elapsedRealtime()
+            lastPlayTickRealtime = if (playWhenReady) SystemClock.elapsedRealtime() else 0L
             _positionMsFlow.value = 0L
-            playSingleTrack(nextTrack, playWhenReady = true)
+            if (!playWhenReady) {
+                stopPositionTicker()
+            }
             _playbackState.update {
                 it.copy(
                     currentTrack = nextTrack,
@@ -943,17 +949,20 @@ class LocalPlaybackEngine(
                     repeatMode = queueManager.repeatMode,
                     positionMs = 0L,
                     durationMs = nextTrack.durationMs,
-                    isPlaying = true,
+                    isPlaying = playWhenReady,
                     lastActionTimestampMs = System.currentTimeMillis()
                 )
             }
-            persistQueue()
+            playSingleTrack(nextTrack, playWhenReady = playWhenReady)
+            persistQueue(immediate = !playWhenReady)
         } else {
             _positionMsFlow.value = 0L
             _playbackState.update {
                 it.copy(isPlaying = false, positionMs = 0L, lastActionTimestampMs = System.currentTimeMillis())
             }
+            stopPositionTicker()
             mediaController?.pause()
+            mediaController?.seekTo(0L)
             persistQueue(immediate = true)
         }
     }

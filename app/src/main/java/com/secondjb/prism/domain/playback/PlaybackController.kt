@@ -33,6 +33,9 @@ interface PlaybackController {
     fun pause()
     fun seekTo(positionMs: Long)
     fun skipNext()
+    fun advanceToNextPaused() {
+        pause()
+    }
     fun skipPrevious()
     fun setRepeatMode(mode: RepeatMode)
     fun toggleShuffle()
