@@ -1,5 +1,8 @@
 package com.secondjb.prism.core.data
 
+import com.secondjb.prism.domain.model.Album
+import com.secondjb.prism.domain.model.Artist
+import com.secondjb.prism.domain.model.Playlist
 import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.screens.library.LibraryUiState
 import com.secondjb.prism.ui.screens.library.SongSortOption
@@ -108,5 +111,55 @@ class DateAddedAndSearchRankerTest {
         )
         // Title prefix match ("Rosalía Tribute") ranks above Artist exact match ("Rosalía")
         assertEquals(listOf("2", "1"), state.filteredTracks.map { it.id })
+    }
+
+    @Test
+    fun `precomputed search indices produce identical rankings for tracks albums artists and playlists`() {
+        val tracks = listOf(
+            Track("lyrics", "u1", "Other", "Band", "LP", 180_000L, lyrics = "[00:05.00]neon lights"),
+            Track("artist", "u2", "Song", "Rosalía", "Album", 180_000L),
+            Track("title", "u3", "Neon Sky", "Other", "LP", 180_000L)
+        )
+        val albums = listOf(
+            Album("a1", "Neon Dreams", "Artist A"),
+            Album("a2", "Night", "Neon Band")
+        )
+        val artists = listOf(
+            Artist("ar1", "Neon"),
+            Artist("ar2", "The Neon Lights")
+        )
+        val playlists = listOf(
+            Playlist("p1", "Neon Vibes"),
+            Playlist("p2", "Chill Mix")
+        )
+
+        val trackIdx = LibrarySearchRanker.buildTrackIndex(tracks)
+        assertEquals(
+            LibrarySearchRanker.rankTracks(tracks, "neon").map { it.id },
+            LibrarySearchRanker.rankIndexedTracks(trackIdx, "neon").map { it.id }
+        )
+        assertEquals(
+            LibrarySearchRanker.rankTracks(tracks, "rosalia").map { it.id },
+            LibrarySearchRanker.rankIndexedTracks(trackIdx, "rosalia").map { it.id }
+        )
+        assertTrue(LibrarySearchRanker.rankIndexedTracks(trackIdx, "05").isEmpty())
+
+        val albumIdx = LibrarySearchRanker.buildAlbumIndex(albums)
+        assertEquals(
+            LibrarySearchRanker.rankAlbums(albums, "neon").map { it.id },
+            LibrarySearchRanker.rankIndexedAlbums(albumIdx, "neon").map { it.id }
+        )
+
+        val artistIdx = LibrarySearchRanker.buildArtistIndex(artists)
+        assertEquals(
+            LibrarySearchRanker.rankArtists(artists, "neon").map { it.id },
+            LibrarySearchRanker.rankIndexedArtists(artistIdx, "neon").map { it.id }
+        )
+
+        val playlistIdx = LibrarySearchRanker.buildPlaylistIndex(playlists)
+        assertEquals(
+            LibrarySearchRanker.rankPlaylists(playlists, "neon").map { it.id },
+            LibrarySearchRanker.rankIndexedPlaylists(playlistIdx, "neon").map { it.id }
+        )
     }
 }

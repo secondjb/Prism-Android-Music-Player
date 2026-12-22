@@ -46,6 +46,129 @@ object LibrarySearchRanker {
         val tieLength: Int
     )
 
+    class IndexedTrack(
+        val track: Track,
+        val normTitle: String,
+        val normArtists: List<String>,
+        val normAlbum: String,
+        val normLyrics: String?
+    )
+
+    class IndexedAlbum(
+        val album: Album,
+        val normTitle: String,
+        val normArtist: String
+    )
+
+    class IndexedArtist(
+        val artist: Artist,
+        val normName: String
+    )
+
+    class IndexedPlaylist(
+        val playlist: Playlist,
+        val normName: String
+    )
+
+    fun buildTrackIndex(
+        tracks: List<Track>,
+        splitSnapshot: ArtistSplitSnapshot? = null
+    ): List<IndexedTrack> {
+        val result = ArrayList<IndexedTrack>(tracks.size)
+        for (track in tracks) {
+            result.add(indexTrack(track, splitSnapshot))
+        }
+        return result
+    }
+
+    private fun indexTrack(
+        track: Track,
+        splitSnapshot: ArtistSplitSnapshot?
+    ): IndexedTrack {
+        val normTitle = normalizeForSearch(track.title)
+        val resolvedArtists = if (track.artists.isNotEmpty() || splitSnapshot != null) {
+            MediaStoreAudioRepository.resolveArtistsForTrack(track, splitSnapshot)
+        } else {
+            ArtistNameParser.resolveTrackArtists(track)
+        }
+        val normArtists = ArrayList<String>(1 + resolvedArtists.size)
+        val primaryNorm = normalizeForSearch(track.artist)
+        if (primaryNorm.isNotEmpty()) {
+            normArtists.add(primaryNorm)
+        }
+        for (artist in resolvedArtists) {
+            val norm = normalizeForSearch(artist)
+            if (norm.isNotEmpty() && !normArtists.contains(norm)) {
+                normArtists.add(norm)
+            }
+        }
+        val normAlbum = normalizeForSearch(track.album)
+        val normLyrics = track.lyrics?.takeIf { it.isNotBlank() }?.let { rawLyrics ->
+            normalizeForSearch(stripLrcTimestamps(rawLyrics)).ifEmpty { null }
+        }
+        return IndexedTrack(
+            track = track,
+            normTitle = normTitle,
+            normArtists = normArtists,
+            normAlbum = normAlbum,
+            normLyrics = normLyrics
+        )
+    }
+
+    fun buildAlbumIndex(albums: List<Album>): List<IndexedAlbum> {
+        val result = ArrayList<IndexedAlbum>(albums.size)
+        for (album in albums) {
+            result.add(
+                IndexedAlbum(
+                    album = album,
+                    normTitle = normalizeForSearch(album.title),
+                    normArtist = normalizeForSearch(album.artist)
+                )
+            )
+        }
+        return result
+    }
+
+    fun buildArtistIndex(artists: List<Artist>): List<IndexedArtist> {
+        val result = ArrayList<IndexedArtist>(artists.size)
+        for (artist in artists) {
+            result.add(IndexedArtist(artist = artist, normName = normalizeForSearch(artist.name)))
+        }
+        return result
+    }
+
+    fun buildPlaylistIndex(playlists: List<Playlist>): List<IndexedPlaylist> {
+        val result = ArrayList<IndexedPlaylist>(playlists.size)
+        for (playlist in playlists) {
+            result.add(IndexedPlaylist(playlist = playlist, normName = normalizeForSearch(playlist.name)))
+        }
+        return result
+    }
+
+    fun rankIndexedTracks(
+        index: List<IndexedTrack>,
+        query: String,
+        fallbackComparator: Comparator<Track>? = null
+    ): List<Track> {
+        val normQuery = normalizeForSearch(query)
+        if (normQuery.isEmpty()) return index.map { it.track }
+        val queryTokens = if (normQuery.indexOf(' ') >= 0) {
+            normQuery.split(' ').filter { it.isNotEmpty() }
+        } else {
+            listOf(normQuery)
+        }
+
+        val scored = ArrayList<ScoredTrack>()
+        for (entry in index) {
+            val result = scoreIndexedTrack(entry, normQuery, queryTokens)
+            if (result != null) {
+                scored.add(result)
+            }
+        }
+
+        return sortAndExtractTracks(scored, fallbackComparator)
+    }
+
     fun rankTracks(
         tracks: List<Track>,
         query: String,
@@ -54,16 +177,27 @@ object LibrarySearchRanker {
     ): List<Track> {
         val normQuery = normalizeForSearch(query)
         if (normQuery.isEmpty()) return tracks
-        val queryTokens = normQuery.split(' ').filter { it.isNotEmpty() }
+        val queryTokens = if (normQuery.indexOf(' ') >= 0) {
+            normQuery.split(' ').filter { it.isNotEmpty() }
+        } else {
+            listOf(normQuery)
+        }
 
         val scored = ArrayList<ScoredTrack>()
         for (track in tracks) {
-            val result = scoreTrack(track, normQuery, queryTokens, splitSnapshot)
+            val result = scoreIndexedTrack(indexTrack(track, splitSnapshot), normQuery, queryTokens)
             if (result != null) {
                 scored.add(result)
             }
         }
 
+        return sortAndExtractTracks(scored, fallbackComparator)
+    }
+
+    private fun sortAndExtractTracks(
+        scored: ArrayList<ScoredTrack>,
+        fallbackComparator: Comparator<Track>?
+    ): List<Track> {
         scored.sortWith { a, b ->
             val cmp = b.score.compareTo(a.score)
             if (cmp != 0) return@sortWith cmp
@@ -76,7 +210,11 @@ object LibrarySearchRanker {
             a.track.title.lowercase().compareTo(b.track.title.lowercase())
         }
 
-        return scored.map { it.track }
+        val result = ArrayList<Track>(scored.size)
+        for (item in scored) {
+            result.add(item.track)
+        }
+        return result
     }
 
     fun scoreTrack(
@@ -86,33 +224,25 @@ object LibrarySearchRanker {
     ): Int? {
         val normQuery = normalizeForSearch(query)
         if (normQuery.isEmpty()) return null
-        val queryTokens = normQuery.split(' ').filter { it.isNotEmpty() }
-        return scoreTrack(track, normQuery, queryTokens, splitSnapshot)?.score
+        val queryTokens = if (normQuery.indexOf(' ') >= 0) {
+            normQuery.split(' ').filter { it.isNotEmpty() }
+        } else {
+            listOf(normQuery)
+        }
+        return scoreIndexedTrack(indexTrack(track, splitSnapshot), normQuery, queryTokens)?.score
     }
 
-    private fun scoreTrack(
-        track: Track,
+    private fun scoreIndexedTrack(
+        entry: IndexedTrack,
         normQuery: String,
-        queryTokens: List<String>,
-        splitSnapshot: ArtistSplitSnapshot?
+        queryTokens: List<String>
     ): ScoredTrack? {
-        val normTitle = normalizeForSearch(track.title)
+        val normTitle = entry.normTitle
         val titleMatch = matchField(normTitle, normQuery, queryTokens, allowFuzzy = true)
-
-        val resolvedArtists = if (track.artists.isNotEmpty() || splitSnapshot != null) {
-            MediaStoreAudioRepository.resolveArtistsForTrack(track, splitSnapshot)
-        } else {
-            ArtistNameParser.resolveTrackArtists(track)
-        }
-        val artistCandidates = buildList {
-            add(track.artist)
-            addAll(resolvedArtists)
-        }.distinctBy { it.lowercase() }
 
         var bestArtistMatch: MatchStrength? = null
         var bestArtistLen = Int.MAX_VALUE
-        for (artistCandidate in artistCandidates) {
-            val normArtist = normalizeForSearch(artistCandidate)
+        for (normArtist in entry.normArtists) {
             val m = matchField(normArtist, normQuery, queryTokens, allowFuzzy = true)
             if (m != null && (bestArtistMatch == null || m.artistScore > bestArtistMatch.artistScore)) {
                 bestArtistMatch = m
@@ -120,12 +250,11 @@ object LibrarySearchRanker {
             }
         }
 
-        val normAlbum = normalizeForSearch(track.album)
+        val normAlbum = entry.normAlbum
         val albumMatch = matchField(normAlbum, normQuery, queryTokens, allowFuzzy = true)
 
-        val lyricsMatch = track.lyrics?.takeIf { it.isNotBlank() }?.let { rawLyrics ->
-            val cleaned = normalizeForSearch(stripLrcTimestamps(rawLyrics))
-            if (cleaned.isEmpty()) null else matchField(cleaned, normQuery, queryTokens, allowFuzzy = false)
+        val lyricsMatch = entry.normLyrics?.let { cleaned ->
+            matchField(cleaned, normQuery, queryTokens, allowFuzzy = false)
         }
 
         val primaryScore: Int
@@ -152,7 +281,42 @@ object LibrarySearchRanker {
             else -> return null
         }
 
-        return ScoredTrack(track = track, score = primaryScore, tieLength = tieLength)
+        return ScoredTrack(track = entry.track, score = primaryScore, tieLength = tieLength)
+    }
+
+    fun rankIndexedAlbums(
+        index: List<IndexedAlbum>,
+        query: String,
+        fallbackComparator: Comparator<Album>? = null
+    ): List<Album> {
+        val normQuery = normalizeForSearch(query)
+        if (normQuery.isEmpty()) return index.map { it.album }
+        val queryTokens = if (normQuery.indexOf(' ') >= 0) {
+            normQuery.split(' ').filter { it.isNotEmpty() }
+        } else {
+            listOf(normQuery)
+        }
+
+        val scored = ArrayList<Triple<Album, Int, Int>>()
+        for (entry in index) {
+            val titleMatch = matchField(entry.normTitle, normQuery, queryTokens, allowFuzzy = true)
+            val artistMatch = matchField(entry.normArtist, normQuery, queryTokens, allowFuzzy = true)
+            val score = when {
+                titleMatch != null -> titleMatch.titleScore + ((artistMatch?.artistScore ?: 0) / 100).coerceAtMost(99)
+                artistMatch != null -> artistMatch.artistScore
+                else -> continue
+            }
+            scored.add(Triple(entry.album, score, entry.normTitle.length))
+        }
+        scored.sortWith { a, b ->
+            val cmp = b.second.compareTo(a.second)
+            if (cmp != 0) return@sortWith cmp
+            val lenCmp = a.third.compareTo(b.third)
+            if (lenCmp != 0) return@sortWith lenCmp
+            fallbackComparator?.compare(a.first, b.first)
+                ?: a.first.title.lowercase().compareTo(b.first.title.lowercase())
+        }
+        return scored.map { it.first }
     }
 
     fun rankAlbums(
@@ -162,27 +326,36 @@ object LibrarySearchRanker {
     ): List<Album> {
         val normQuery = normalizeForSearch(query)
         if (normQuery.isEmpty()) return albums
-        val queryTokens = normQuery.split(' ').filter { it.isNotEmpty() }
+        return rankIndexedAlbums(buildAlbumIndex(albums), query, fallbackComparator)
+    }
 
-        return albums.mapNotNull { album ->
-            val normTitle = normalizeForSearch(album.title)
-            val normArtist = normalizeForSearch(album.artist)
-            val titleMatch = matchField(normTitle, normQuery, queryTokens, allowFuzzy = true)
-            val artistMatch = matchField(normArtist, normQuery, queryTokens, allowFuzzy = true)
-            val score = when {
-                titleMatch != null -> titleMatch.titleScore + ((artistMatch?.artistScore ?: 0) / 100).coerceAtMost(99)
-                artistMatch != null -> artistMatch.artistScore
-                else -> return@mapNotNull null
-            }
-            Triple(album, score, normTitle.length)
-        }.sortedWith { a, b ->
+    fun rankIndexedArtists(
+        index: List<IndexedArtist>,
+        query: String,
+        fallbackComparator: Comparator<Artist>? = null
+    ): List<Artist> {
+        val normQuery = normalizeForSearch(query)
+        if (normQuery.isEmpty()) return index.map { it.artist }
+        val queryTokens = if (normQuery.indexOf(' ') >= 0) {
+            normQuery.split(' ').filter { it.isNotEmpty() }
+        } else {
+            listOf(normQuery)
+        }
+
+        val scored = ArrayList<Triple<Artist, Int, Int>>()
+        for (entry in index) {
+            val m = matchField(entry.normName, normQuery, queryTokens, allowFuzzy = true) ?: continue
+            scored.add(Triple(entry.artist, m.titleScore, entry.normName.length))
+        }
+        scored.sortWith { a, b ->
             val cmp = b.second.compareTo(a.second)
-            if (cmp != 0) return@sortedWith cmp
+            if (cmp != 0) return@sortWith cmp
             val lenCmp = a.third.compareTo(b.third)
-            if (lenCmp != 0) return@sortedWith lenCmp
+            if (lenCmp != 0) return@sortWith lenCmp
             fallbackComparator?.compare(a.first, b.first)
-                ?: a.first.title.lowercase().compareTo(b.first.title.lowercase())
-        }.map { it.first }
+                ?: a.first.name.lowercase().compareTo(b.first.name.lowercase())
+        }
+        return scored.map { it.first }
     }
 
     fun rankArtists(
@@ -192,20 +365,36 @@ object LibrarySearchRanker {
     ): List<Artist> {
         val normQuery = normalizeForSearch(query)
         if (normQuery.isEmpty()) return artists
-        val queryTokens = normQuery.split(' ').filter { it.isNotEmpty() }
+        return rankIndexedArtists(buildArtistIndex(artists), query, fallbackComparator)
+    }
 
-        return artists.mapNotNull { artist ->
-            val normName = normalizeForSearch(artist.name)
-            val m = matchField(normName, normQuery, queryTokens, allowFuzzy = true) ?: return@mapNotNull null
-            Triple(artist, m.titleScore, normName.length)
-        }.sortedWith { a, b ->
+    fun rankIndexedPlaylists(
+        index: List<IndexedPlaylist>,
+        query: String,
+        fallbackComparator: Comparator<Playlist>? = null
+    ): List<Playlist> {
+        val normQuery = normalizeForSearch(query)
+        if (normQuery.isEmpty()) return index.map { it.playlist }
+        val queryTokens = if (normQuery.indexOf(' ') >= 0) {
+            normQuery.split(' ').filter { it.isNotEmpty() }
+        } else {
+            listOf(normQuery)
+        }
+
+        val scored = ArrayList<Triple<Playlist, Int, Int>>()
+        for (entry in index) {
+            val m = matchField(entry.normName, normQuery, queryTokens, allowFuzzy = true) ?: continue
+            scored.add(Triple(entry.playlist, m.titleScore, entry.normName.length))
+        }
+        scored.sortWith { a, b ->
             val cmp = b.second.compareTo(a.second)
-            if (cmp != 0) return@sortedWith cmp
+            if (cmp != 0) return@sortWith cmp
             val lenCmp = a.third.compareTo(b.third)
-            if (lenCmp != 0) return@sortedWith lenCmp
+            if (lenCmp != 0) return@sortWith lenCmp
             fallbackComparator?.compare(a.first, b.first)
                 ?: a.first.name.lowercase().compareTo(b.first.name.lowercase())
-        }.map { it.first }
+        }
+        return scored.map { it.first }
     }
 
     fun rankPlaylists(
@@ -215,20 +404,7 @@ object LibrarySearchRanker {
     ): List<Playlist> {
         val normQuery = normalizeForSearch(query)
         if (normQuery.isEmpty()) return playlists
-        val queryTokens = normQuery.split(' ').filter { it.isNotEmpty() }
-
-        return playlists.mapNotNull { pl ->
-            val normName = normalizeForSearch(pl.name)
-            val m = matchField(normName, normQuery, queryTokens, allowFuzzy = true) ?: return@mapNotNull null
-            Triple(pl, m.titleScore, normName.length)
-        }.sortedWith { a, b ->
-            val cmp = b.second.compareTo(a.second)
-            if (cmp != 0) return@sortedWith cmp
-            val lenCmp = a.third.compareTo(b.third)
-            if (lenCmp != 0) return@sortedWith lenCmp
-            fallbackComparator?.compare(a.first, b.first)
-                ?: a.first.name.lowercase().compareTo(b.first.name.lowercase())
-        }.map { it.first }
+        return rankIndexedPlaylists(buildPlaylistIndex(playlists), query, fallbackComparator)
     }
 
     private fun matchField(
@@ -240,8 +416,14 @@ object LibrarySearchRanker {
         if (normField.isEmpty()) return null
         if (normField == normQuery) return MatchStrength.EXACT
         if (normField.startsWith(normQuery)) return MatchStrength.PREFIX
-        if (hasWordBoundaryMatch(normField, normQuery)) return MatchStrength.WORD_BOUNDARY
-        if (normField.contains(normQuery)) return MatchStrength.SUBSTRING
+        val idx = normField.indexOf(normQuery)
+        if (idx >= 0) {
+            return if (hasWordBoundaryMatchFrom(normField, normQuery, idx)) {
+                MatchStrength.WORD_BOUNDARY
+            } else {
+                MatchStrength.SUBSTRING
+            }
+        }
 
         if (queryTokens.size > 1 && queryTokens.all { normField.contains(it) }) {
             return MatchStrength.FUZZY
@@ -262,8 +444,8 @@ object LibrarySearchRanker {
         return null
     }
 
-    private fun hasWordBoundaryMatch(text: String, query: String): Boolean {
-        var idx = text.indexOf(query)
+    private fun hasWordBoundaryMatchFrom(text: String, query: String, firstIdx: Int): Boolean {
+        var idx = firstIdx
         while (idx >= 0) {
             if (idx == 0 || !text[idx - 1].isLetterOrDigit()) {
                 return true

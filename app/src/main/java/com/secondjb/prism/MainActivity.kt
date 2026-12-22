@@ -338,7 +338,9 @@ class MainActivity : ComponentActivity() {
 					if (isDesktopConnected && isDesktopOutputEnabled) {
 						syncViewModel.sendRemoteCommand(CommandAction.PAUSE)
 					}
-					playbackEngine.pause()
+					if (playbackEngine.playbackState.value.isPlaying) {
+						playbackEngine.pause()
+					}
 				}
 				sleepTimerManager.onStartSleepTimerCallback = { mode, value ->
 					if (isDesktopConnected && mode == com.secondjb.prism.core.playback.SleepTimerMode.TIME) {

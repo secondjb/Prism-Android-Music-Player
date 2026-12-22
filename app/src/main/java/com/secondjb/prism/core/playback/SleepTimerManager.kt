@@ -123,7 +123,7 @@ class SleepTimerManager(
 
         val remainingToCutoffMs = (state.durationMs - 1200L - state.positionMs).coerceAtLeast(0L)
         if (remainingToCutoffMs == 0L) {
-            stopPlayback()
+            stopPlayback(advanceToNextPaused = true)
             return
         }
 
@@ -142,7 +142,7 @@ class SleepTimerManager(
         cutoffJob = scope.launch {
             delay(remainingToCutoffMs)
             if (isActive && _timerState.value.isActive) {
-                stopPlayback()
+                stopPlayback(advanceToNextPaused = true)
             }
         }
     }
@@ -164,9 +164,9 @@ class SleepTimerManager(
 
         val current = _timerState.value
         if (current.isActive && isOnLastTrackForTimer(state, current)) {
-            // If song is within 1200ms of finishing, stop playback before transition leaks audio
+            // If song is within 1200ms of finishing, advance to next song paused before transition leaks audio
             if (state.durationMs > 0 && state.positionMs >= (state.durationMs - 1200L).coerceAtLeast(0L)) {
-                stopPlayback()
+                stopPlayback(advanceToNextPaused = true)
                 return
             }
         }
@@ -180,7 +180,7 @@ class SleepTimerManager(
             lastObservedPositionMs >= (lastObservedDurationMs - 3000L) &&
             state.positionMs < 1500L
         if (trackChanged || repeatOneWrapped) {
-            onTrackFinished(prevState)
+            onTrackFinished(prevState, didTrackChange = trackChanged)
         }
         lastObservedTrackKey = currentTrackKey
         lastObservedPositionMs = state.positionMs
@@ -303,19 +303,19 @@ class SleepTimerManager(
         onCancelSleepTimerCallback?.invoke()
     }
 
-    private fun onTrackFinished(prevState: PlaybackState?) {
+    private fun onTrackFinished(prevState: PlaybackState?, didTrackChange: Boolean = true) {
         val current = _timerState.value
         if (!current.isActive) return
 
         if (current.waitingForLastSongToFinish) {
-            stopPlayback()
+            stopPlayback(advanceToNextPaused = !didTrackChange, resetPositionToZero = didTrackChange)
             return
         }
 
         if (current.mode == SleepTimerMode.TRACKS) {
             val updatedTracks = current.remainingTracks - 1
             if (updatedTracks <= 0) {
-                stopPlayback()
+                stopPlayback(advanceToNextPaused = !didTrackChange, resetPositionToZero = didTrackChange)
             } else {
                 _timerState.update { it.copy(remainingTracks = updatedTracks) }
             }
@@ -325,15 +325,25 @@ class SleepTimerManager(
         if (current.mode == SleepTimerMode.END_OF_QUEUE || current.playToEndOfQueue) {
             // If userQueue was already empty before this transition, the last custom-queue track just finished.
             if (prevState == null || prevState.userQueue.isEmpty()) {
-                stopPlayback()
+                stopPlayback(advanceToNextPaused = !didTrackChange, resetPositionToZero = didTrackChange)
                 return
             }
         }
     }
 
-    private fun stopPlayback() {
+    private fun stopPlayback(
+        advanceToNextPaused: Boolean = false,
+        resetPositionToZero: Boolean = false
+    ) {
         cancelTimer()
-        playbackController.pause()
+        when {
+            advanceToNextPaused -> playbackController.advanceToNextPaused()
+            resetPositionToZero -> {
+                playbackController.pause()
+                playbackController.seekTo(0L)
+            }
+            else -> playbackController.pause()
+        }
         onStopPlaybackCallback?.invoke()
     }
 
