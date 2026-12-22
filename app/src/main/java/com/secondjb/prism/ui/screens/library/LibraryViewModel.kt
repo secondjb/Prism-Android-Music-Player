@@ -16,6 +16,8 @@ import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.components.formatScrollbarDuration
 import com.secondjb.prism.ui.components.getSectionHeader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val TRACK_PREFIX_REGEX = Regex("^\\d+\\s*-\\s*")
 
@@ -233,12 +236,16 @@ data class LibraryUiState(
     val pcTrackOrderList: List<String> = emptyList(),
     val pinnedIds: Set<String> = emptySet(),
     val artistSplitSnapshot: ArtistSplitSnapshot = ArtistSplitSnapshot(),
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    internal val precomputedFilteredTracks: List<Track>? = null,
+    internal val precomputedFilteredAlbums: List<Album>? = null,
+    internal val precomputedFilteredArtists: List<Artist>? = null,
+    internal val precomputedFilteredPlaylists: List<Playlist>? = null
 ) {
     fun resolvedArtistsFor(track: Track): List<String> =
         MediaStoreAudioRepository.resolveArtistsForTrack(track, artistSplitSnapshot)
 
-    private val activeSongComparator: Comparator<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    internal val activeSongComparator: Comparator<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         when (songSortOption) {
             SongSortOption.TITLE_ASC -> compareBy { it.title.lowercase() }
             SongSortOption.TITLE_DESC -> compareByDescending { it.title.lowercase() }
@@ -269,7 +276,7 @@ data class LibraryUiState(
     }
 
     val filteredTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (searchQuery.isBlank()) {
+        precomputedFilteredTracks ?: if (searchQuery.isBlank()) {
             tracks.sortedWith(activeSongComparator)
         } else {
             LibrarySearchRanker.rankTracks(
@@ -342,7 +349,7 @@ data class LibraryUiState(
             ?: map["$title - $artist"]
     }
 
-    private val activeAlbumComparator: Comparator<Album> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    internal val activeAlbumComparator: Comparator<Album> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         when (albumSortOption) {
             AlbumSortOption.TITLE_ASC -> compareBy { it.title.lowercase() }
             AlbumSortOption.TITLE_DESC -> compareByDescending { it.title.lowercase() }
@@ -356,14 +363,14 @@ data class LibraryUiState(
     }
 
     val filteredAlbums: List<Album> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (searchQuery.isBlank()) {
+        precomputedFilteredAlbums ?: if (searchQuery.isBlank()) {
             albums.sortedWith(activeAlbumComparator)
         } else {
             LibrarySearchRanker.rankAlbums(albums, searchQuery, activeAlbumComparator)
         }
     }
 
-    private val activeArtistComparator: Comparator<Artist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    internal val activeArtistComparator: Comparator<Artist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         when (artistSortOption) {
             ArtistSortOption.NAME_ASC -> compareBy { it.name.lowercase() }
             ArtistSortOption.NAME_DESC -> compareByDescending { it.name.lowercase() }
@@ -375,14 +382,14 @@ data class LibraryUiState(
     }
 
     val filteredArtists: List<Artist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (searchQuery.isBlank()) {
+        precomputedFilteredArtists ?: if (searchQuery.isBlank()) {
             artists.sortedWith(activeArtistComparator)
         } else {
             LibrarySearchRanker.rankArtists(artists, searchQuery, activeArtistComparator)
         }
     }
 
-    private val activePlaylistComparator: Comparator<Playlist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    internal val activePlaylistComparator: Comparator<Playlist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         when (playlistSortOption) {
             PlaylistSortOption.NAME_ASC -> compareBy { it.name.lowercase() }
             PlaylistSortOption.NAME_DESC -> compareByDescending { it.name.lowercase() }
@@ -392,7 +399,7 @@ data class LibraryUiState(
     }
 
     val filteredPlaylists: List<Playlist> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (searchQuery.isBlank()) {
+        precomputedFilteredPlaylists ?: if (searchQuery.isBlank()) {
             playlists.sortedWith(activePlaylistComparator)
         } else {
             LibrarySearchRanker.rankPlaylists(playlists, searchQuery, activePlaylistComparator)
@@ -472,6 +479,94 @@ class LibraryViewModel(
     )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    private var trackSearchIndex: List<LibrarySearchRanker.IndexedTrack> = emptyList()
+    @Volatile
+    private var albumSearchIndex: List<LibrarySearchRanker.IndexedAlbum> = emptyList()
+    @Volatile
+    private var artistSearchIndex: List<LibrarySearchRanker.IndexedArtist> = emptyList()
+    @Volatile
+    private var playlistSearchIndex: List<LibrarySearchRanker.IndexedPlaylist> = emptyList()
+
+    private var indexedTracksRef: List<Track> = emptyList()
+    private var indexedAlbumsRef: List<Album> = emptyList()
+    private var indexedArtistsRef: List<Artist> = emptyList()
+    private var indexedPlaylistsRef: List<Playlist> = emptyList()
+    private var indexedSplitSnapshot: ArtistSplitSnapshot? = null
+
+    private var filterJob: Job? = null
+
+    private fun scheduleFilterRecompute(debounceMs: Long = 0L) {
+        filterJob?.cancel()
+        filterJob = viewModelScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            val snapshot = _uiState.value
+            val query = snapshot.searchQuery
+            val tracks = snapshot.tracks
+            val albums = snapshot.albums
+            val artists = snapshot.artists
+            val playlists = snapshot.playlists
+            val splitSnap = snapshot.artistSplitSnapshot
+
+            val (ft, fa, far, fpl) = withContext(Dispatchers.Default) {
+                if (tracks !== indexedTracksRef || splitSnap != indexedSplitSnapshot) {
+                    trackSearchIndex = LibrarySearchRanker.buildTrackIndex(tracks, splitSnap)
+                    indexedTracksRef = tracks
+                    indexedSplitSnapshot = splitSnap
+                }
+                if (albums !== indexedAlbumsRef) {
+                    albumSearchIndex = LibrarySearchRanker.buildAlbumIndex(albums)
+                    indexedAlbumsRef = albums
+                }
+                if (artists !== indexedArtistsRef) {
+                    artistSearchIndex = LibrarySearchRanker.buildArtistIndex(artists)
+                    indexedArtistsRef = artists
+                }
+                if (playlists !== indexedPlaylistsRef) {
+                    playlistSearchIndex = LibrarySearchRanker.buildPlaylistIndex(playlists)
+                    indexedPlaylistsRef = playlists
+                }
+
+                if (query.isBlank()) {
+                    listOf(
+                        tracks.sortedWith(snapshot.activeSongComparator),
+                        albums.sortedWith(snapshot.activeAlbumComparator),
+                        artists.sortedWith(snapshot.activeArtistComparator),
+                        playlists.sortedWith(snapshot.activePlaylistComparator)
+                    )
+                } else {
+                    listOf(
+                        LibrarySearchRanker.rankIndexedTracks(trackSearchIndex, query, snapshot.activeSongComparator),
+                        LibrarySearchRanker.rankIndexedAlbums(albumSearchIndex, query, snapshot.activeAlbumComparator),
+                        LibrarySearchRanker.rankIndexedArtists(artistSearchIndex, query, snapshot.activeArtistComparator),
+                        LibrarySearchRanker.rankIndexedPlaylists(playlistSearchIndex, query, snapshot.activePlaylistComparator)
+                    )
+                }
+            }
+
+            @Suppress("UNCHECKED_CAST")
+            _uiState.update { curr ->
+                if (curr.searchQuery != query ||
+                    curr.tracks !== tracks ||
+                    curr.albums !== albums ||
+                    curr.artists !== artists ||
+                    curr.playlists !== playlists
+                ) {
+                    curr
+                } else {
+                    curr.copy(
+                        precomputedFilteredTracks = ft as List<Track>,
+                        precomputedFilteredAlbums = fa as List<Album>,
+                        precomputedFilteredArtists = far as List<Artist>,
+                        precomputedFilteredPlaylists = fpl as List<Playlist>
+                    )
+                }
+            }
+        }
+    }
+
     init {
         loadLibrary()
         artistSplitRepository?.let { splitRepo ->
@@ -501,6 +596,7 @@ class LibraryViewModel(
                                 activeArtist = updatedActiveArtist
                             )
                         }
+                        scheduleFilterRecompute()
                     }
                 }
             }
@@ -509,6 +605,7 @@ class LibraryViewModel(
             viewModelScope.launch {
                 plRepo.playlists.collect { plList ->
                     _uiState.update { it.copy(playlists = plList) }
+                    scheduleFilterRecompute()
                 }
             }
             viewModelScope.launch {
@@ -521,6 +618,7 @@ class LibraryViewModel(
             viewModelScope.launch {
                 prefsRepo.pcTrackOrderFlow.collect { pcOrder ->
                     _uiState.update { it.copy(pcTrackOrderList = pcOrder) }
+                    scheduleFilterRecompute()
                 }
             }
             viewModelScope.launch {
@@ -546,13 +644,42 @@ class LibraryViewModel(
                 artists = artists,
                 isLoading = false
             )
-            // Pre-warm lazy sorted lists off the main thread so first Library navigation is instant
-            kotlinx.coroutines.withContext(Dispatchers.Default) {
-                nextState.filteredTracks
-                nextState.filteredAlbums
-                nextState.filteredArtists
+            // Build search indices and pre-warm sorted lists off the main thread
+            val (ft, fa, far, fpl) = withContext(Dispatchers.Default) {
+                trackSearchIndex = LibrarySearchRanker.buildTrackIndex(tracks, nextState.artistSplitSnapshot)
+                indexedTracksRef = tracks
+                indexedSplitSnapshot = nextState.artistSplitSnapshot
+                albumSearchIndex = LibrarySearchRanker.buildAlbumIndex(albums)
+                indexedAlbumsRef = albums
+                artistSearchIndex = LibrarySearchRanker.buildArtistIndex(artists)
+                indexedArtistsRef = artists
+                playlistSearchIndex = LibrarySearchRanker.buildPlaylistIndex(nextState.playlists)
+                indexedPlaylistsRef = nextState.playlists
+
+                val query = nextState.searchQuery
+                if (query.isBlank()) {
+                    listOf(
+                        tracks.sortedWith(nextState.activeSongComparator),
+                        albums.sortedWith(nextState.activeAlbumComparator),
+                        artists.sortedWith(nextState.activeArtistComparator),
+                        nextState.playlists.sortedWith(nextState.activePlaylistComparator)
+                    )
+                } else {
+                    listOf(
+                        LibrarySearchRanker.rankIndexedTracks(trackSearchIndex, query, nextState.activeSongComparator),
+                        LibrarySearchRanker.rankIndexedAlbums(albumSearchIndex, query, nextState.activeAlbumComparator),
+                        LibrarySearchRanker.rankIndexedArtists(artistSearchIndex, query, nextState.activeArtistComparator),
+                        LibrarySearchRanker.rankIndexedPlaylists(playlistSearchIndex, query, nextState.activePlaylistComparator)
+                    )
+                }
             }
-            _uiState.value = nextState
+            @Suppress("UNCHECKED_CAST")
+            _uiState.value = nextState.copy(
+                precomputedFilteredTracks = ft as List<Track>,
+                precomputedFilteredAlbums = fa as List<Album>,
+                precomputedFilteredArtists = far as List<Artist>,
+                precomputedFilteredPlaylists = fpl as List<Playlist>
+            )
 
             // Background lookup for unknown comma-containing artist names via iTunes / MusicBrainz
             artistSplitRepository?.let { splitRepo ->
@@ -623,6 +750,7 @@ class LibraryViewModel(
     fun refreshPcTrackOrder() {
         val pcOrder = preferencesRepository?.getPcTrackOrderList() ?: emptyList()
         _uiState.update { it.copy(pcTrackOrderList = pcOrder) }
+        scheduleFilterRecompute()
     }
 
     fun setFilterChip(chip: LibraryFilterChip) {
@@ -639,10 +767,15 @@ class LibraryViewModel(
 
     fun setSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+        scheduleFilterRecompute(debounceMs = if (query.isBlank()) 0L else 60L)
     }
 
     fun toggleSearchActive(active: Boolean) {
-        _uiState.update { it.copy(isSearchActive = active, searchQuery = if (!active) "" else it.searchQuery) }
+        val clearing = !active
+        _uiState.update { it.copy(isSearchActive = active, searchQuery = if (clearing) "" else it.searchQuery) }
+        if (clearing) {
+            scheduleFilterRecompute(debounceMs = 0L)
+        }
     }
 
     fun openPlaylist(playlist: Playlist?) {
@@ -676,21 +809,25 @@ class LibraryViewModel(
     fun setSongSort(sort: SongSortOption) {
         _uiState.update { it.copy(songSortOption = sort) }
         preferencesRepository?.setSongSortOption(sort.name)
+        scheduleFilterRecompute()
     }
 
     fun setAlbumSort(sort: AlbumSortOption) {
         _uiState.update { it.copy(albumSortOption = sort) }
         preferencesRepository?.setAlbumSortOption(sort.name)
+        scheduleFilterRecompute()
     }
 
     fun setArtistSort(sort: ArtistSortOption) {
         _uiState.update { it.copy(artistSortOption = sort) }
         preferencesRepository?.setArtistSortOption(sort.name)
+        scheduleFilterRecompute()
     }
 
     fun setPlaylistSort(sort: PlaylistSortOption) {
         _uiState.update { it.copy(playlistSortOption = sort) }
         preferencesRepository?.setPlaylistSortOption(sort.name)
+        scheduleFilterRecompute()
     }
 
     fun togglePin(id: String) {
