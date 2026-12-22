@@ -28,6 +28,8 @@ class FakePlaybackController : PlaybackController {
 
     var pauseCalled = false
     var playCalled = false
+    var advanceToNextPausedCalled = false
+    val seekToPositions = mutableListOf<Long>()
     val queueList = mutableListOf<Track>()
 
     override fun playTrack(track: Track, queue: List<Track>, startIndex: Int) {
@@ -47,8 +49,30 @@ class FakePlaybackController : PlaybackController {
         pauseCalled = true
         _playbackState.value = _playbackState.value.copy(isPlaying = false)
     }
-    override fun seekTo(positionMs: Long) {}
+    override fun seekTo(positionMs: Long) {
+        seekToPositions.add(positionMs)
+        _playbackState.value = _playbackState.value.copy(positionMs = positionMs)
+    }
     override fun skipNext() {}
+    override fun advanceToNextPaused() {
+        advanceToNextPausedCalled = true
+        pauseCalled = true
+        val state = _playbackState.value
+        val nextIdx = state.queueIndex + 1
+        val nextTrack = state.userQueue.firstOrNull() ?: state.queue.getOrNull(nextIdx)
+        _playbackState.value = if (nextTrack != null) {
+            state.copy(
+                currentTrack = nextTrack,
+                queueIndex = if (state.userQueue.isEmpty()) nextIdx else state.queueIndex,
+                userQueue = if (state.userQueue.isNotEmpty()) state.userQueue.drop(1) else state.userQueue,
+                positionMs = 0L,
+                durationMs = nextTrack.durationMs,
+                isPlaying = false
+            )
+        } else {
+            state.copy(positionMs = 0L, isPlaying = false)
+        }
+    }
     override fun skipPrevious() {}
     override fun setRepeatMode(mode: RepeatMode) {}
     override fun toggleShuffle() {}
@@ -386,5 +410,57 @@ class SleepTimerManagerTest {
         assertEquals("Finish this track", formatSleepTimerTracks(1))
         assertEquals("3 tracks", formatSleepTimerTracks(3))
         assertEquals("35 tracks", formatSleepTimerTracks(35))
+    }
+
+    @Test
+    fun testSingleSongTimerCutoffAdvancesToNextSongAtZeroWhilePaused() {
+        controller.updateState {
+            it.copy(
+                currentTrack = track1,
+                queue = listOf(track1, track2, track3),
+                queueIndex = 0,
+                durationMs = 180_000L,
+                positionMs = 100_000L,
+                isPlaying = true
+            )
+        }
+        manager.startTimerByTracks(1, finishLastSong = true)
+
+        // Advance into the near-end cutoff window (179_000ms of 180_000ms)
+        controller.updateState { it.copy(positionMs = 179_000L) }
+
+        assertTrue(controller.advanceToNextPausedCalled)
+        assertTrue(controller.pauseCalled)
+        assertFalse(controller.playbackState.value.isPlaying)
+        assertEquals(track2.id, controller.playbackState.value.currentTrack?.id)
+        assertEquals(0L, controller.playbackState.value.positionMs)
+        assertFalse(manager.timerState.value.isActive)
+    }
+
+    @Test
+    fun testSingleSongTimerTrackTransitionPausesAtZeroWithoutDoubleAdvancing() {
+        controller.updateState {
+            it.copy(
+                currentTrack = track1,
+                queue = listOf(track1, track2, track3),
+                queueIndex = 0,
+                durationMs = 180_000L,
+                positionMs = 120_000L,
+                isPlaying = true
+            )
+        }
+        manager.startTimerByTracks(1, finishLastSong = true)
+
+        // Simulate player auto-transitioning to track2 slightly past 0ms
+        controller.updateState {
+            it.copy(currentTrack = track2, queueIndex = 1, positionMs = 150L, durationMs = track2.durationMs)
+        }
+
+        assertFalse(controller.advanceToNextPausedCalled)
+        assertTrue(controller.pauseCalled)
+        assertEquals(listOf(0L), controller.seekToPositions)
+        assertEquals(track2.id, controller.playbackState.value.currentTrack?.id)
+        assertEquals(0L, controller.playbackState.value.positionMs)
+        assertFalse(controller.playbackState.value.isPlaying)
     }
 }
