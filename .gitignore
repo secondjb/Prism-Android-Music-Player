@@ -25,3 +25,4 @@ keystore.properties
 .env.*
 
 .worktrees/
+docs/superpowers/

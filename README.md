@@ -2,230 +2,78 @@
 
 <div align="center">
 
-[![Android SDK](https://img.shields.io/badge/Android-API%2026%20to%2036%2B-3DDC84?style=flat-square&logo=android)](https://developer.android.com/)
+[![Android](https://img.shields.io/badge/Android-API%2026%E2%80%9336%2B-3DDC84?style=flat-square&logo=android)](https://developer.android.com/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=flat-square&logo=kotlin)](https://kotlinlang.org/)
-[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202026.02.01-4285F4?style=flat-square&logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
-[![Media3](https://img.shields.io/badge/AndroidX%20Media3-1.5.1-informational?style=flat-square)](https://developer.android.com/media/media3)
+[![Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202026.02.01-4285F4?style=flat-square&logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
+[![Media3](https://img.shields.io/badge/Media3-1.5.1-informational?style=flat-square)](https://developer.android.com/media/media3)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
-**A high-fidelity local music player, synchronized lyrics renderer, and LAN companion controller for Android.**
+**A standalone local music player, synced lyrics viewer, and desktop companion for Android.**
 
-*Built with AndroidX Media3 (ExoPlayer), Jetpack Compose, Material Design 3, and P2P WebSocket Sync.*
+Gapless playback • Dynamic album-art theming • Word-synced lyrics • Desktop P2P sync
 
 </div>
 
 ---
 
-## Table of Contents
+## Download & Install
 
-- [Overview](#overview)
-- [Interface Showcase](#interface-showcase)
-- [Architecture and Core Systems](#architecture-and-core-systems)
-  - [Audio Playback Engine](#audio-playback-engine)
-  - [Dynamic Artwork Theming and Visuals](#dynamic-artwork-theming-and-visuals)
-  - [Synchronized Lyrics Engine](#synchronized-lyrics-engine)
-  - [Desktop Companion and LAN Synchronization Protocol](#desktop-companion-and-lan-synchronization-protocol)
-  - [Local Listening Statistics and Analytics](#local-listening-statistics-and-analytics)
-  - [Media Library and Storage Management](#media-library-and-storage-management)
-- [Tech Stack](#tech-stack)
-- [Getting Started](#getting-started)
-  - [Prerequisites](#prerequisites)
-  - [Building from Source](#building-from-source)
-  - [Running Unit Tests](#running-unit-tests)
-- [Changelog & Releases](#changelog--releases)
-- [Related Repositories](#related-repositories)
-- [License](#license)
+Download the latest APK from **[GitHub Releases](https://github.com/secondjb/Prism-Android-Music-Player/releases)** (Android 8.0+ / API 26+).
 
----
+## Features
 
-## Overview
+- **Local lossless playback** — Powered by AndroidX Media3 (ExoPlayer) for FLAC, MP3, AAC, M4A, OGG, OPUS, and WAV with gapless transitions, audio focus handling, headset-unplug pause, and persistent media controls.
+- **Audio format badges** — Reads embedded Vorbis/ID3 tags to display codec, sample rate, bit depth, and bitrate (e.g., `FLAC · 24-bit / 192 kHz`).
+- **Dynamic artwork theming** — Extracts Material Color Utilities palettes from the current cover art with contrast guarding across dark/light surfaces and a wavy animated seekbar.
+- **Fast library & two-tier queue** — Swipeable tabs (Playlists, Artists, Songs, Albums), alpha fast-scroller, folder/duration/format filtering, custom playlist covers, drag-to-reorder queue, and swipe gestures.
+- **Synced lyrics** — Embedded tags, local `.lrc`/`.ttml` sidecars, and LRCLIB fallback with word-by-word sync, CJK romanization (`Replace`/`Below`), translations, and instrumental interlude indicators.
+- **Desktop companion sync** — Pair with [Prism Desktop](https://github.com/secondjb/Prism-Music-Player) over Wi-Fi (mDNS or QR code) or USB ADB reverse for playback handoff, multi-room routing, and playlist/queue/stats sync.
+- **Sleep timer** — Countdown by minutes, tracks, or end of queue, with optional finish-current-song behavior.
+- **Local listening stats** — Private SQLite analytics (All Time, 30d, 7d, Today) with play-count and listening-time leaderboards.
 
-Prism Android is a modern, standalone local audio player designed for audiophile-grade playback and direct ecosystem synchronization with [Prism Desktop](https://github.com/secondjb/Prism-Music-Player).
+## Screenshots
 
-Key capabilities:
-- **Direct Local Playback**: Native media playback powered by AndroidX Media3 (ExoPlayer) with automatic audio focus handling, gapless track transitions, persistent notification controls, position resumption, and headset disconnection safety.
-- **Embedded Tag Extraction**: Extracts FLAC Vorbis comments, ID3v2 tags, embedded sample rates, bit depths, and bitrates to display real-time audio quality badges (such as `FLAC · 24-bit / 192 kHz · 5264 kbps`).
-- **Real-Time Dynamic Theming**: Uses AndroidX Palette to sample dominant, vibrant, and muted tones directly from current album artwork, dynamically tinting the entire UI, glassmorphic player backgrounds, and wave components.
-- **Library Organization & Two-Tier Queue**: Swipeable library tabs (Playlists, Artists, Songs, Albums) with configurable startup screen, multi-criteria sorting (including desktop order sync), custom playlist cover art/collages, drag-to-reorder queue handles, and swipe gestures to queue next or dismiss.
-- **Syllable and Line Synced Lyrics**: Parses embedded USLT/Vorbis lyrics, local `.lrc` and `.ttml` sidecar files, and queries LRCLIB with word-by-word romanization (`Replace` and `Below` modes), English translations, and animated instrumental interlude indicators.
-- **P2P Companion Sync & Device Handoff**: Pairs with Prism Desktop over local Wi-Fi (mDNS discovery or QR code scanner) or USB reverse proxy. Supports seamless atomic playback handoff with queue/position preservation, multi-room synchronized playback, bidirectional playlist/cover sync, and remote desktop control.
-- **Sleep Timer**: Supports minute countdowns, track completion countdowns, and end-of-queue stopping with a live bottom-bar countdown indicator and finish-last-song support.
-- **Listening Analytics Engine**: Locally tracks play counts, total listening time, and format metrics with customizable period filters and leaderboard views without external telemetry.
-
----
-
-## Interface Showcase
-
-| Home Dashboard | Music Library | Now Playing |
+| Home | Library | Now Playing |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/01_home_screen.png" width="240" alt="Home Dashboard" /> | <img src="docs/screenshots/02_library_screen.png" width="240" alt="Music Library" /> | <img src="docs/screenshots/03_now_playing.png" width="240" alt="Now Playing Screen" /> |
-| *Quick actions, listening stats cards, and floating mini player.* | *Indexed tracks, albums, artists, fast-scroller, and favorite toggles.* | *Color-extracted artwork background, audio badges, and wavy seekbar.* |
+| <img src="docs/screenshots/01_home_screen.png" width="220" alt="Home" /> | <img src="docs/screenshots/02_library_screen.png" width="220" alt="Library" /> | <img src="docs/screenshots/03_now_playing.png" width="220" alt="Now Playing" /> |
 
-| Synchronized Lyrics | Listening Analytics | Settings & Preferences |
+| Lyrics | Listening Stats | Settings |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/04_lyrics_screen.png" width="240" alt="Synchronized Lyrics" /> | <img src="docs/screenshots/05_listening_stats.png" width="240" alt="Listening Analytics" /> | <img src="docs/screenshots/06_library_settings.png" width="240" alt="Settings & Preferences" /> |
-| *Line-by-line highlight, font size scaling, translation, and romanization.* | *Total playback time, plays logged, top artist, and leaderboards.* | *Storage rules, audio engine options, companion sync, and update checker.* |
+| <img src="docs/screenshots/04_lyrics_screen.png" width="220" alt="Lyrics" /> | <img src="docs/screenshots/05_listening_stats.png" width="220" alt="Stats" /> | <img src="docs/screenshots/06_library_settings.png" width="220" alt="Settings" /> |
 
-| Play Queue Sheet | Sleep Timer Modal |
+| Queue | Sleep Timer |
 | :---: | :---: |
-| <img src="docs/screenshots/07_queue_sheet.png" width="240" alt="Play Queue Sheet" /> | <img src="docs/screenshots/08_sleep_timer.png" width="240" alt="Sleep Timer Modal" /> |
-| *Queue management, reordering, and item removal.* | *Time-based and track-based countdown with finish-song options.* |
+| <img src="docs/screenshots/07_queue_sheet.png" width="220" alt="Queue" /> | <img src="docs/screenshots/08_sleep_timer.png" width="220" alt="Sleep Timer" /> |
 
----
+## Quick Start
 
-## Architecture and Core Systems
+1. **Grant storage/audio access** on first launch so Prism can index your local music.
+2. **Filter folders** (optional) in **Settings** to exclude ringtones, short clips, or unwanted folders.
+3. **Pair with Prism Desktop** (optional) — Open **Settings → Companion Sync** and scan the desktop QR code or enter `host:port:token`.
 
-```
-+-----------------------------------------------------------------------------------+
-|                        Jetpack Compose Presentation Layer                         |
-|                                                                                   |
-|  [MainActivity.kt] App Scaffolding, Navigation Coordinator, Audio Engine Binding  |
-|     |-- [LibraryScreen.kt] Playlists, Artists, Songs with FastScrollbar           |
-|     |-- [NowPlayingScreen.kt] Fullscreen Player (Fluid Art, WavySeekBar, Badges)  |
-|     |-- [FullScreenLyricsPage.kt] Synced Lyrics, Translations, Romanization       |
-|     |-- [StatsScreen.kt] Listening Analytics (Time vs Plays Leaderboards)         |
-|     `-- [SettingsScreen.kt] Companion Pairing, Folder Indexing, Storage Toggles   |
-|                                                                                   |
-|  Theming: [PaletteHelper.kt] Material 3 Dynamic Palette from Album Art            |
-+-----------------------------------------▲-----------------------------------------+
-                                          | StateFlow / Coroutines
-+-----------------------------------------▼-----------------------------------------+
-|                               Core Subsystems & Services                          |
-|                                                                                   |
-|  [LocalPlaybackEngine.kt] AndroidX Media3 / ExoPlayer Engine                      |
-|     |-- Gapless transitions, audio focus management, notification service         |
-|     `-- [SleepTimerManager.kt] Time, track, and end-of-queue pause triggers       |
-|                                                                                   |
-|  [LanWebSocketSyncTransport.kt] WebSocket Client + NsdDiscoveryManager (mDNS)     |
-|     |-- SyncFrame protocol: handshake, state_sync, queue_sync, command            |
-|     `-- Bidirectional output routing (Phone vs Desktop audio handover)            |
-|                                                                                   |
-|  Persistence & Data Repositories:                                                 |
-|     |-- [MediaStoreAudioRepository.kt] Android MediaStore scanner                 |
-|     |-- [AudioTagMetadataExtractor.kt] FLAC/MP3/M4A tag and format badge parser   |
-|     |-- [PrismPreferencesRepository.kt] Jetpack DataStore (settings and pairings) |
-|     |-- [PlaylistRepository.kt] Custom playlists and favorites                    |
-|     `-- [ListeningStatsRepository.kt] Local SQLite analytics logging              |
-+-----------------------------------------------------------------------------------+
-```
+## Build from Source
 
-### Audio Playback Engine
+**Prerequisites:** Android Studio Ladybug (2024.2+), JDK 17 or 21, Android SDK 36/37.
 
-- **AndroidX Media3 ExoPlayer**: Direct implementation supporting FLAC, MP3, AAC, M4A, OGG, OPUS, and WAV.
-- **Audio Focus**: Automatically ducks or pauses audio when phone calls, navigation prompts, or system alarms occur.
-- **Noisy Audio Safeguard**: Automatically pauses playback upon Bluetooth disconnection or wired headset removal (`ACTION_AUDIO_BECOMING_NOISY`).
-- **Gapless Playback**: Pre-loads next audio buffer in queue for seamless acoustic transitions.
-- **Sleep Timer**: Supports minute countdowns (15m, 30m, 45m, 60m, custom), track completion countdowns, end-of-queue pause, and a "Finish last song before stopping" toggle.
-
-### Dynamic Artwork Theming and Visuals
-
-- **Palette Extraction**: AndroidX Palette samples vibrant and muted tones from active album art.
-- **WCAG Contrast Guard**: Colors are automatically adjusted for luminance to preserve high contrast and legibility across dark and light surfaces.
-- **Wavy Seekbar**: Custom multi-layered trigonometric sine wave canvas rendering with dynamic frequency shifting during active playback.
-- **Fast Scroller**: Alpha-indexed sidebar scroller with 3-second auto-hide and touch-scrubbing.
-
-### Synchronized Lyrics Engine
-
-- **Multi-Source Resolution**: Checks embedded Vorbis comments and ID3 USLT frames first, scans local storage for `.lrc` and `.ttml` sidecar files, and queries LRCLIB as a network fallback.
-- **Word-by-Word Sync & Interludes**: Highlights words and syllables smoothly in sync with playback and renders animated bubble-to-note instrumental interlude indicators during breaks.
-- **Romanization and Translation**: Built-in support for synchronized translations and word-by-word pronunciation romanization (`Replace` and `Below` modes) for Japanese, Korean, and Chinese tracks.
-- **Custom Font Controls**: Live font size scaling persisted across app restarts via DataStore.
-
-### Desktop Companion and LAN Synchronization Protocol
-
-- **Local Discovery & Auto-Reconnect**: Uses Network Service Discovery (`NsdManager`) to resolve `_prism._tcp` / `_prism-sync._tcp` services broadcast by Prism Desktop, with dynamic endpoint auto-healing and fast subnet reconnection.
-- **QR Pairing Scanner**: Built-in CameraX scanner powered by ZXing to instantly pair with desktop instances by scanning `prism://pair?...` QR codes or entering `host:port:token`.
-- **USB Reverse Proxy**: Fallback mode for high-interference Wi-Fi environments via `127.0.0.1:9876` ADB reverse forwarding.
-- **SyncFrame Protocol**: Serialized over WebSocket using `kotlinx.serialization`:
-  - `handshake_req` / `handshake_resp`: Authenticates client and server tokens.
-  - `state_sync` / `queue_sync`: Synchronizes track metadata, position, playback state, playlists, covers, and two-tier queue state in real time.
-  - `command` / `swap_device` / `output_routing`: Dispatches remote actions (`PLAY`, `PAUSE`, `SKIP_NEXT`, `SKIP_PREVIOUS`, `SEEK`, `PLAY_TRACK`, `PLAY_NEXT`, `ADD_TO_QUEUE`, `REORDER`, `REMOVE_FROM_QUEUE`, `CLEAR_QUEUE`) and executes atomic device handoff or multi-room playback.
-  - `stats_sync`: Bidirectionally syncs listening history while preventing duplicate play counts.
-
-### Local Listening Statistics and Analytics
-
-- **Local SQLite Storage**: Stores timestamps, track titles, artists, albums, playback duration, and formats locally without cloud tracking.
-- **Aggregation Dimensions**: Filter by All Time, 30 Days, 7 Days, or Today.
-- **Leaderboards**: Sort top tracks, artists, and albums by total play counts or accumulated listening hours.
-
-### Media Library and Storage Management
-
-- **Folder Filtering**: Explicitly include or exclude storage folders (e.g., `Music/Favorites` or `Download/Recordings`).
-- **Audio Duration Thresholds**: Ignore short ringtones, alerts, or voice memos by filtering out files under 10, 30, or 60 seconds.
-- **Format Filtering**: Selectively toggle media types (FLAC, MP3, M4A, WAV, etc.) from the index.
-
----
-
-## Tech Stack
-
-| Component | Technology |
-| :--- | :--- |
-| **Language** | Kotlin 2.2.10 |
-| **UI Framework** | Jetpack Compose (BOM 2026.02.01) |
-| **Design System** | Material Design 3 (Material You Dynamic Theming) |
-| **Audio Engine** | AndroidX Media3 (ExoPlayer 1.5.1) |
-| **Async & Streams** | Kotlin Coroutines & StateFlow |
-| **Local Persistence** | Jetpack DataStore Preferences & SQLite |
-| **Image Loading** | Coil Compose 2.7.0 |
-| **Networking** | OkHttp 4.12.0 (WebSocket Client) |
-| **Serialization** | Kotlinx Serialization JSON 1.7.3 |
-| **Camera & QR** | AndroidX CameraX 1.4.1 & ZXing Core 3.5.3 |
-| **Local Discovery** | Android NsdManager (mDNS / DNS-SD) |
-| **Target SDK** | Android 16 (API 36/37) |
-| **Minimum SDK** | Android 8.0 Oreo (API 26) |
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Android Studio Ladybug (2024.2+) or newer.
-- JDK 17 or JDK 21 installed and configured in your environment.
-- Android SDK Platform 36/37 and Build-Tools installed.
-- An Android device or emulator running Android 8.0 (API 26) or higher.
-
-### Building from Source
-
-Clone the repository:
 ```bash
 git clone https://github.com/secondjb/Prism-Android-Music-Player.git
 cd Prism-Android-Music-Player
+./gradlew assembleDebug     # APK: app/build/outputs/apk/debug/app-debug.apk
+./gradlew installDebug      # Install to connected device
+./gradlew testDebugUnitTest # Run unit tests
 ```
 
-Build the debug APK:
-```bash
-./gradlew assembleDebug
-```
-The output APK is generated at:
-`app/build/outputs/apk/debug/app-debug.apk`
+## Documentation
 
-Install directly onto a connected device:
-```bash
-./gradlew installDebug
-```
+- **[Technical Overview & Engineering Notes](docs/TECHNICAL_OVERVIEW.md)** — Architecture, playback/sync pipelines, performance fixes, and methodology.
+- **[Changelog](CHANGELOG.md)** — Release history.
 
-### Running Unit Tests
+*Internal/agent docs:* [ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
-Run the complete regression test suite:
-```bash
-./gradlew testDebugUnitTest
-```
+## Related
 
----
-
-## Changelog & Releases
-
-See [CHANGELOG.md](CHANGELOG.md) and [GitHub Releases](https://github.com/secondjb/Prism-Android-Music-Player/releases) for version history and pre-built APKs.
-
----
-
-## Related Repositories
-
-- [Prism Desktop Music Player](https://github.com/secondjb/Prism-Music-Player): The desktop counterpart built with Tauri v2, Rust, and React 19.
-
----
+- [Prism Desktop Music Player](https://github.com/secondjb/Prism-Music-Player) — Windows/Linux/macOS desktop counterpart.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+[MIT License](LICENSE)
