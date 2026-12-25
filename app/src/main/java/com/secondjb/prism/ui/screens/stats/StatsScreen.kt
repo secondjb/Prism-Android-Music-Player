@@ -23,14 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Schedule
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
@@ -156,7 +149,7 @@ fun StatsScreen(
             ) {
                 IconButton(onClick = onBackClick) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = PrismIcons.AutoMirrored.ArrowBack,
                         contentDescription = "Back to home"
                     )
                 }
@@ -234,7 +227,7 @@ fun StatsScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Schedule,
+                                imageVector = PrismIcons.Default.Schedule,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp)
@@ -286,7 +279,7 @@ fun StatsScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Person,
+                                imageVector = PrismIcons.Default.Person,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(15.dp)
@@ -419,7 +412,7 @@ fun StatsScreen(
                 LeaderboardSectionHeader(
                     title = "TOP TRACKS",
                     count = stats.topSongsList.size,
-                    icon = Icons.Default.MusicNote,
+                    icon = PrismIcons.Default.MusicNote,
                     emptyText = if (displayTracks.isEmpty()) "No track plays logged in this range" else null
                 )
             }
@@ -459,7 +452,7 @@ fun StatsScreen(
                 LeaderboardSectionHeader(
                     title = "TOP ARTISTS",
                     count = stats.topArtistsList.size,
-                    icon = Icons.Default.Person,
+                    icon = PrismIcons.Default.Person,
                     emptyText = if (displayArtists.isEmpty()) "No artist plays logged in this range" else null
                 )
             }
@@ -491,7 +484,7 @@ fun StatsScreen(
                 LeaderboardSectionHeader(
                     title = "TOP ALBUMS",
                     count = stats.topAlbumsList.size,
-                    icon = Icons.Default.Album,
+                    icon = PrismIcons.Default.Album,
                     emptyText = if (displayAlbums.isEmpty()) "No album plays logged in this range" else null
                 )
             }
@@ -710,7 +703,7 @@ private fun LeaderboardRowItem(
                         )
                     } else {
                         Icon(
-                            imageVector = if (isCircle) Icons.Default.Person else Icons.Default.MusicNote,
+                            imageVector = if (isCircle) PrismIcons.Default.Person else PrismIcons.Default.MusicNote,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.size(18.dp)

@@ -19,10 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Lyrics
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
@@ -164,7 +161,7 @@ fun ModernLyricsView(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Lyrics,
+                        imageVector = PrismIcons.Default.Lyrics,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
@@ -180,7 +177,7 @@ fun ModernLyricsView(
 
                 IconButton(onClick = onToggleFullScreen) {
                     Icon(
-                        imageVector = if (isFullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                        imageVector = if (isFullScreen) PrismIcons.Default.FullscreenExit else PrismIcons.Default.Fullscreen,
                         contentDescription = "Toggle Fullscreen Lyrics",
                         tint = MaterialTheme.colorScheme.primary
                     )

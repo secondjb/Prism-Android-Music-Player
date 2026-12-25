@@ -14,17 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BluetoothAudio
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.outlined.StarBorder
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -105,7 +95,7 @@ fun DeviceSwitcherSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Devices,
+                    imageVector = PrismIcons.Default.Devices,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(26.dp)
@@ -130,7 +120,7 @@ fun DeviceSwitcherSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Sync,
+                            imageVector = PrismIcons.Default.Sync,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(20.dp)
@@ -178,7 +168,7 @@ fun DeviceSwitcherSheet(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Computer,
+                            imageVector = PrismIcons.Default.Computer,
                             contentDescription = null,
                             tint = if (desktopActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(28.dp)
@@ -231,7 +221,7 @@ fun DeviceSwitcherSheet(
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = PrismIcons.Default.Close,
                                     contentDescription = "Disconnect from PC",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
@@ -245,7 +235,7 @@ fun DeviceSwitcherSheet(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = if (isDesktopStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                imageVector = if (isDesktopStarred) PrismIcons.Filled.Star else PrismIcons.Outlined.StarBorder,
                                 contentDescription = if (isDesktopStarred) "Starred queue authority" else "Set as queue authority",
                                 tint = if (isDesktopStarred) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.size(22.dp)
@@ -279,7 +269,7 @@ fun DeviceSwitcherSheet(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = if (isBluetoothConnected) Icons.Default.BluetoothAudio else Icons.Default.PhoneAndroid,
+                        imageVector = if (isBluetoothConnected) PrismIcons.Default.BluetoothAudio else PrismIcons.Default.PhoneAndroid,
                         contentDescription = null,
                         tint = if (isLocalOutputEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(28.dp)
@@ -312,7 +302,7 @@ fun DeviceSwitcherSheet(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = if (isLocalStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                imageVector = if (isLocalStarred) PrismIcons.Filled.Star else PrismIcons.Outlined.StarBorder,
                                 contentDescription = if (isLocalStarred) "Starred queue authority" else "Set as queue authority",
                                 tint = if (isLocalStarred) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.size(22.dp)
@@ -384,7 +374,7 @@ fun DeviceSwitcherSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Computer,
+                                imageVector = PrismIcons.Default.Computer,
                                 contentDescription = null,
                                 tint = if (isThisCurrentlyConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp)
@@ -425,7 +415,7 @@ fun DeviceSwitcherSheet(
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.DeleteOutline,
+                                    imageVector = PrismIcons.Default.DeleteOutline,
                                     contentDescription = "Delete Pairing",
                                     tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
                                     modifier = Modifier.size(18.dp)
@@ -461,7 +451,7 @@ fun DeviceSwitcherSheet(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Computer,
+                                imageVector = PrismIcons.Default.Computer,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
@@ -506,7 +496,7 @@ fun DeviceSwitcherSheet(
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     )
                 ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(PrismIcons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (isDesktopConnected) "Change / Re-scan Pairing QR Code" else "Scan Windows Pairing QR Code"

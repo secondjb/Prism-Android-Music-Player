@@ -51,34 +51,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.content.Context
 import android.util.Log
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Refresh
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import java.io.File
 import java.io.FileOutputStream
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -354,18 +331,18 @@ fun LibraryScreen(
                 ) {
                     IconButton(onClick = { showSortSheet = true }) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                            imageVector = PrismIcons.AutoMirrored.Sort,
                             contentDescription = "Sort Options"
                         )
                     }
                     IconButton(onClick = { onToggleSearch(!uiState.isSearchActive) }) {
                         Icon(
-                            imageVector = if (uiState.isSearchActive) Icons.Default.Close else Icons.Default.Search,
+                            imageVector = if (uiState.isSearchActive) PrismIcons.Default.Close else PrismIcons.Default.Search,
                             contentDescription = "Search"
                         )
                     }
                     IconButton(onClick = { showCreatePlaylistDialog = true }) {
-                        Icon(Icons.Default.Add, contentDescription = "Add Playlist")
+                        Icon(PrismIcons.Default.Add, contentDescription = "Add Playlist")
                     }
                 }
             }
@@ -482,7 +459,7 @@ fun LibraryScreen(
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.MoreVert,
+                                    PrismIcons.Default.MoreVert,
                                     contentDescription = "Batch Actions",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -495,7 +472,7 @@ fun LibraryScreen(
                                 DropdownMenuItem(
                                     text = { Text("Play Next") },
                                     leadingIcon = {
-                                        Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Icon(PrismIcons.AutoMirrored.QueueMusic, contentDescription = null, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         showMultiSelectMenu = false
@@ -510,7 +487,7 @@ fun LibraryScreen(
                                 DropdownMenuItem(
                                     text = { Text("Add to Queue") },
                                     leadingIcon = {
-                                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Icon(PrismIcons.AutoMirrored.PlaylistAdd, contentDescription = null, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         showMultiSelectMenu = false
@@ -525,7 +502,7 @@ fun LibraryScreen(
                                 DropdownMenuItem(
                                     text = { Text("Add to Playlist") },
                                     leadingIcon = {
-                                        Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Icon(PrismIcons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         showMultiSelectMenu = false
@@ -559,7 +536,7 @@ fun LibraryScreen(
                     if (currentSelectedChip == LibraryFilterChip.ALL_SONGS || currentSelectedChip == LibraryFilterChip.PLAYLISTS) {
                         IconButton(onClick = onToggleViewMode, modifier = Modifier.size(36.dp)) {
                             Icon(
-                                imageVector = if (uiState.isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                imageVector = if (uiState.isGridView) PrismIcons.AutoMirrored.ViewList else PrismIcons.Default.GridView,
                                 contentDescription = "Toggle Grid/List",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -983,7 +960,7 @@ private fun PlaylistCover(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                    imageVector = PrismIcons.AutoMirrored.QueueMusic,
                     contentDescription = null,
                     modifier = Modifier.size(36.dp),
                     tint = MaterialTheme.colorScheme.onPrimaryContainer
@@ -1101,7 +1078,7 @@ private fun PlaylistCover(
             }
             else -> {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                    imageVector = PrismIcons.AutoMirrored.QueueMusic,
                     contentDescription = null,
                     modifier = Modifier.size(36.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1181,11 +1158,11 @@ private fun PlaylistDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(PrismIcons.AutoMirrored.ArrowBack, contentDescription = "Back")
                         }
                         if (playlist.id != "favorites") {
                             IconButton(onClick = { showDeleteConfirm = true }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete Playlist", tint = MaterialTheme.colorScheme.primary)
+                                Icon(PrismIcons.Default.Delete, contentDescription = "Delete Playlist", tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -1216,7 +1193,7 @@ private fun PlaylistDetailScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Default.Edit,
+                                        imageVector = PrismIcons.Default.Edit,
                                         contentDescription = "Edit Cover",
                                         modifier = Modifier.size(18.dp),
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer
@@ -1254,7 +1231,7 @@ private fun PlaylistDetailScreen(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                     enabled = tracks.isNotEmpty()
                                 ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(PrismIcons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Play", maxLines = 1)
                                 }
@@ -1265,7 +1242,7 @@ private fun PlaylistDetailScreen(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                     enabled = tracks.isNotEmpty()
                                 ) {
-                                    Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(PrismIcons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Shuffle", maxLines = 1)
                                 }
@@ -1340,10 +1317,10 @@ private fun PlaylistDetailScreen(
                             )
                         }
                         IconButton(onClick = { onMoreClick(track) }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
+                            Icon(PrismIcons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
                         }
                         IconButton(onClick = { onRemoveTrack(track.id) }) {
-                            Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
+                            Icon(PrismIcons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -1409,7 +1386,7 @@ private fun PlaylistDetailScreen(
                             }
                     ) {
                         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(PrismIcons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))
                             Text("Upload custom image", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         }
@@ -1426,7 +1403,7 @@ private fun PlaylistDetailScreen(
                             }
                     ) {
                         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Icon(PrismIcons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                             Spacer(Modifier.width(12.dp))
                             Text("Use theme color", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         }
@@ -1444,7 +1421,7 @@ private fun PlaylistDetailScreen(
                                 }
                         ) {
                             Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Icon(PrismIcons.Default.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(12.dp))
                                 Text("Reset to default collage", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
                             }
@@ -1510,7 +1487,7 @@ private fun AddToPlaylistDialog(
                                     modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Icon(PrismIcons.AutoMirrored.PlaylistAdd, contentDescription = null, modifier = Modifier.size(20.dp))
                                     Spacer(Modifier.width(10.dp))
                                     Text(text = pl.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                 }
@@ -1718,7 +1695,7 @@ private fun TrackListView(
                         ) {
                             when (quickAction) {
                                 AllSongsQuickAction.FAVORITE -> Icon(
-                                    imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    imageVector = if (isLiked) PrismIcons.Default.Favorite else PrismIcons.Default.FavoriteBorder,
                                     contentDescription = "Like",
                                     tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
@@ -1735,7 +1712,7 @@ private fun TrackListView(
                                     ) { confirmed ->
                                         if (confirmed) {
                                             Icon(
-                                                imageVector = Icons.Default.Check,
+                                                imageVector = PrismIcons.Default.Check,
                                                 contentDescription = if (quickAction == AllSongsQuickAction.ADD_TO_QUEUE) {
                                                     "Added to Queue"
                                                 } else {
@@ -1746,14 +1723,14 @@ private fun TrackListView(
                                             )
                                         } else if (quickAction == AllSongsQuickAction.ADD_TO_QUEUE) {
                                             Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                                imageVector = PrismIcons.AutoMirrored.QueueMusic,
                                                 contentDescription = "Add to Queue",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         } else {
                                             Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                                imageVector = PrismIcons.AutoMirrored.PlaylistPlay,
                                                 contentDescription = "Play Next",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(20.dp)
@@ -1770,7 +1747,7 @@ private fun TrackListView(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
+                                imageVector = PrismIcons.Default.MoreVert,
                                 contentDescription = "More options",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -1891,7 +1868,7 @@ private fun TrackGridView(
                                     .zIndex(1f)
                             ) {
                                 Icon(
-                                    imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                    imageVector = if (isPinned) PrismIcons.Filled.PushPin else PrismIcons.Outlined.PushPin,
                                     contentDescription = null,
                                     tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                                     modifier = Modifier.size(16.dp)
@@ -1930,7 +1907,7 @@ private fun TrackGridView(
                                 modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.MoreVert,
+                                    imageVector = PrismIcons.Default.MoreVert,
                                     contentDescription = "More options",
                                     modifier = Modifier.size(18.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2024,7 +2001,7 @@ private fun PlaylistView(
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.PlayArrow,
+                                        imageVector = PrismIcons.Default.PlayArrow,
                                         contentDescription = "Play Playlist",
                                         tint = MaterialTheme.colorScheme.primary
                                     )
@@ -2098,7 +2075,7 @@ private fun PlaylistView(
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.PlayArrow,
+                                    imageVector = PrismIcons.Default.PlayArrow,
                                     contentDescription = "Play Playlist",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -2347,7 +2324,7 @@ private fun BatchAddToPlaylistDialog(
                                     modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Icon(PrismIcons.AutoMirrored.PlaylistAdd, contentDescription = null, modifier = Modifier.size(20.dp))
                                     Spacer(Modifier.width(10.dp))
                                     Text(text = pl.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                 }
@@ -2417,7 +2394,7 @@ private fun AlbumDetailScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(PrismIcons.AutoMirrored.ArrowBack, contentDescription = "Back")
                         }
                     }
 
@@ -2495,7 +2472,7 @@ private fun AlbumDetailScreen(
                             shape = PillShape,
                             enabled = tracks.isNotEmpty()
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(PrismIcons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Play All")
                         }
@@ -2506,7 +2483,7 @@ private fun AlbumDetailScreen(
                             shape = PillShape,
                             enabled = tracks.isNotEmpty()
                         ) {
-                            Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(PrismIcons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Shuffle")
                         }
@@ -2598,7 +2575,7 @@ private fun AlbumDetailScreen(
                             }
                         }
                         IconButton(onClick = { onMoreClick(track) }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
+                            Icon(PrismIcons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -2650,7 +2627,7 @@ private fun ArtistDetailScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(PrismIcons.AutoMirrored.ArrowBack, contentDescription = "Back")
                         }
                     }
 
@@ -2715,7 +2692,7 @@ private fun ArtistDetailScreen(
                             shape = PillShape,
                             enabled = tracks.isNotEmpty()
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(PrismIcons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Play All")
                         }
@@ -2726,7 +2703,7 @@ private fun ArtistDetailScreen(
                             shape = PillShape,
                             enabled = tracks.isNotEmpty()
                         ) {
-                            Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(PrismIcons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Shuffle")
                         }
@@ -2808,7 +2785,7 @@ private fun ArtistDetailScreen(
                             }
                         }
                         IconButton(onClick = { onMoreClick(track) }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
+                            Icon(PrismIcons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
                         }
                     }
                 }

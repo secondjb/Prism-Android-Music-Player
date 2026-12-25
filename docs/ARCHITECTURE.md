@@ -18,7 +18,7 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |     ├── [LibraryScreen.kt] Swipeable Library Tabs (Pager Sync Guard, Quick-Action Check) |
 |     │     └── [FastScrollbar.kt] Dynamic-Themed Fast Scroller (10s-Rounded Duration Pill) |
 |     ├── [NowPlayingScreen.kt] Fullscreen Player (Fluid Art, WavySeekBar, Lyrics)   |
-|     │     ├── [SleepTimerModal.kt] M3 Expandable Sheet Timer (Icons.Outlined.Timer) |
+|     │     ├── [SleepTimerModal.kt] M3 Expandable Sheet Timer (PrismIcons.Outlined.Timer) |
 |     │     ├── [DeviceSwitcherSheet.kt] Local vs Desktop Output Routing & Disconnect |
 |     │     └── [QueueBottomSheet.kt] Queue Inspector, Drag Handles & Reorder Menu   |
 |     ├── [FullScreenLyricsPage.kt] Syllable/Line Synced Lyrics + Romanization      |
@@ -27,6 +27,7 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |     ├── [StatsScreen.kt] Listening Analytics (Time vs Plays Leaderboards)         |
 |     ├── [SettingsScreen.kt] Companion Pairing, Double-Counting, Storage Clears    |
 |     └── [PrismScreenPreviews.kt] Standalone @Preview Fixtures (Compose Preview)   |
+|  Icons: [ui/icons/PrismIcons.kt] (Local 24x24 ImageVectors, zero icon artifact)   |
 |                                                                                   |
 |  Theming: [Theme.kt] & [PaletteHelper.kt] (Material Color Utilities Celebi+Score HCT) |
 |  State Holders: [LibraryViewModel], [SyncViewModel], [StatsViewModel]             |

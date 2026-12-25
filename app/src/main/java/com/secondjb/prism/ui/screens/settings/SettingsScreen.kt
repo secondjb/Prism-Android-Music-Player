@@ -27,27 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOff
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Waves
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -170,7 +150,7 @@ fun SettingsScreen(
         item {
             SettingsCategoryCard(
                 title = "Library & File Discovery",
-                icon = Icons.Default.Folder,
+                icon = PrismIcons.Default.Folder,
                 isCollapsed = collapsedLibrary,
                 onToggleCollapse = { collapsedLibrary = !collapsedLibrary }
             ) {
@@ -188,7 +168,7 @@ fun SettingsScreen(
                         onClick = onRescanLibrary,
                         shape = MaterialTheme.shapes.small
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(PrismIcons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Rescan")
                     }
@@ -219,7 +199,7 @@ fun SettingsScreen(
                         },
                         shape = MaterialTheme.shapes.small
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(PrismIcons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Include")
                     }
@@ -237,7 +217,7 @@ fun SettingsScreen(
                                 selected = true,
                                 onClick = {},
                                 label = { Text(folder) },
-                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                leadingIcon = { Icon(PrismIcons.Default.Folder, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                 trailingIcon = {
                                     IconButton(
                                         onClick = {
@@ -246,7 +226,7 @@ fun SettingsScreen(
                                         },
                                         modifier = Modifier.size(16.dp)
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(12.dp))
+                                        Icon(PrismIcons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(12.dp))
                                     }
                                 }
                             )
@@ -272,7 +252,7 @@ fun SettingsScreen(
                         },
                         shape = MaterialTheme.shapes.small
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(PrismIcons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Exclude")
                     }
@@ -290,7 +270,7 @@ fun SettingsScreen(
                                 selected = true,
                                 onClick = {},
                                 label = { Text(folder) },
-                                leadingIcon = { Icon(Icons.Default.FolderOff, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                leadingIcon = { Icon(PrismIcons.Default.FolderOff, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                 trailingIcon = {
                                     IconButton(
                                         onClick = {
@@ -299,7 +279,7 @@ fun SettingsScreen(
                                         },
                                         modifier = Modifier.size(16.dp)
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(12.dp))
+                                        Icon(PrismIcons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(12.dp))
                                     }
                                 }
                             )
@@ -349,7 +329,7 @@ fun SettingsScreen(
                             },
                             label = { Text(fmt) },
                             leadingIcon = if (isEnabled) {
-                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                { Icon(PrismIcons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
                             } else null
                         )
                     }
@@ -361,7 +341,7 @@ fun SettingsScreen(
         item {
             SettingsCategoryCard(
                 title = "Audio Engine & Playback",
-                icon = Icons.Default.Audiotrack,
+                icon = PrismIcons.Default.Audiotrack,
                 isCollapsed = collapsedAudio,
                 onToggleCollapse = { collapsedAudio = !collapsedAudio }
             ) {
@@ -444,7 +424,7 @@ fun SettingsScreen(
         item {
             SettingsCategoryCard(
                 title = "Lyrics",
-                icon = Icons.Default.Mic,
+                icon = PrismIcons.Default.Mic,
                 isCollapsed = collapsedLyrics,
                 onToggleCollapse = { collapsedLyrics = !collapsedLyrics }
             ) {
@@ -513,7 +493,7 @@ fun SettingsScreen(
         item {
             SettingsCategoryCard(
                 title = "Themes & Appearance",
-                icon = Icons.Default.Palette,
+                icon = PrismIcons.Default.Palette,
                 isCollapsed = collapsedTheme,
                 onToggleCollapse = { collapsedTheme = !collapsedTheme }
             ) {
@@ -579,9 +559,9 @@ fun SettingsScreen(
                 ) {
                     AllSongsQuickAction.entries.forEach { action ->
                         val actionIcon = when (action) {
-                            AllSongsQuickAction.FAVORITE -> Icons.Default.FavoriteBorder
-                            AllSongsQuickAction.ADD_TO_QUEUE -> Icons.AutoMirrored.Filled.QueueMusic
-                            AllSongsQuickAction.PLAY_NEXT -> Icons.AutoMirrored.Filled.PlaylistPlay
+                            AllSongsQuickAction.FAVORITE -> PrismIcons.Default.FavoriteBorder
+                            AllSongsQuickAction.ADD_TO_QUEUE -> PrismIcons.AutoMirrored.QueueMusic
+                            AllSongsQuickAction.PLAY_NEXT -> PrismIcons.AutoMirrored.PlaylistPlay
                         }
                         FilterChip(
                             selected = currentQuickAction == action,
@@ -650,7 +630,7 @@ fun SettingsScreen(
         item {
             SettingsCategoryCard(
                 title = "Desktop Companion & LAN Sync",
-                icon = Icons.Default.Sync,
+                icon = PrismIcons.Default.Sync,
                 isCollapsed = collapsedSync,
                 onToggleCollapse = { collapsedSync = !collapsedSync }
             ) {
@@ -671,7 +651,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(PrismIcons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Scan QR", maxLines = 1)
                         }
@@ -691,7 +671,7 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(PrismIcons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("File Sync", maxLines = 1)
                             }
@@ -717,9 +697,9 @@ fun SettingsScreen(
                 ) {
                     AllSongsQuickAction.entries.forEach { action ->
                         val actionIcon = when (action) {
-                            AllSongsQuickAction.FAVORITE -> Icons.Default.FavoriteBorder
-                            AllSongsQuickAction.ADD_TO_QUEUE -> Icons.AutoMirrored.Filled.QueueMusic
-                            AllSongsQuickAction.PLAY_NEXT -> Icons.AutoMirrored.Filled.PlaylistPlay
+                            AllSongsQuickAction.FAVORITE -> PrismIcons.Default.FavoriteBorder
+                            AllSongsQuickAction.ADD_TO_QUEUE -> PrismIcons.AutoMirrored.QueueMusic
+                            AllSongsQuickAction.PLAY_NEXT -> PrismIcons.AutoMirrored.PlaylistPlay
                         }
                         FilterChip(
                             selected = currentQuickAction == action,
@@ -831,7 +811,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Info,
+                                imageVector = PrismIcons.Default.Info,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(16.dp)
@@ -865,7 +845,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(PrismIcons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Sync Stats Now", maxLines = 1, textAlign = TextAlign.Center)
                         }
@@ -883,7 +863,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(PrismIcons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Clear Stats", maxLines = 1, textAlign = TextAlign.Center)
                         }
@@ -938,7 +918,7 @@ fun SettingsScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Default.Computer,
+                                    imageVector = PrismIcons.Default.Computer,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
@@ -1001,7 +981,7 @@ fun SettingsScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Default.Info,
+                                    imageVector = PrismIcons.Default.Info,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(20.dp)
@@ -1073,7 +1053,7 @@ fun SettingsScreen(
                                 Text("Checking...")
                             } else {
                                 Icon(
-                                    imageVector = Icons.Default.Refresh,
+                                    imageVector = PrismIcons.Default.Refresh,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -1259,7 +1239,7 @@ private fun SettingsCategoryCard(
                 }
 
                 Icon(
-                    imageVector = Icons.Default.KeyboardArrowDown,
+                    imageVector = PrismIcons.Default.KeyboardArrowDown,
                     contentDescription = null,
                     modifier = Modifier.rotate(if (isCollapsed) 0f else 180f)
                 )
@@ -1307,7 +1287,7 @@ private fun PairedDeviceItem(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Default.Computer,
+                        imageVector = PrismIcons.Default.Computer,
                         contentDescription = null,
                         tint = if (isConnected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp)
@@ -1381,7 +1361,7 @@ private fun PairedDeviceItem(
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Delete,
+                        imageVector = PrismIcons.Default.Delete,
                         contentDescription = "Delete Pairing",
                         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                         modifier = Modifier.size(20.dp)

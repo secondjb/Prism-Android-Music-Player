@@ -33,10 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -123,7 +120,7 @@ fun CameraQrScannerView(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.CameraAlt,
+                            imageVector = PrismIcons.Default.CameraAlt,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(28.dp)
@@ -389,7 +386,7 @@ private fun LiveCameraScannerBox(
                         .background(Color.Black.copy(alpha = 0.5f))
                 ) {
                     Icon(
-                        imageVector = if (isTorchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                        imageVector = if (isTorchEnabled) PrismIcons.Default.FlashOn else PrismIcons.Default.FlashOff,
                         contentDescription = "Toggle Flash",
                         tint = if (isTorchEnabled) Color.Yellow else Color.White,
                         modifier = Modifier.size(20.dp)

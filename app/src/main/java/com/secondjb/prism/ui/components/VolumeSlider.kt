@@ -5,10 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeDown
-import androidx.compose.material.icons.automirrored.filled.VolumeMute
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,9 +26,9 @@ fun VolumeSlider(
     modifier: Modifier = Modifier
 ) {
     val volumeIcon = when {
-        volume <= 0.01f -> Icons.AutoMirrored.Filled.VolumeMute
-        volume < 0.5f -> Icons.AutoMirrored.Filled.VolumeDown
-        else -> Icons.AutoMirrored.Filled.VolumeUp
+        volume <= 0.01f -> PrismIcons.AutoMirrored.VolumeMute
+        volume < 0.5f -> PrismIcons.AutoMirrored.VolumeDown
+        else -> PrismIcons.AutoMirrored.VolumeUp
     }
 
     Row(

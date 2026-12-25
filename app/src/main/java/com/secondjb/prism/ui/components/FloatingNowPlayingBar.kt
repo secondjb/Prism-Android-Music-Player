@@ -28,13 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BluetoothAudio
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalIconButton
@@ -196,14 +190,14 @@ fun FloatingNowPlayingBar(
                             ) {
                                 if (isRemoteActive) {
                                     Icon(
-                                        imageVector = Icons.Default.Devices,
+                                        imageVector = PrismIcons.Default.Devices,
                                         contentDescription = "Playing on $remoteDeviceName",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(13.dp)
                                     )
                                 } else if (isBluetoothActive) {
                                     Icon(
-                                        imageVector = Icons.Default.BluetoothAudio,
+                                        imageVector = PrismIcons.Default.BluetoothAudio,
                                         contentDescription = "Playing on Bluetooth: ${bluetoothDeviceName ?: "Device"}",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(13.dp)
@@ -229,7 +223,7 @@ fun FloatingNowPlayingBar(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.SkipPrevious,
+                            imageVector = PrismIcons.Default.SkipPrevious,
                             contentDescription = "Previous Track",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)
@@ -245,7 +239,7 @@ fun FloatingNowPlayingBar(
                         modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
-                            imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            imageVector = if (playbackState.isPlaying) PrismIcons.Default.Pause else PrismIcons.Default.PlayArrow,
                             contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                             modifier = Modifier.size(20.dp)
                         )
@@ -259,7 +253,7 @@ fun FloatingNowPlayingBar(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.SkipNext,
+                            imageVector = PrismIcons.Default.SkipNext,
                             contentDescription = "Next Track",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)

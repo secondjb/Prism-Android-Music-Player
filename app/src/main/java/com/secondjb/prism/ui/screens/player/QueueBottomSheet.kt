@@ -28,14 +28,7 @@ import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.outlined.DeleteOutline
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -224,7 +217,7 @@ fun QueueBottomSheet(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                            imageVector = PrismIcons.AutoMirrored.QueueMusic,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(8.dp)
@@ -251,7 +244,7 @@ fun QueueBottomSheet(
                     if (upcomingContextTracks.size > 1) {
                         IconButton(onClick = onReshuffleUpcoming) {
                             Icon(
-                                imageVector = Icons.Default.Shuffle,
+                                imageVector = PrismIcons.Default.Shuffle,
                                 contentDescription = "Reshuffle Play Queue",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
@@ -262,7 +255,7 @@ fun QueueBottomSheet(
                     if (userQueue.isNotEmpty() || contextQueue.isNotEmpty()) {
                         IconButton(onClick = onClearQueue) {
                             Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
+                                imageVector = PrismIcons.Outlined.DeleteOutline,
                                 contentDescription = "Clear Queue",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp)
@@ -307,7 +300,7 @@ fun QueueBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.GraphicEq,
+                                    imageVector = PrismIcons.Default.GraphicEq,
                                     contentDescription = "Playing",
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier
@@ -532,7 +525,7 @@ private fun LazyItemScope.QueueTrackRow(
                         contentAlignment = if (isSwipingRight) Alignment.CenterStart else Alignment.CenterEnd
                     ) {
                         Icon(
-                            imageVector = if (isSwipingRight) Icons.AutoMirrored.Filled.QueueMusic else Icons.Outlined.DeleteOutline,
+                            imageVector = if (isSwipingRight) PrismIcons.AutoMirrored.QueueMusic else PrismIcons.Outlined.DeleteOutline,
                             contentDescription = if (isSwipingRight) "Add to Queue" else "Delete",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(24.dp)
@@ -652,7 +645,7 @@ private fun LazyItemScope.QueueTrackRow(
                             onClick = {}
                         ) {
                             Icon(
-                                imageVector = Icons.Default.DragHandle,
+                                imageVector = PrismIcons.Default.DragHandle,
                                 contentDescription = "Drag to reorder",
                                 tint = if (isDragging) {
                                     MaterialTheme.colorScheme.primary
@@ -738,7 +731,7 @@ private fun QueueItemMenu(
     Box {
         IconButton(onClick = { showMenu = true }) {
             Icon(
-                imageVector = Icons.Default.MoreVert,
+                imageVector = PrismIcons.Default.MoreVert,
                 contentDescription = "More options",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
@@ -753,7 +746,7 @@ private fun QueueItemMenu(
                 text = { Text("Play Next") },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Default.PlayArrow,
+                        imageVector = PrismIcons.Default.PlayArrow,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
@@ -767,7 +760,7 @@ private fun QueueItemMenu(
                 text = { Text("Add to Queue") },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                        imageVector = PrismIcons.AutoMirrored.QueueMusic,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
@@ -815,7 +808,7 @@ private fun QueueItemMenu(
                 text = { Text("Remove from Queue", color = MaterialTheme.colorScheme.primary) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
+                        imageVector = PrismIcons.Outlined.DeleteOutline,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
