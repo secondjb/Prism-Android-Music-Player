@@ -2,6 +2,8 @@ package com.secondjb.prism.ui.screens.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -66,6 +68,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.basicMarquee
@@ -298,7 +302,7 @@ fun FullScreenLyricsPage(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 120.dp, bottom = 200.dp, start = 24.dp, end = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp)
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 itemsIndexed(parsedLines, key = { index, line -> "$index-${line.timestampMs}" }) { index, line ->
                     val interludeBefore = interludeByInsertIndex[index]
@@ -676,9 +680,15 @@ private fun LyricLineRow(
     onClick: () -> Unit
 ) {
     val activeBaseSize = (28f * fontScale).sp
-    val inactiveBaseSize = (22f * fontScale).sp
     val activeLineHeight = (36f * fontScale).sp
-    val inactiveLineHeight = (30f * fontScale).sp
+    val sublineSize = (15f * fontScale).sp
+    val sublineLineHeight = (20f * fontScale).sp
+
+    val rowScale by animateFloatAsState(
+        targetValue = if (isActive) 1.0f else (22f / 28f),
+        animationSpec = tween(durationMillis = 220),
+        label = "lyricRowScale"
+    )
 
     val hasTranslation = !line.translation.isNullOrBlank()
     val hasRomanized = !line.romanized.isNullOrBlank()
@@ -697,12 +707,17 @@ private fun LyricLineRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .graphicsLayer {
+                scaleX = rowScale
+                scaleY = rowScale
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            }
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.Start
     ) {
-        // Main Text: Word-by-word sync when line has explicit syllables (supports both original and romanized REPLACE mode)
+        // Main Text: Always lay out at active metrics and scale via graphicsLayer to prevent wrapping jumps
         val hasWordSync = line.hasExplicitSyllables && line.hasSyllables
-        if (hasWordSync && !isTranslationReplacing && (isActive || isRomanizationReplacing)) {
+        if (hasWordSync && !isTranslationReplacing) {
             val annotated = if (isRomanizationReplacing) {
                 WordSyncedLyricsHelper.buildRomanizedSyncedAnnotatedString(
                     line = line,
@@ -711,36 +726,36 @@ private fun LyricLineRow(
                     activeColor = Color.White,
                     upcomingColor = Color.White.copy(alpha = 0.40f),
                     inactiveColor = Color.White.copy(alpha = alpha),
-                    fontSize = if (isActive) activeBaseSize else inactiveBaseSize,
-                    fontWeightNormal = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                    fontWeightCurrent = FontWeight.ExtraBold
+                    fontSize = activeBaseSize,
+                    fontWeightNormal = FontWeight.Bold,
+                    fontWeightCurrent = FontWeight.Bold
                 )
             } else {
                 WordSyncedLyricsHelper.buildSyllableSyncedAnnotatedString(
                     syllables = line.syllables,
                     currentPosMs = currentPosMs,
-                    isActive = true,
+                    isActive = isActive,
                     useRomanized = false,
                     activeColor = Color.White,
                     upcomingColor = Color.White.copy(alpha = 0.40f),
                     inactiveColor = Color.White.copy(alpha = alpha),
                     fontSize = activeBaseSize,
                     fontWeightNormal = FontWeight.Bold,
-                    fontWeightCurrent = FontWeight.ExtraBold
+                    fontWeightCurrent = FontWeight.Bold
                 )
             }
 
             Text(
                 text = annotated,
-                lineHeight = if (isActive) activeLineHeight else inactiveLineHeight
+                lineHeight = activeLineHeight
             )
         } else {
             Text(
                 text = displayText,
-                fontSize = if (isActive) activeBaseSize else inactiveBaseSize,
-                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                fontSize = activeBaseSize,
+                fontWeight = FontWeight.Bold,
                 color = if (isActive) Color.White else Color.White.copy(alpha = alpha),
-                lineHeight = if (isActive) activeLineHeight else inactiveLineHeight
+                lineHeight = activeLineHeight
             )
         }
 
@@ -748,7 +763,6 @@ private fun LyricLineRow(
         val showRomanizationBelow = (romanizationMode == LyricDisplayMode.BELOW || (romanizationMode == LyricDisplayMode.REPLACE && isTranslationReplacing)) && hasRomanized
         if (showRomanizationBelow) {
             Spacer(Modifier.height(3.dp))
-            val subRomSize = ((if (isActive) 15f else 13f) * fontScale).sp
             if (hasWordSync) {
                 val annotatedSubRom = WordSyncedLyricsHelper.buildRomanizedSyncedAnnotatedString(
                     line = line,
@@ -757,21 +771,21 @@ private fun LyricLineRow(
                     activeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.95f),
                     upcomingColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                     inactiveColor = Color.White.copy(alpha = 0.35f),
-                    fontSize = subRomSize,
+                    fontSize = sublineSize,
                     fontWeightNormal = FontWeight.Normal,
-                    fontWeightCurrent = FontWeight.Bold
+                    fontWeightCurrent = FontWeight.Normal
                 )
                 Text(
                     text = annotatedSubRom,
-                    lineHeight = (18f * fontScale).sp
+                    lineHeight = sublineLineHeight
                 )
             } else {
                 Text(
                     text = line.romanized!!,
-                    fontSize = subRomSize,
+                    fontSize = sublineSize,
                     fontWeight = FontWeight.Normal,
                     color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.95f) else Color.White.copy(alpha = 0.35f),
-                    lineHeight = (18f * fontScale).sp
+                    lineHeight = sublineLineHeight
                 )
             }
         }
@@ -782,10 +796,10 @@ private fun LyricLineRow(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = line.translation!!,
-                fontSize = ((if (isActive) 15f else 13f) * fontScale).sp,
+                fontSize = sublineSize,
                 fontWeight = FontWeight.Normal,
                 color = if (isActive) MaterialTheme.colorScheme.secondary.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.35f),
-                lineHeight = (18f * fontScale).sp
+                lineHeight = sublineLineHeight
             )
         }
     }

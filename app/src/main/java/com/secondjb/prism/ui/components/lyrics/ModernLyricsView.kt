@@ -42,9 +42,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -193,7 +194,7 @@ fun ModernLyricsView(
                     .fillMaxWidth()
                     .weight(1f),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 64.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 itemsIndexed(
                     items = parsedLines,
@@ -239,18 +240,29 @@ fun ModernLyricsView(
 
                     val activeFontSize = (if (isFullScreen) 24f else 20f) * fontScale
                     val inactiveFontSize = (if (isFullScreen) 18f else 16f) * fontScale
-                    val sublineFontSize = (if (isActive) 14f else 12f) * fontScale
+                    val sublineFontSize = 14f * fontScale
+                    val scale by animateFloatAsState(
+                        targetValue = if (isActive) 1.0f else (inactiveFontSize / activeFontSize),
+                        animationSpec = tween(durationMillis = 200),
+                        label = "lyricScale"
+                    )
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .alpha(alpha)
                             .clickable { onSeek(line.timestampMs) }
+                            .graphicsLayer {
+                                this.alpha = alpha
+                                scaleX = scale
+                                scaleY = scale
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
                             .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.Start
                     ) {
                         // Word-by-word syllable lighting when line has explicit syllables (supports original & romanized REPLACE mode)
-                        if (hasWordSync && !isTranslationReplacing && (isActive || isRomanizationReplacing)) {
+                        // Always lay out at active metrics and scale via graphicsLayer to prevent wrapping jumps
+                        if (hasWordSync && !isTranslationReplacing) {
                             val annotated = if (isRomanizationReplacing) {
                                 WordSyncedLyricsHelper.buildRomanizedSyncedAnnotatedString(
                                     line = line,
@@ -259,22 +271,22 @@ fun ModernLyricsView(
                                     activeColor = MaterialTheme.colorScheme.primary,
                                     upcomingColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
                                     inactiveColor = textColor,
-                                    fontSize = (if (isActive) activeFontSize else inactiveFontSize).sp,
-                                    fontWeightNormal = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                                    fontWeightCurrent = FontWeight.ExtraBold
+                                    fontSize = activeFontSize.sp,
+                                    fontWeightNormal = FontWeight.Bold,
+                                    fontWeightCurrent = FontWeight.Bold
                                 )
                             } else {
                                 WordSyncedLyricsHelper.buildSyllableSyncedAnnotatedString(
                                     syllables = line.syllables,
                                     currentPosMs = rowPositionMs,
-                                    isActive = true,
+                                    isActive = isActive,
                                     useRomanized = false,
                                     activeColor = MaterialTheme.colorScheme.primary,
                                     upcomingColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
                                     inactiveColor = textColor,
                                     fontSize = activeFontSize.sp,
                                     fontWeightNormal = FontWeight.Bold,
-                                    fontWeightCurrent = FontWeight.ExtraBold
+                                    fontWeightCurrent = FontWeight.Bold
                                 )
                             }
                             Text(
@@ -285,19 +297,11 @@ fun ModernLyricsView(
                         } else {
                             Text(
                                 text = displayText,
-                                style = if (isActive) {
-                                    MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = activeFontSize.sp,
-                                        fontFamily = FontFamily.SansSerif
-                                    )
-                                } else {
-                                    MaterialTheme.typography.bodyLarge.copy(
-                                        fontWeight = FontWeight.Normal,
-                                        fontSize = inactiveFontSize.sp,
-                                        fontFamily = FontFamily.SansSerif
-                                    )
-                                },
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = activeFontSize.sp,
+                                    fontFamily = FontFamily.SansSerif
+                                ),
                                 color = textColor,
                                 textAlign = TextAlign.Start,
                                 modifier = Modifier.fillMaxWidth()
@@ -318,7 +322,7 @@ fun ModernLyricsView(
                                     inactiveColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
                                     fontSize = sublineFontSize.sp,
                                     fontWeightNormal = FontWeight.Normal,
-                                    fontWeightCurrent = FontWeight.Bold
+                                    fontWeightCurrent = FontWeight.Normal
                                 )
                                 Text(
                                     text = annotatedSubRom,

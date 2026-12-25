@@ -1,6 +1,7 @@
 package com.secondjb.prism.ui.lyrics
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.secondjb.prism.domain.model.DemoDataProvider
 import com.secondjb.prism.ui.components.lyrics.LrcParser
@@ -187,5 +188,107 @@ class LrcParserTest {
         assertEquals(Color.White, annotated.spanStyles[0].item.color)
         assertEquals(Color.White, annotated.spanStyles[1].item.color)
         assertEquals(Color.Gray, annotated.spanStyles[2].item.color)
+    }
+
+    @Test
+    fun testWordSyncedInvariantFontWeightAndSizeAcrossActiveAndInactiveStates() {
+        val lrc = "[00:10.00]<00:10.00>Hello <00:10.50>world <00:11.00>again"
+        val line = LrcParser.parse(lrc).single()
+
+        val activeSyllables = WordSyncedLyricsHelper.buildSyllableSyncedAnnotatedString(
+            syllables = line.syllables,
+            currentPosMs = 10_600L,
+            isActive = true,
+            useRomanized = false,
+            activeColor = Color.White,
+            upcomingColor = Color.Gray,
+            inactiveColor = Color.DarkGray,
+            fontSize = 28.sp
+        )
+        val inactiveSyllables = WordSyncedLyricsHelper.buildSyllableSyncedAnnotatedString(
+            syllables = line.syllables,
+            currentPosMs = 10_600L,
+            isActive = false,
+            useRomanized = false,
+            activeColor = Color.White,
+            upcomingColor = Color.Gray,
+            inactiveColor = Color.DarkGray,
+            fontSize = 28.sp
+        )
+        assertEquals(activeSyllables.text, inactiveSyllables.text)
+        activeSyllables.spanStyles.forEach { span ->
+            assertEquals(FontWeight.Bold, span.item.fontWeight)
+            assertEquals(28.sp, span.item.fontSize)
+        }
+        inactiveSyllables.spanStyles.forEach { span ->
+            assertEquals(FontWeight.Bold, span.item.fontWeight)
+            assertEquals(28.sp, span.item.fontSize)
+        }
+
+        val activeWordTimed = WordSyncedLyricsHelper.buildWordTimedAnnotatedString(
+            text = "one two three",
+            lineStartMs = 10_000L,
+            lineDurationMs = 3_000L,
+            currentPosMs = 11_500L,
+            isActive = true,
+            activeColor = Color.White,
+            upcomingColor = Color.Gray,
+            inactiveColor = Color.DarkGray,
+            fontSize = 15.sp,
+            fontWeightNormal = FontWeight.Normal
+        )
+        val inactiveWordTimed = WordSyncedLyricsHelper.buildWordTimedAnnotatedString(
+            text = "one two three",
+            lineStartMs = 10_000L,
+            lineDurationMs = 3_000L,
+            currentPosMs = 11_500L,
+            isActive = false,
+            activeColor = Color.White,
+            upcomingColor = Color.Gray,
+            inactiveColor = Color.DarkGray,
+            fontSize = 15.sp,
+            fontWeightNormal = FontWeight.Normal
+        )
+        assertEquals(activeWordTimed.text, inactiveWordTimed.text)
+        activeWordTimed.spanStyles.forEach { span ->
+            assertEquals(FontWeight.Normal, span.item.fontWeight)
+            assertEquals(15.sp, span.item.fontSize)
+        }
+        inactiveWordTimed.spanStyles.forEach { span ->
+            assertEquals(FontWeight.Normal, span.item.fontWeight)
+            assertEquals(15.sp, span.item.fontSize)
+        }
+
+        val romanizedLine = LyricLine(
+            timestampMs = 10_000L,
+            durationMs = 3_000L,
+            text = "한글 가사",
+            romanized = "hangeul gasa",
+            hasExplicitSyllables = true,
+            hasSyllables = true
+        )
+        val activeRom = WordSyncedLyricsHelper.buildRomanizedSyncedAnnotatedString(
+            line = romanizedLine,
+            currentPosMs = 10_500L,
+            isActive = true,
+            activeColor = Color.White,
+            upcomingColor = Color.Gray,
+            inactiveColor = Color.DarkGray,
+            fontSize = 24.sp
+        )
+        val inactiveRom = WordSyncedLyricsHelper.buildRomanizedSyncedAnnotatedString(
+            line = romanizedLine,
+            currentPosMs = 10_500L,
+            isActive = false,
+            activeColor = Color.White,
+            upcomingColor = Color.Gray,
+            inactiveColor = Color.DarkGray,
+            fontSize = 24.sp
+        )
+        assertEquals(activeRom.text, inactiveRom.text)
+        (activeRom.spanStyles + inactiveRom.spanStyles).forEach { span ->
+            assertEquals(FontWeight.Bold, span.item.fontWeight)
+            assertEquals(24.sp, span.item.fontSize)
+        }
     }
 }

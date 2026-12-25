@@ -35,7 +35,7 @@ object WordSyncedLyricsHelper {
         fontSize: TextUnit,
         fontFamily: FontFamily = FontFamily.SansSerif,
         fontWeightNormal: FontWeight = FontWeight.Bold,
-        fontWeightCurrent: FontWeight = FontWeight.ExtraBold
+        fontWeightCurrent: FontWeight = fontWeightNormal
     ): AnnotatedString = buildAnnotatedString {
         for (i in syllables.indices) {
             val syl = syllables[i]
@@ -86,7 +86,7 @@ object WordSyncedLyricsHelper {
         fontSize: TextUnit,
         fontFamily: FontFamily = FontFamily.SansSerif,
         fontWeightNormal: FontWeight = FontWeight.Bold,
-        fontWeightCurrent: FontWeight = FontWeight.ExtraBold
+        fontWeightCurrent: FontWeight = fontWeightNormal
     ): AnnotatedString {
         val words = text.trim().split(WHITESPACE_REGEX).filter { it.isNotBlank() }
         if (words.isEmpty()) return AnnotatedString(text)
@@ -138,7 +138,7 @@ object WordSyncedLyricsHelper {
         fontSize: TextUnit,
         fontFamily: FontFamily = FontFamily.SansSerif,
         fontWeightNormal: FontWeight = FontWeight.Bold,
-        fontWeightCurrent: FontWeight = FontWeight.ExtraBold
+        fontWeightCurrent: FontWeight = fontWeightNormal
     ): AnnotatedString {
         return if (hasSyllableRomanization(line)) {
             buildSyllableSyncedAnnotatedString(
