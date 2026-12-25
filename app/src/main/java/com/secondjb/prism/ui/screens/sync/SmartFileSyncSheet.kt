@@ -15,17 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cable
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.WifiTethering
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,7 +69,7 @@ fun SmartFileSyncSheet(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.Sync,
+                            imageVector = PrismIcons.Default.Sync,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(24.dp)
@@ -117,9 +107,9 @@ fun SmartFileSyncSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             val icon = when (syncState.connectionTier) {
-                                ConnectionSpeedTier.USB_REVERSE -> Icons.Default.Cable
-                                ConnectionSpeedTier.WIFI_HOTSPOT -> Icons.Default.WifiTethering
-                                ConnectionSpeedTier.WIFI_LAN -> Icons.Default.Wifi
+                                ConnectionSpeedTier.USB_REVERSE -> PrismIcons.Default.Cable
+                                ConnectionSpeedTier.WIFI_HOTSPOT -> PrismIcons.Default.WifiTethering
+                                ConnectionSpeedTier.WIFI_LAN -> PrismIcons.Default.Wifi
                             }
                             val tint = when (syncState.connectionTier) {
                                 ConnectionSpeedTier.USB_REVERSE -> Color(0xFF4CAF50)
@@ -138,7 +128,7 @@ fun SmartFileSyncSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(PrismIcons.Default.Speed, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 text = "~${syncState.connectionTier.approxSpeedMBps.toInt()} MB/s",
                                 style = MaterialTheme.typography.labelMedium,
@@ -189,7 +179,7 @@ fun SmartFileSyncSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Lightbulb,
+                            imageVector = PrismIcons.Default.Lightbulb,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(22.dp)
@@ -222,7 +212,7 @@ fun SmartFileSyncSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(PrismIcons.Default.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                             Text("Missing on this Phone:", style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
@@ -238,7 +228,7 @@ fun SmartFileSyncSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
+                            Icon(PrismIcons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
                             Text("Missing on Desktop:", style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
@@ -254,7 +244,7 @@ fun SmartFileSyncSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color(0xFF4CAF50))
+                            Icon(PrismIcons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color(0xFF4CAF50))
                             Text("Already Identical (Skipped):", style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
@@ -334,7 +324,7 @@ fun SmartFileSyncSheet(
                         Spacer(Modifier.width(8.dp))
                         Text("Syncing...")
                     } else {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(PrismIcons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Start Safe Sync")
                     }

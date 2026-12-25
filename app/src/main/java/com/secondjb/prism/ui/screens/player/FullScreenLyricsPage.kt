@@ -32,18 +32,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.TextIncrease
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Translate
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.material3.FilledIconButton
@@ -75,7 +66,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material.icons.filled.Refresh
 import com.secondjb.prism.ui.theme.PillShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -291,7 +281,7 @@ fun FullScreenLyricsPage(
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(PrismIcons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Search & Fetch Lyrics (LRCLIB)")
                     }
@@ -387,7 +377,7 @@ fun FullScreenLyricsPage(
                         modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = PrismIcons.Default.Close,
                             contentDescription = "Exit Fullscreen Lyrics",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
@@ -444,7 +434,7 @@ fun FullScreenLyricsPage(
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.TextIncrease,
+                                imageVector = PrismIcons.Default.TextIncrease,
                                 contentDescription = "Cycle Font Size",
                                 tint = if (fontScale > 1.0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                                 modifier = Modifier.size(20.dp)
@@ -468,7 +458,7 @@ fun FullScreenLyricsPage(
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Language,
+                                imageVector = PrismIcons.Default.Language,
                                 contentDescription = "Romanization (${romanizationMode.name.lowercase()})",
                                 tint = romanizationTint,
                                 modifier = Modifier.size(20.dp)
@@ -492,7 +482,7 @@ fun FullScreenLyricsPage(
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Translate,
+                                imageVector = PrismIcons.Default.Translate,
                                 contentDescription = "Translation (${translationMode.name.lowercase()})",
                                 tint = translationTint,
                                 modifier = Modifier.size(20.dp)
@@ -535,7 +525,7 @@ fun FullScreenLyricsPage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Sync,
+                        imageVector = PrismIcons.Default.Sync,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(18.dp)
@@ -603,7 +593,7 @@ fun FullScreenLyricsPage(
                                 .background(Color.White.copy(alpha = 0.10f))
                         ) {
                             Icon(
-                                imageVector = Icons.Default.SkipPrevious,
+                                imageVector = PrismIcons.Default.SkipPrevious,
                                 contentDescription = "Previous Track",
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp)
@@ -620,7 +610,7 @@ fun FullScreenLyricsPage(
                             )
                         ) {
                             Icon(
-                                imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                imageVector = if (playbackState.isPlaying) PrismIcons.Default.Pause else PrismIcons.Default.PlayArrow,
                                 contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                                 modifier = Modifier.size(34.dp)
                             )
@@ -634,7 +624,7 @@ fun FullScreenLyricsPage(
                                 .background(Color.White.copy(alpha = 0.10f))
                         ) {
                             Icon(
-                                imageVector = Icons.Default.SkipNext,
+                                imageVector = PrismIcons.Default.SkipNext,
                                 contentDescription = "Next Track",
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp)

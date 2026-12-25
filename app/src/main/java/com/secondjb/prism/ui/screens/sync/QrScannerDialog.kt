@@ -9,13 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.QrCode
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Usb
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,7 +84,7 @@ fun QrScannerDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.QrCode,
+                    imageVector = PrismIcons.Default.QrCode,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -116,7 +110,7 @@ fun QrScannerDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(PrismIcons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text("Camera Scan")
                             }
                         }
@@ -129,7 +123,7 @@ fun QrScannerDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(PrismIcons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text("Manual / Paste")
                             }
                         }
@@ -166,7 +160,7 @@ fun QrScannerDialog(
                                 IconButton(onClick = {
                                     clipboardManager.getText()?.text?.let { rawInput = it }
                                 }) {
-                                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste from Clipboard")
+                                    Icon(PrismIcons.Default.ContentPaste, contentDescription = "Paste from Clipboard")
                                 }
                             }
                         )
@@ -183,7 +177,7 @@ fun QrScannerDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Usb,
+                                    imageVector = PrismIcons.Default.Usb,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)

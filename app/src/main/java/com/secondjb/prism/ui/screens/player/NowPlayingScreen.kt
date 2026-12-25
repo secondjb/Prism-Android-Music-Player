@@ -26,24 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.BluetoothAudio
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PhoneAndroid
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.runtime.collectAsState
 import com.secondjb.prism.core.data.PrismPreferencesRepository
 import com.secondjb.prism.ui.components.lyrics.LyricDisplayMode
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FilledIconButton
@@ -100,7 +86,6 @@ import com.secondjb.prism.ui.theme.PillShape
  * Supports swipe-down dismissal, fluid blurred artwork backdrop, LastWave wavy seekbar,
  * audio quality badges, device handover modal, queue sheet, and synced lyrics.
  */
-import androidx.compose.material.icons.outlined.Timer
 import com.secondjb.prism.core.playback.SleepTimerMode
 import com.secondjb.prism.core.playback.SleepTimerState
 import com.secondjb.prism.core.playback.calculateCustomQueueRemainingSeconds
@@ -287,7 +272,7 @@ fun NowPlayingScreen(
             ) {
                 IconButton(onClick = onDismiss) {
                     Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
+                        imageVector = PrismIcons.Default.KeyboardArrowDown,
                         contentDescription = "Swipe Down to Dismiss",
                         tint = Color.White,
                         modifier = Modifier.size(32.dp)
@@ -402,7 +387,7 @@ fun NowPlayingScreen(
                 // Shuffle Toggle
                 IconButton(onClick = onToggleShuffle) {
                     Icon(
-                        imageVector = Icons.Default.Shuffle,
+                        imageVector = PrismIcons.Default.Shuffle,
                         contentDescription = "Shuffle",
                         tint = if (playbackState.isShuffled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.6f)
                     )
@@ -414,7 +399,7 @@ fun NowPlayingScreen(
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.SkipPrevious,
+                        imageVector = PrismIcons.Default.SkipPrevious,
                         contentDescription = "Previous",
                         tint = Color.White,
                         modifier = Modifier.size(36.dp)
@@ -432,7 +417,7 @@ fun NowPlayingScreen(
                     )
                 ) {
                     Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        imageVector = if (playbackState.isPlaying) PrismIcons.Default.Pause else PrismIcons.Default.PlayArrow,
                         contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                         modifier = Modifier.size(36.dp)
                     )
@@ -444,7 +429,7 @@ fun NowPlayingScreen(
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.SkipNext,
+                        imageVector = PrismIcons.Default.SkipNext,
                         contentDescription = "Next",
                         tint = Color.White,
                         modifier = Modifier.size(36.dp)
@@ -454,8 +439,8 @@ fun NowPlayingScreen(
                 // Repeat Mode Toggle
                 IconButton(onClick = onCycleRepeatMode) {
                     val icon = when (playbackState.repeatMode) {
-                        RepeatMode.ONE -> Icons.Default.RepeatOne
-                        else -> Icons.Default.Repeat
+                        RepeatMode.ONE -> PrismIcons.Default.RepeatOne
+                        else -> PrismIcons.Default.Repeat
                     }
                     val tint = when (playbackState.repeatMode) {
                         RepeatMode.OFF -> Color.White.copy(alpha = 0.6f)
@@ -494,9 +479,9 @@ fun NowPlayingScreen(
                     ) {
                         val isLocal = isStatsOnlyMode || playbackState.activeDeviceId == "local"
                         val icon = when {
-                            isLocal && isBluetoothConnected -> Icons.Default.BluetoothAudio
-                            isLocal -> Icons.Default.PhoneAndroid
-                            else -> Icons.Default.Computer
+                            isLocal && isBluetoothConnected -> PrismIcons.Default.BluetoothAudio
+                            isLocal -> PrismIcons.Default.PhoneAndroid
+                            else -> PrismIcons.Default.Computer
                         }
                         val label = when {
                             isLocal && isBluetoothConnected -> bluetoothDeviceName ?: "Bluetooth"
@@ -564,7 +549,7 @@ fun NowPlayingScreen(
                         )
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                            imageVector = PrismIcons.AutoMirrored.QueueMusic,
                             contentDescription = "Queue Drawer",
                             modifier = Modifier.size(20.dp)
                         )
@@ -817,7 +802,7 @@ private fun NowPlayingSleepTimerSection(
             )
         ) {
             Icon(
-                imageVector = Icons.Outlined.Timer,
+                imageVector = PrismIcons.Outlined.Timer,
                 contentDescription = "Sleep Timer",
                 modifier = Modifier.size(20.dp)
             )

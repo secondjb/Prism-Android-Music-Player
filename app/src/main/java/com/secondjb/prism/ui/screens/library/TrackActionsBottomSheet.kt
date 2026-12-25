@@ -19,16 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.SkipNext
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -175,7 +166,7 @@ fun TrackActionsBottomSheet(
             // Actions List
             Column(modifier = Modifier.fillMaxWidth()) {
                 ActionRowItem(
-                    icon = Icons.Default.SkipNext,
+                    icon = PrismIcons.Default.SkipNext,
                     title = "Play Next",
                     subtitle = "Insert track next in current queue",
                     onClick = {
@@ -185,7 +176,7 @@ fun TrackActionsBottomSheet(
                 )
 
                 ActionRowItem(
-                    icon = Icons.AutoMirrored.Filled.QueueMusic,
+                    icon = PrismIcons.AutoMirrored.QueueMusic,
                     title = "Add to Queue",
                     subtitle = "Append track to custom playback queue",
                     onClick = {
@@ -195,7 +186,7 @@ fun TrackActionsBottomSheet(
                 )
 
                 ActionRowItem(
-                    icon = Icons.Default.PlaylistAdd,
+                    icon = PrismIcons.Default.PlaylistAdd,
                     title = "Add to Playlist",
                     subtitle = "Save to favorites or custom playlists",
                     onClick = {
@@ -206,7 +197,7 @@ fun TrackActionsBottomSheet(
 
                 if (isInPlaylist && onRemoveFromPlaylist != null) {
                     ActionRowItem(
-                        icon = Icons.Default.Delete,
+                        icon = PrismIcons.Default.Delete,
                         title = "Remove from Playlist",
                         subtitle = "Remove this song from the current playlist",
                         tint = MaterialTheme.colorScheme.primary,
@@ -218,7 +209,7 @@ fun TrackActionsBottomSheet(
                 }
 
                 ActionRowItem(
-                    icon = Icons.AutoMirrored.Filled.List,
+                    icon = PrismIcons.AutoMirrored.List,
                     title = "Go to Queue",
                     subtitle = "View and manage active playback queue",
                     onClick = {
@@ -229,7 +220,7 @@ fun TrackActionsBottomSheet(
 
                 if (track.album.isNotBlank()) {
                     ActionRowItem(
-                        icon = Icons.Default.Album,
+                        icon = PrismIcons.Default.Album,
                         title = "Go to Album",
                         subtitle = track.album,
                         onClick = {
@@ -242,7 +233,7 @@ fun TrackActionsBottomSheet(
                 if (effectiveArtists.isNotEmpty() && track.artist.isNotBlank()) {
                     if (effectiveArtists.size == 1) {
                         ActionRowItem(
-                            icon = Icons.Default.Person,
+                            icon = PrismIcons.Default.Person,
                             title = "Go to Artist",
                             subtitle = effectiveArtists.first(),
                             onClick = {
@@ -264,7 +255,7 @@ fun TrackActionsBottomSheet(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Default.Person,
+                                            imageVector = PrismIcons.Default.Person,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(20.dp)
@@ -307,7 +298,7 @@ fun TrackActionsBottomSheet(
 
                 if (onSaveArtistSplit != null && track.artist.isNotBlank()) {
                     ActionRowItem(
-                        icon = Icons.Default.Edit,
+                        icon = PrismIcons.Default.Edit,
                         title = "Edit Artist Split",
                         subtitle = if (hasManualSplitOverride) {
                             "Custom: ${effectiveArtists.joinToString(" • ")}"
@@ -321,7 +312,7 @@ fun TrackActionsBottomSheet(
                 }
 
                 ActionRowItem(
-                    icon = Icons.Default.Info,
+                    icon = PrismIcons.Default.Info,
                     title = "Song Info / Audio Details",
                     subtitle = "Codec, bit depth, sample rate & tags",
                     onClick = {
@@ -447,7 +438,7 @@ fun SongInfoDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(PrismIcons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text("Song Info", style = MaterialTheme.typography.titleLarge)
             }
         },

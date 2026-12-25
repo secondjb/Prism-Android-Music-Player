@@ -29,9 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDownload
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -1336,7 +1334,7 @@ private fun UpdateToastBanner(
 			) {
 				Box(contentAlignment = Alignment.Center) {
 					Icon(
-						imageVector = Icons.Default.CloudDownload,
+						imageVector = PrismIcons.Default.CloudDownload,
 						contentDescription = null,
 						tint = MaterialTheme.colorScheme.onPrimaryContainer,
 						modifier = Modifier.size(22.dp)
@@ -1364,7 +1362,7 @@ private fun UpdateToastBanner(
 				modifier = Modifier.size(32.dp)
 			) {
 				Icon(
-					imageVector = Icons.Default.Close,
+					imageVector = PrismIcons.Default.Close,
 					contentDescription = "Dismiss",
 					tint = MaterialTheme.colorScheme.onSurfaceVariant,
 					modifier = Modifier.size(18.dp)

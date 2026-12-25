@@ -34,13 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Schedule
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CardDefaults
@@ -472,7 +466,7 @@ fun SleepTimerModal(
                         },
                         thumbContent = {
                             Icon(
-                                imageVector = if (isTrackMode) Icons.Filled.LibraryMusic else Icons.Default.Schedule,
+                                imageVector = if (isTrackMode) PrismIcons.Filled.LibraryMusic else PrismIcons.Default.Schedule,
                                 contentDescription = if (isTrackMode) "Track based" else "Time based",
                                 modifier = Modifier.size(SwitchDefaults.IconSize)
                             )
@@ -494,7 +488,7 @@ fun SleepTimerModal(
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Delete,
+                                    PrismIcons.Default.Delete,
                                     contentDescription = "Clear sleep timer",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
@@ -509,7 +503,7 @@ fun SleepTimerModal(
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Check,
+                                    PrismIcons.Default.Check,
                                     contentDescription = "Confirm sleep timer",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
@@ -522,7 +516,7 @@ fun SleepTimerModal(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                Icons.Default.Close,
+                                PrismIcons.Default.Close,
                                 contentDescription = "Close",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(22.dp)
@@ -611,7 +605,7 @@ fun SleepTimerModal(
                                 onClick = onCancelTimer,
                                 modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Cancel Timer", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                Icon(PrismIcons.Default.Delete, contentDescription = "Cancel Timer", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -637,7 +631,7 @@ fun SleepTimerModal(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(
-                                imageVector = if (isTrackMode) Icons.Filled.LibraryMusic else Icons.Default.Schedule,
+                                imageVector = if (isTrackMode) PrismIcons.Filled.LibraryMusic else PrismIcons.Default.Schedule,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -664,7 +658,7 @@ fun SleepTimerModal(
                                 )
                             }
                             Icon(
-                                imageVector = Icons.Default.KeyboardArrowDown,
+                                imageVector = PrismIcons.Default.KeyboardArrowDown,
                                 contentDescription = "Reopen timer slider",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )

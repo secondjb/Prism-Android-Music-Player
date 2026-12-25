@@ -12,7 +12,7 @@
   * [`MainActivity.kt`](app/src/main/java/com/secondjb/prism/MainActivity.kt): Root Activity, permissions flow, dependency coordination, swipeable library navigation, and global playback state wiring.
 * **Now Playing & Player Screens**:
   * [`ui/screens/player/NowPlayingScreen.kt`](app/src/main/java/com/secondjb/prism/ui/screens/player/NowPlayingScreen.kt): Full-screen player modeled after PixelPlayer and LastWave. Includes swipe-down dismissal, fluid blurred artwork backdrop, animated sine-wave seekbar, transport controls, device switcher, queue drawer, and full-screen lyrics trigger.
-  * [`ui/screens/player/SleepTimerModal.kt`](app/src/main/java/com/secondjb/prism/ui/screens/player/SleepTimerModal.kt): Material 3 BottomSheet for time-based, track-based, and end-of-queue sleep timers. Uses `Icons.Outlined.Timer`.
+  * [`ui/screens/player/SleepTimerModal.kt`](app/src/main/java/com/secondjb/prism/ui/screens/player/SleepTimerModal.kt): Material 3 BottomSheet for time-based, track-based, and end-of-queue sleep timers. Uses `PrismIcons.Outlined.Timer`.
   * [`ui/screens/player/DeviceSwitcherSheet.kt`](app/src/main/java/com/secondjb/prism/ui/screens/player/DeviceSwitcherSheet.kt): Local vs Desktop audio routing switcher.
   * [`ui/screens/player/QueueBottomSheet.kt`](app/src/main/java/com/secondjb/prism/ui/screens/player/QueueBottomSheet.kt): Queue inspection, drag reordering, and track removal.
 * **Library & Multi-Selection**:
@@ -62,9 +62,10 @@
 ## ⚠️ Critical Architectural Gotchas & Pitfalls
 
 1. **Icons in Jetpack Compose**:
-   * Always prefer standard **Material Design 3 icons** (`Icons.Outlined.*`, `Icons.Default.*`) from `androidx.compose.material.icons.*`.
-   * For the outlined timer, use `Icons.Outlined.Timer` directly (`androidx.compose.material.icons.outlined.Timer`). `material-icons-extended` is already included in `app/build.gradle.kts`.
-   * Only use custom vector XML drawables when an icon does not exist in Material Icons (such as Lucide's tilted handheld karaoke vocal mic `R.drawable.ic_karaoke_mic`).
+   * Always use local zero-dependency **Material-style `ImageVector`s** from [`ui/icons/PrismIcons.kt`](app/src/main/java/com/secondjb/prism/ui/icons/PrismIcons.kt) (`PrismIcons.Filled.*`, `PrismIcons.Default.*`, `PrismIcons.Outlined.*`, `PrismIcons.AutoMirrored.*`).
+   * The deprecated `androidx.compose.material:material-icons-extended` dependency has been removed; do not re-add it or `material-icons-core`.
+   * For the outlined timer, use `PrismIcons.Outlined.Timer`.
+   * Only use custom vector XML drawables when an icon does not exist in `PrismIcons` (such as Lucide's tilted handheld karaoke vocal mic `R.drawable.ic_karaoke_mic`).
 2. **PC Playback Lag & Rogue Cold-Start Commands**:
    * **Never** trigger automated `sendPlayTrackCommand` or `sendRemoteCommand(CommandAction.PAUSE)` inside background connection listeners or launched effects on start. Playback commands must be driven by explicit user intent (e.g. `handlePlayTrack`, transport buttons).
 3. **Double Counting Prevention**:

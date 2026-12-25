@@ -19,13 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Shuffle
+import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
@@ -129,7 +123,7 @@ fun MainScreen(
                             shape = PillShape,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                         ) {
-                            Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(PrismIcons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Shuffle All", style = MaterialTheme.typography.labelMedium)
                         }
@@ -197,7 +191,7 @@ fun MainScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Default.Equalizer,
+                                        imageVector = PrismIcons.Default.Equalizer,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
@@ -225,7 +219,7 @@ fun MainScreen(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                imageVector = PrismIcons.AutoMirrored.ArrowForward,
                                 contentDescription = "Open full listening stats page",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
@@ -418,7 +412,7 @@ fun MainScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Icon(
-                            imageVector = Icons.Default.ChevronRight,
+                            imageVector = PrismIcons.Default.ChevronRight,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -463,7 +457,7 @@ private fun RecommendedTrackChip(
                         .size(32.dp),
                     shape = CircleShape
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Play", modifier = Modifier.size(18.dp))
+                    Icon(PrismIcons.Default.PlayArrow, contentDescription = "Play", modifier = Modifier.size(18.dp))
                 }
             }
             Spacer(Modifier.height(8.dp))
