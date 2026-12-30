@@ -14,6 +14,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.theme.ArtworkDisplayMode
+import com.secondjb.prism.ui.theme.CollectionViewStyle
 import com.secondjb.prism.ui.theme.ColorSource
 import com.secondjb.prism.ui.theme.DefaultTrackActionsOrder
 import com.secondjb.prism.ui.theme.LyricsPresentationMode
@@ -120,6 +121,10 @@ data class PrismPreferences(
     val libraryDoubleTapAction: String = NavShortcutAction.OPEN_NOW_PLAYING.key,
     val settingsDoubleTapAction: String = NavShortcutAction.NONE.key,
     val songsViewStyle: String = SongsViewStyle.COMFORTABLE_LIST.key,
+    val artistsViewStyle: String = CollectionViewStyle.COMFORTABLE_LIST.key,
+    val albumsViewStyle: String = CollectionViewStyle.GRID_2COL.key,
+    val playlistsViewStyle: String = CollectionViewStyle.GRID_2COL.key,
+    val showFormatBadgeInLibrary: Boolean = true,
     val trackActionsOrder: List<String> = DefaultTrackActionsOrder,
     val trackActionsHidden: Set<String> = emptySet(),
 
@@ -189,6 +194,10 @@ class PrismPreferencesRepository internal constructor(
             libraryDoubleTapAction = NavShortcutAction.fromKey(prefs.getString(KEY_LIBRARY_DOUBLE_TAP_ACTION, NavShortcutAction.OPEN_NOW_PLAYING.key), NavShortcutAction.OPEN_NOW_PLAYING).key,
             settingsDoubleTapAction = NavShortcutAction.fromKey(prefs.getString(KEY_SETTINGS_DOUBLE_TAP_ACTION, NavShortcutAction.NONE.key), NavShortcutAction.NONE).key,
             songsViewStyle = SongsViewStyle.fromKey(prefs.getString(KEY_SONGS_VIEW_STYLE, SongsViewStyle.COMFORTABLE_LIST.key)).key,
+            artistsViewStyle = CollectionViewStyle.fromKey(prefs.getString(KEY_ARTISTS_VIEW_STYLE, CollectionViewStyle.COMFORTABLE_LIST.key), CollectionViewStyle.COMFORTABLE_LIST).key,
+            albumsViewStyle = CollectionViewStyle.fromKey(prefs.getString(KEY_ALBUMS_VIEW_STYLE, CollectionViewStyle.GRID_2COL.key), CollectionViewStyle.GRID_2COL).key,
+            playlistsViewStyle = CollectionViewStyle.fromKey(prefs.getString(KEY_PLAYLISTS_VIEW_STYLE, CollectionViewStyle.GRID_2COL.key), CollectionViewStyle.GRID_2COL).key,
+            showFormatBadgeInLibrary = prefs.getBoolean(KEY_SHOW_FORMAT_BADGE_IN_LIBRARY, true),
             trackActionsOrder = loadTrackActionsOrder(),
             trackActionsHidden = prefs.getStringSet(KEY_TRACK_ACTIONS_HIDDEN, emptySet())?.toSet() ?: emptySet(),
             autoSyncStats = prefs.getBoolean(KEY_AUTO_SYNC_STATS, true),
@@ -499,6 +508,26 @@ class PrismPreferencesRepository internal constructor(
         _preferences.value = _preferences.value.copy(songsViewStyle = style.key)
     }
 
+    fun setArtistsViewStyle(style: CollectionViewStyle) {
+        prefs.edit().putString(KEY_ARTISTS_VIEW_STYLE, style.key).apply()
+        _preferences.value = _preferences.value.copy(artistsViewStyle = style.key)
+    }
+
+    fun setAlbumsViewStyle(style: CollectionViewStyle) {
+        prefs.edit().putString(KEY_ALBUMS_VIEW_STYLE, style.key).apply()
+        _preferences.value = _preferences.value.copy(albumsViewStyle = style.key)
+    }
+
+    fun setPlaylistsViewStyle(style: CollectionViewStyle) {
+        prefs.edit().putString(KEY_PLAYLISTS_VIEW_STYLE, style.key).apply()
+        _preferences.value = _preferences.value.copy(playlistsViewStyle = style.key)
+    }
+
+    fun setShowFormatBadgeInLibrary(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_FORMAT_BADGE_IN_LIBRARY, show).apply()
+        _preferences.value = _preferences.value.copy(showFormatBadgeInLibrary = show)
+    }
+
     private fun loadTrackActionsOrder(): List<String> {
         val raw = prefs.getString(KEY_TRACK_ACTIONS_ORDER, null) ?: return DefaultTrackActionsOrder
         val parsed = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -684,6 +713,10 @@ class PrismPreferencesRepository internal constructor(
         private const val KEY_LIBRARY_DOUBLE_TAP_ACTION = "key_library_double_tap_action"
         private const val KEY_SETTINGS_DOUBLE_TAP_ACTION = "key_settings_double_tap_action"
         private const val KEY_SONGS_VIEW_STYLE = "key_songs_view_style"
+        private const val KEY_ARTISTS_VIEW_STYLE = "key_artists_view_style"
+        private const val KEY_ALBUMS_VIEW_STYLE = "key_albums_view_style"
+        private const val KEY_PLAYLISTS_VIEW_STYLE = "key_playlists_view_style"
+        private const val KEY_SHOW_FORMAT_BADGE_IN_LIBRARY = "key_show_format_badge_in_library"
         private const val KEY_TRACK_ACTIONS_ORDER = "key_track_actions_order"
         private const val KEY_TRACK_ACTIONS_HIDDEN = "key_track_actions_hidden"
         private const val KEY_PAIRED_DEVICES = "key_paired_devices"

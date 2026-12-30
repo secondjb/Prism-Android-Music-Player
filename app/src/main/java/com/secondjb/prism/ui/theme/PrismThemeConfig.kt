@@ -107,6 +107,21 @@ enum class SongsViewStyle(val key: String, val label: String) {
     }
 }
 
+enum class CollectionViewStyle(val key: String, val label: String) {
+    COMPACT_LIST("COMPACT_LIST", "Compact List"),
+    COMFORTABLE_LIST("COMFORTABLE_LIST", "Comfortable List"),
+    GRID_2COL("GRID_2COL", "2-Col Grid"),
+    GRID_3COL("GRID_3COL", "3-Col Grid");
+
+    companion object {
+        fun fromKey(value: String?, fallback: CollectionViewStyle = COMFORTABLE_LIST): CollectionViewStyle {
+            return entries.firstOrNull {
+                it.key.equals(value, ignoreCase = true) || it.name.equals(value, ignoreCase = true)
+            } ?: fallback
+        }
+    }
+}
+
 data class PrismSeedPreset(
     val id: String,
     val name: String,

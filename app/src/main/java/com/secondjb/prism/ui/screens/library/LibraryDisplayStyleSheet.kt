@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,32 +22,81 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.icons.PrismIcons
+import com.secondjb.prism.ui.theme.CollectionViewStyle
 import com.secondjb.prism.ui.theme.PillShape
 import com.secondjb.prism.ui.theme.SongsViewStyle
+
+data class CollectionPreviewItem(
+    val title: String,
+    val subtitle: String,
+    val artworkUri: String? = null,
+    val isCircular: Boolean = false
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryDisplayStyleSheet(
     currentStyle: SongsViewStyle,
+    previewTracks: List<Track> = emptyList(),
+    showFormatBadge: Boolean = true,
+    onToggleShowFormatBadge: (Boolean) -> Unit = {},
     onSelectStyle: (SongsViewStyle) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val previewItems = remember(previewTracks) {
+        val real = previewTracks.take(2)
+        when (real.size) {
+            2 -> real.map {
+                PreviewTrackData(
+                    title = it.title.ifBlank { "Untitled" },
+                    artist = it.artist.ifBlank { "Unknown Artist" },
+                    album = it.album.ifBlank { "Single" },
+                    format = it.format.ifBlank { "FLAC" }.uppercase(),
+                    artworkUri = it.artworkUri
+                )
+            }
+            1 -> listOf(
+                real[0].let {
+                    PreviewTrackData(
+                        title = it.title.ifBlank { "Untitled" },
+                        artist = it.artist.ifBlank { "Unknown Artist" },
+                        album = it.album.ifBlank { "Single" },
+                        format = it.format.ifBlank { "FLAC" }.uppercase(),
+                        artworkUri = it.artworkUri
+                    )
+                },
+                PreviewTrackData("Glass Horizon", "Kenji Sato", "Still Water", "WAV", null)
+            )
+            else -> listOf(
+                PreviewTrackData("Midnight Echoes", "Luna Vance", "Velvet Transit", "FLAC", null),
+                PreviewTrackData("Glass Horizon", "Kenji Sato", "Still Water", "WAV", null)
+            )
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -58,21 +108,189 @@ fun LibraryDisplayStyleSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp)
+                .padding(bottom = 28.dp)
         ) {
             Text(
                 text = "Display Style",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(Modifier.height(4.dp))
+
+            Spacer(Modifier.height(14.dp))
+
+            // Live Preview Card (no style name pill above preview)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "LIVE PREVIEW",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    AnimatedContent(
+                        targetState = Pair(currentStyle, showFormatBadge),
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "DisplayStylePreview"
+                    ) { (style, showBadge) ->
+                        when (style) {
+                            SongsViewStyle.COMPACT_LIST -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    previewItems.forEach { item ->
+                                        PreviewListRow(
+                                            title = item.title,
+                                            subtitle = item.artist,
+                                            artworkUri = item.artworkUri,
+                                            artSize = 40.dp,
+                                            compact = true
+                                        )
+                                    }
+                                }
+                            }
+                            SongsViewStyle.COMFORTABLE_LIST -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    previewItems.forEach { item ->
+                                        PreviewListRow(
+                                            title = item.title,
+                                            subtitle = item.artist,
+                                            artworkUri = item.artworkUri,
+                                            artSize = 52.dp,
+                                            compact = false
+                                        )
+                                    }
+                                }
+                            }
+                            SongsViewStyle.EDITORIAL_CARD -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    previewItems.forEach { item ->
+                                        PreviewEditorialCard(
+                                            title = item.title,
+                                            artist = item.artist,
+                                            album = item.album,
+                                            format = item.format,
+                                            artworkUri = item.artworkUri,
+                                            showFormatBadge = showBadge
+                                        )
+                                    }
+                                }
+                            }
+                            SongsViewStyle.GRID_2COL -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    previewItems.forEach { item ->
+                                        PreviewGridCard(
+                                            title = item.title,
+                                            subtitle = item.artist,
+                                            artworkUri = item.artworkUri,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Options List (no AI subtitles — crisp title + icon only)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SongsViewStyle.entries.forEach { style ->
+                    val selected = style == currentStyle
+                    val icon = when (style) {
+                        SongsViewStyle.COMPACT_LIST -> PrismIcons.AutoMirrored.ViewList
+                        SongsViewStyle.COMFORTABLE_LIST -> PrismIcons.AutoMirrored.ViewList
+                        SongsViewStyle.EDITORIAL_CARD -> PrismIcons.Default.MusicNote
+                        SongsViewStyle.GRID_2COL -> PrismIcons.Default.GridView
+                    }
+                    DisplayStyleOptionRow(
+                        label = style.label,
+                        icon = icon,
+                        selected = selected,
+                        onClick = { onSelectStyle(style) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            Spacer(Modifier.height(8.dp))
+
+            // Show format badge toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onToggleShowFormatBadge(!showFormatBadge) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Show format badge",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Switch(
+                    checked = showFormatBadge,
+                    onCheckedChange = onToggleShowFormatBadge
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryCollectionDisplayStyleSheet(
+    title: String,
+    currentStyle: CollectionViewStyle,
+    previewItems: List<CollectionPreviewItem>,
+    fallbackIcon: ImageVector,
+    onSelectStyle: (CollectionViewStyle) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val resolvedItems = remember(previewItems) {
+        when {
+            previewItems.size >= 2 -> previewItems.take(2)
+            previewItems.size == 1 -> listOf(
+                previewItems[0],
+                CollectionPreviewItem("Favorites", "12 tracks", null, previewItems[0].isCircular)
+            )
+            else -> listOf(
+                CollectionPreviewItem("Midnight Mix", "18 tracks", null, false),
+                CollectionPreviewItem("Still Water", "9 tracks", null, false)
+            )
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        ) {
             Text(
-                text = "Choose how songs appear in your library",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "$title Display Style",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             // Live Preview Card
             Surface(
@@ -82,98 +300,78 @@ fun LibraryDisplayStyleSheet(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "LIVE PREVIEW",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Surface(
-                            shape = PillShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = currentStyle.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = "LIVE PREVIEW",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     AnimatedContent(
                         targetState = currentStyle,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "DisplayStylePreview"
+                        label = "CollectionDisplayStylePreview"
                     ) { style ->
                         when (style) {
-                            SongsViewStyle.COMPACT_LIST -> {
+                            CollectionViewStyle.COMPACT_LIST -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    PreviewListRow(
-                                        title = "Midnight Echoes",
-                                        artist = "Luna Vance",
-                                        artSize = 40.dp,
-                                        compact = true
-                                    )
-                                    PreviewListRow(
-                                        title = "Glass Horizon",
-                                        artist = "Kenji Sato",
-                                        artSize = 40.dp,
-                                        compact = true
-                                    )
+                                    resolvedItems.forEach { item ->
+                                        PreviewListRow(
+                                            title = item.title,
+                                            subtitle = item.subtitle,
+                                            artworkUri = item.artworkUri,
+                                            artSize = 40.dp,
+                                            compact = true,
+                                            isCircular = item.isCircular,
+                                            fallbackIcon = fallbackIcon
+                                        )
+                                    }
                                 }
                             }
-                            SongsViewStyle.COMFORTABLE_LIST -> {
+                            CollectionViewStyle.COMFORTABLE_LIST -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    PreviewListRow(
-                                        title = "Midnight Echoes",
-                                        artist = "Luna Vance",
-                                        artSize = 52.dp,
-                                        compact = false
-                                    )
-                                    PreviewListRow(
-                                        title = "Glass Horizon",
-                                        artist = "Kenji Sato",
-                                        artSize = 52.dp,
-                                        compact = false
-                                    )
+                                    resolvedItems.forEach { item ->
+                                        PreviewListRow(
+                                            title = item.title,
+                                            subtitle = item.subtitle,
+                                            artworkUri = item.artworkUri,
+                                            artSize = 52.dp,
+                                            compact = false,
+                                            isCircular = item.isCircular,
+                                            fallbackIcon = fallbackIcon
+                                        )
+                                    }
                                 }
                             }
-                            SongsViewStyle.EDITORIAL_CARD -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    PreviewEditorialCard(
-                                        title = "Midnight Echoes",
-                                        artist = "Luna Vance",
-                                        album = "Velvet Transit",
-                                        format = "FLAC"
-                                    )
-                                    PreviewEditorialCard(
-                                        title = "Glass Horizon",
-                                        artist = "Kenji Sato",
-                                        album = "Still Water",
-                                        format = "WAV"
-                                    )
-                                }
-                            }
-                            SongsViewStyle.GRID_2COL -> {
+                            CollectionViewStyle.GRID_2COL -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    PreviewGridCard(
-                                        title = "Midnight Echoes",
-                                        artist = "Luna Vance",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    PreviewGridCard(
-                                        title = "Glass Horizon",
-                                        artist = "Kenji Sato",
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    resolvedItems.forEach { item ->
+                                        PreviewGridCard(
+                                            title = item.title,
+                                            subtitle = item.subtitle,
+                                            artworkUri = item.artworkUri,
+                                            isCircular = item.isCircular,
+                                            fallbackIcon = fallbackIcon,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                            CollectionViewStyle.GRID_3COL -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    resolvedItems.forEach { item ->
+                                        PreviewGridCard(
+                                            title = item.title,
+                                            subtitle = item.subtitle,
+                                            artworkUri = item.artworkUri,
+                                            isCircular = item.isCircular,
+                                            fallbackIcon = fallbackIcon,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -181,74 +379,22 @@ fun LibraryDisplayStyleSheet(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Options List
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SongsViewStyle.entries.forEach { style ->
-                    val selected = style == currentStyle
-                    val description = when (style) {
-                        SongsViewStyle.COMPACT_LIST -> "Dense rows with 44dp artwork"
-                        SongsViewStyle.COMFORTABLE_LIST -> "Balanced spacing with 52dp artwork"
-                        SongsViewStyle.EDITORIAL_CARD -> "Rich cards with 84dp art & quick actions"
-                        SongsViewStyle.GRID_2COL -> "Visual 2-column album art grid"
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                CollectionViewStyle.entries.forEach { style ->
+                    val icon = when (style) {
+                        CollectionViewStyle.COMPACT_LIST -> PrismIcons.AutoMirrored.ViewList
+                        CollectionViewStyle.COMFORTABLE_LIST -> PrismIcons.AutoMirrored.ViewList
+                        CollectionViewStyle.GRID_2COL -> PrismIcons.Default.GridView
+                        CollectionViewStyle.GRID_3COL -> PrismIcons.Default.GridView
                     }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectStyle(style) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
-                        },
-                        border = if (selected) {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
-                        } else null
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = selected,
-                                onClick = { onSelectStyle(style) }
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = style.label,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                                Text(
-                                    text = description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (selected) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = PrismIcons.Default.Check,
-                                            contentDescription = "Selected",
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    DisplayStyleOptionRow(
+                        label = style.label,
+                        icon = icon,
+                        selected = style == currentStyle,
+                        onClick = { onSelectStyle(style) }
+                    )
                 }
             }
         }
@@ -256,11 +402,121 @@ fun LibraryDisplayStyleSheet(
 }
 
 @Composable
+private fun DisplayStyleOptionRow(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = if (selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+        } else null
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RadioButton(
+                selected = selected,
+                onClick = onClick
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = PrismIcons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class PreviewTrackData(
+    val title: String,
+    val artist: String,
+    val album: String,
+    val format: String,
+    val artworkUri: String?
+)
+
+@Composable
+private fun PreviewArtwork(
+    artworkUri: String?,
+    fallbackIcon: ImageVector = PrismIcons.Default.MusicNote,
+    isCircular: Boolean = false,
+    iconSize: Dp = 22.dp,
+    modifier: Modifier = Modifier
+) {
+    val shape = if (isCircular) CircleShape else RoundedCornerShape(10.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!artworkUri.isNullOrBlank()) {
+            AsyncImage(
+                model = artworkUri,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Icon(
+                imageVector = fallbackIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+    }
+}
+
+@Composable
 private fun PreviewListRow(
     title: String,
-    artist: String,
-    artSize: androidx.compose.ui.unit.Dp,
-    compact: Boolean
+    subtitle: String,
+    artworkUri: String?,
+    artSize: Dp,
+    compact: Boolean,
+    isCircular: Boolean = false,
+    fallbackIcon: ImageVector = PrismIcons.Default.MusicNote
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -273,20 +529,13 @@ private fun PreviewListRow(
                 .padding(if (compact) 6.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(artSize)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = PrismIcons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(artSize * 0.45f)
-                )
-            }
+            PreviewArtwork(
+                artworkUri = artworkUri,
+                fallbackIcon = fallbackIcon,
+                isCircular = isCircular,
+                iconSize = artSize * 0.45f,
+                modifier = Modifier.size(artSize)
+            )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -297,7 +546,7 @@ private fun PreviewListRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = artist,
+                    text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -319,7 +568,9 @@ private fun PreviewEditorialCard(
     title: String,
     artist: String,
     album: String,
-    format: String
+    format: String,
+    artworkUri: String?,
+    showFormatBadge: Boolean
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -332,20 +583,12 @@ private fun PreviewEditorialCard(
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = PrismIcons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
+            PreviewArtwork(
+                artworkUri = artworkUri,
+                fallbackIcon = PrismIcons.Default.MusicNote,
+                iconSize = 28.dp,
+                modifier = Modifier.size(64.dp)
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -367,16 +610,18 @@ private fun PreviewEditorialCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        shape = PillShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer
-                    ) {
-                        Text(
-                            text = format,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
+                    if (showFormatBadge) {
+                        Surface(
+                            shape = PillShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = format,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                     Spacer(Modifier.weight(1f))
                     Surface(
@@ -416,7 +661,10 @@ private fun PreviewEditorialCard(
 @Composable
 private fun PreviewGridCard(
     title: String,
-    artist: String,
+    subtitle: String,
+    artworkUri: String?,
+    isCircular: Boolean = false,
+    fallbackIcon: ImageVector = PrismIcons.Default.MusicNote,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -425,21 +673,15 @@ private fun PreviewGridCard(
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
-            Box(
+            PreviewArtwork(
+                artworkUri = artworkUri,
+                fallbackIcon = fallbackIcon,
+                isCircular = isCircular,
+                iconSize = 28.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = PrismIcons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 text = title,
@@ -449,7 +691,7 @@ private fun PreviewGridCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = artist,
+                text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
