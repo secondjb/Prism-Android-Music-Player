@@ -1065,6 +1065,7 @@ fun LibraryScreen(
                 LibraryDisplayStyleSheet(
                     currentStyle = currentSongsViewStyle,
                     previewTracks = previewTracks,
+                    quickAction = uiState.allSongsQuickAction,
                     showFormatBadge = showFormatBadgeInLibrary,
                     onToggleShowFormatBadge = { enabled ->
                         preferencesRepository.setShowFormatBadgeInLibrary(enabled)
@@ -1076,69 +1077,29 @@ fun LibraryScreen(
                 )
             }
             LibraryFilterChip.ARTISTS -> {
-                val previewArtists = remember(uiState.filteredArtists, artistDurationMap) {
-                    uiState.filteredArtists.take(3).map { artist ->
-                        val durMs = artistDurationMap[artist.name.trim().lowercase()] ?: 0L
-                        CollectionPreviewItem(
-                            title = artist.name,
-                            subtitle = "${artist.albumCount} ${if (artist.albumCount == 1) "album" else "albums"}",
-                            metaText = formatCollectionMeta(artist.trackCount, durMs),
-                            artworkUri = artist.artworkUri,
-                            isCircular = true
-                        )
-                    }
-                }
-                LibraryCollectionDisplayStyleSheet(
-                    title = "Artists",
+                LibraryArtistDisplayStyleSheet(
                     currentStyle = currentArtistsViewStyle,
-                    previewItems = previewArtists,
-                    fallbackIcon = PrismIcons.Default.Person,
+                    previewArtists = uiState.filteredArtists.take(3),
+                    artistDurationMap = artistDurationMap,
                     onSelectStyle = { preferencesRepository.setArtistsViewStyle(it) },
                     onDismiss = { showDisplayStyleSheet = false }
                 )
             }
             LibraryFilterChip.ALBUMS -> {
-                val previewAlbums = remember(uiState.filteredAlbums, albumDurationMap) {
-                    uiState.filteredAlbums.take(3).map { album ->
-                        val durMs = albumDurationMap[album.title.trim().lowercase()] ?: 0L
-                        CollectionPreviewItem(
-                            title = album.title,
-                            subtitle = album.artist,
-                            metaText = formatCollectionMeta(album.trackCount, durMs),
-                            artworkUri = album.artworkUri,
-                            isCircular = false
-                        )
-                    }
-                }
-                LibraryCollectionDisplayStyleSheet(
-                    title = "Albums",
+                LibraryAlbumDisplayStyleSheet(
                     currentStyle = currentAlbumsViewStyle,
-                    previewItems = previewAlbums,
-                    fallbackIcon = PrismIcons.Default.Album,
+                    previewAlbums = uiState.filteredAlbums.take(3),
+                    albumDurationMap = albumDurationMap,
                     onSelectStyle = { preferencesRepository.setAlbumsViewStyle(it) },
                     onDismiss = { showDisplayStyleSheet = false }
                 )
             }
             LibraryFilterChip.PLAYLISTS -> {
-                val previewPlaylists = remember(uiState.filteredPlaylists, trackArtMap, trackDurationMap) {
-                    uiState.filteredPlaylists.take(3).map { pl ->
-                        val art = pl.customCoverUri?.takeUnless { it.startsWith("color:") }
-                            ?: pl.trackIds.firstNotNullOfOrNull { trackArtMap[it] }
-                        val durMs = pl.trackIds.sumOf { trackDurationMap[it] ?: 0L }
-                        CollectionPreviewItem(
-                            title = pl.name,
-                            subtitle = if (pl.name.equals("Favorites", ignoreCase = true)) "Liked songs" else "Playlist",
-                            metaText = formatCollectionMeta(pl.trackIds.size, durMs),
-                            artworkUri = art,
-                            isCircular = false
-                        )
-                    }
-                }
-                LibraryCollectionDisplayStyleSheet(
-                    title = "Playlists",
+                LibraryPlaylistDisplayStyleSheet(
                     currentStyle = currentPlaylistsViewStyle,
-                    previewItems = previewPlaylists,
-                    fallbackIcon = PrismIcons.AutoMirrored.QueueMusic,
+                    previewPlaylists = uiState.filteredPlaylists.take(3),
+                    trackArtMap = trackArtMap,
+                    trackDurationMap = trackDurationMap,
                     onSelectStyle = { preferencesRepository.setPlaylistsViewStyle(it) },
                     onDismiss = { showDisplayStyleSheet = false }
                 )
@@ -2676,8 +2637,8 @@ private fun TrackListView(
         quickActionFeedback.clear()
     }
 
-    LaunchedEffect(searchQuery) {
-        listState.scrollToItem(0)
+    LaunchedEffect(searchQuery, songSortOption, sortedTracks.firstOrNull()?.id) {
+        listState.scrollToItem(0, 0)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -2739,70 +2700,43 @@ private fun TrackListView(
                         onLongClick = { onToggleSelectTrack(track.id) }
                     )
                 } else {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(
-                                    width = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = MaterialTheme.shapes.medium
-                                )
-                            } else Modifier
-                        )
-                        .combinedClickable(
-                            onClick = {
-                                if (isMultiSelectMode) {
-                                    onToggleSelectTrack(track.id)
-                                } else {
-                                    onTrackClick(track, tracks)
-                                }
-                            },
-                            onLongClick = {
-                                onToggleSelectTrack(track.id)
+                    val isQueueQuickAction =
+                        quickAction == AllSongsQuickAction.ADD_TO_QUEUE ||
+                            quickAction == AllSongsQuickAction.PLAY_NEXT
+                    val isActionConfirmed = isQueueQuickAction && quickActionFeedback.isConfirmed(track.id)
+                    val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
+
+                    SongListRow(
+                        track = track,
+                        isCompact = isCompact,
+                        quickAction = quickAction,
+                        isLiked = isLiked,
+                        isConfirmed = isActionConfirmed,
+                        isSelected = isSelected,
+                        isPinned = isPinned,
+                        onQuickAction = {
+                            dispatchAllSongsQuickAction(
+                                action = quickAction,
+                                track = track,
+                                onToggleLike = onToggleLike,
+                                onAddToQueue = onAddToQueue,
+                                onPlayNext = onPlayNext
+                            )
+                            if (isQueueQuickAction) {
+                                quickActionFeedback.trigger(track.id)
                             }
-                        ),
-                    shape = MaterialTheme.shapes.medium,
-                    color = when {
-                        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                        isPinned -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        else -> MaterialTheme.colorScheme.surfaceContainer
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(rowPadding),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(artSize)
-                                .clip(RoundedCornerShape(if (isEditorial) 12.dp else 8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            AsyncImage(
-                                model = track.artworkUri,
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-
-                        Spacer(Modifier.width(if (isEditorial) 14.dp else 12.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                style = if (isEditorial) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (isEditorial) FontWeight.Bold else FontWeight.SemiBold,
-                                maxLines = if (isEditorial) 2 else 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        },
+                        onMoreClick = { onMoreClick(track) },
+                        onClick = {
+                            if (isMultiSelectMode) {
+                                onToggleSelectTrack(track.id)
+                            } else {
+                                onTrackClick(track, tracks)
+                            }
+                        },
+                        onLongClick = { onToggleSelectTrack(track.id) },
+                        subtitleContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
                                 ClickableArtistLinks(
                                     artists = rowArtists,
                                     fallbackText = track.artist,
@@ -2814,157 +2748,8 @@ private fun TrackListView(
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
                             }
-                            if (isEditorial) {
-                                if (track.album.isNotBlank()) {
-                                    Text(
-                                        text = track.album,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (showFormatBadge) {
-                                        val fmt = track.format.ifBlank { "AUDIO" }.uppercase()
-                                        Surface(
-                                            shape = PillShape,
-                                            color = MaterialTheme.colorScheme.secondaryContainer
-                                        ) {
-                                            Text(
-                                                text = fmt,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable { onTrackClick(track, tracks) }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = PrismIcons.Default.PlayArrow,
-                                                contentDescription = "Play",
-                                                tint = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable { onAddToQueue(track) }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = PrismIcons.AutoMirrored.QueueMusic,
-                                                contentDescription = "Add to queue",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
-
-                        // Configurable Trailing Quick Action (Favorite, Add to Queue, or Play Next)
-                        val isQueueQuickAction =
-                            quickAction == AllSongsQuickAction.ADD_TO_QUEUE ||
-                                quickAction == AllSongsQuickAction.PLAY_NEXT
-                        val isActionConfirmed = isQueueQuickAction && quickActionFeedback.isConfirmed(track.id)
-
-                        IconButton(
-                            onClick = {
-                                dispatchAllSongsQuickAction(
-                                    action = quickAction,
-                                    track = track,
-                                    onToggleLike = onToggleLike,
-                                    onAddToQueue = onAddToQueue,
-                                    onPlayNext = onPlayNext
-                                )
-                                if (isQueueQuickAction) {
-                                    quickActionFeedback.trigger(track.id)
-                                }
-                            },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            when (quickAction) {
-                                AllSongsQuickAction.FAVORITE -> Icon(
-                                    imageVector = if (isLiked) PrismIcons.Default.Favorite else PrismIcons.Default.FavoriteBorder,
-                                    contentDescription = "Like",
-                                    tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                AllSongsQuickAction.ADD_TO_QUEUE,
-                                AllSongsQuickAction.PLAY_NEXT -> {
-                                    AnimatedContent(
-                                        targetState = isActionConfirmed,
-                                        transitionSpec = {
-                                            (fadeIn(tween(150)) + scaleIn(initialScale = 0.75f, animationSpec = tween(150)))
-                                                .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.75f, animationSpec = tween(120)))
-                                        },
-                                        label = "QuickActionCheckmark"
-                                    ) { confirmed ->
-                                        if (confirmed) {
-                                            Icon(
-                                                imageVector = PrismIcons.Default.Check,
-                                                contentDescription = if (quickAction == AllSongsQuickAction.ADD_TO_QUEUE) {
-                                                    "Added to Queue"
-                                                } else {
-                                                    "Playing Next"
-                                                },
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        } else if (quickAction == AllSongsQuickAction.ADD_TO_QUEUE) {
-                                            Icon(
-                                                imageVector = PrismIcons.AutoMirrored.QueueMusic,
-                                                contentDescription = "Add to Queue",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = PrismIcons.AutoMirrored.PlaylistPlay,
-                                                contentDescription = "Play Next",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // More Options Button
-                        IconButton(
-                            onClick = { onMoreClick(track) },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = PrismIcons.Default.MoreVert,
-                                contentDescription = "More options",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
+                    )
                 }
             }
         }
@@ -3003,8 +2788,8 @@ private fun TrackGridView(
     }
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
 
-    LaunchedEffect(searchQuery) {
-        gridState.scrollToItem(0)
+    LaunchedEffect(searchQuery, songSortOption, tracks.firstOrNull()?.id) {
+        gridState.scrollToItem(0, 0)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -3021,111 +2806,33 @@ private fun TrackGridView(
                 val isSelected = selectedTrackIds.contains(track.id)
                 val isMultiSelectMode = selectedTrackIds.isNotEmpty()
 
-                ElevatedCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.large)
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(
-                                    width = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = MaterialTheme.shapes.large
-                                )
-                            } else Modifier
+                val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
+                SongGridCard(
+                    track = track,
+                    isSelected = isSelected,
+                    isPinned = isPinned,
+                    onTogglePin = { onTogglePin(track.id) },
+                    onMoreClick = { onMoreClick(track) },
+                    onClick = {
+                        if (isMultiSelectMode) {
+                            onToggleSelectTrack(track.id)
+                        } else {
+                            onTrackClick(track, tracks)
+                        }
+                    },
+                    onLongClick = { onToggleSelectTrack(track.id) },
+                    subtitleContent = {
+                        ClickableArtistLinks(
+                            artists = rowArtists,
+                            fallbackText = track.artist,
+                            onArtistClick = onArtistClick,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        .combinedClickable(
-                            onClick = {
-                                if (isMultiSelectMode) {
-                                    onToggleSelectTrack(track.id)
-                                } else {
-                                    onTrackClick(track, tracks)
-                                }
-                            },
-                            onLongClick = {
-                                onToggleSelectTrack(track.id)
-                            }
-                        ),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = when {
-                            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                            isPinned -> MaterialTheme.colorScheme.surfaceContainerHigh
-                            else -> MaterialTheme.colorScheme.surfaceContainer
-                        }
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(130.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            AsyncImage(
-                                model = track.artworkUri,
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                            IconButton(
-                                onClick = { onTogglePin(track.id) },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(28.dp)
-                                    .zIndex(1f)
-                            ) {
-                                Icon(
-                                    imageVector = if (isPinned) PrismIcons.Filled.PushPin else PrismIcons.Outlined.PushPin,
-                                    contentDescription = null,
-                                    tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = track.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
-                                ClickableArtistLinks(
-                                    artists = rowArtists,
-                                    fallbackText = track.artist,
-                                    onArtistClick = onArtistClick,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(
-                                onClick = { onMoreClick(track) },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = PrismIcons.Default.MoreVert,
-                                    contentDescription = "More options",
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
                     }
-                }
+                )
             }
         }
 
@@ -3258,8 +2965,8 @@ private fun PlaylistView(
 
         if (isGrid) {
             val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
-            LaunchedEffect(searchQuery) {
-                gridState.scrollToItem(0)
+            LaunchedEffect(searchQuery, playlistSortOption, playlists.firstOrNull()?.id) {
+                gridState.scrollToItem(0, 0)
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyVerticalGrid(
@@ -3273,98 +2980,43 @@ private fun PlaylistView(
                     items(playlists, key = { it.id }) { playlist ->
                         val isFavorites = playlist.name.equals("Favorites", ignoreCase = true)
                         val isSelected = selectedPlaylistIds.contains(playlist.id)
-                        ElevatedCard(
-                            shape = MaterialTheme.shapes.large,
-                            colors = CardDefaults.elevatedCardColors(
-                                containerColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.large)
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(
-                                            width = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = MaterialTheme.shapes.large
-                                        )
-                                    } else Modifier
-                                )
-                                .combinedClickable(
-                                    onClick = {
-                                        if (isMultiSelectMode) {
-                                            if (!isFavorites) {
-                                                selectedPlaylistIds = if (isSelected) {
-                                                    selectedPlaylistIds - playlist.id
-                                                } else {
-                                                    selectedPlaylistIds + playlist.id
-                                                }
-                                            }
+                        PlaylistGridCard(
+                            playlist = playlist,
+                            coverUri = null,
+                            is3Col = gridColumns == 3,
+                            isSelected = isSelected,
+                            onPlayClick = { onPlayPlaylist(playlist) },
+                            onClick = {
+                                if (isMultiSelectMode) {
+                                    if (!isFavorites) {
+                                        selectedPlaylistIds = if (isSelected) {
+                                            selectedPlaylistIds - playlist.id
                                         } else {
-                                            onSelectPlaylist(playlist)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (!isFavorites) {
-                                            selectedPlaylistIds = if (isSelected) {
-                                                selectedPlaylistIds - playlist.id
-                                            } else {
-                                                selectedPlaylistIds + playlist.id
-                                            }
+                                            selectedPlaylistIds + playlist.id
                                         }
                                     }
+                                } else {
+                                    onSelectPlaylist(playlist)
+                                }
+                            },
+                            onLongClick = {
+                                if (!isFavorites) {
+                                    selectedPlaylistIds = if (isSelected) {
+                                        selectedPlaylistIds - playlist.id
+                                    } else {
+                                        selectedPlaylistIds + playlist.id
+                                    }
+                                }
+                            },
+                            coverContent = {
+                                PlaylistCover(
+                                    playlist = playlist,
+                                    tracks = allTracks,
+                                    trackArtMap = trackArtMap,
+                                    modifier = Modifier.fillMaxSize()
                                 )
-                        ) {
-                            Column(modifier = Modifier.padding(if (gridColumns == 3) 8.dp else 10.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(if (gridColumns == 3) 96.dp else 130.dp)
-                                ) {
-                                    PlaylistCover(
-                                        playlist = playlist,
-                                        tracks = allTracks,
-                                        trackArtMap = trackArtMap,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = playlist.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${playlist.trackIds.size} songs",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onPlayPlaylist(playlist) },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = PrismIcons.Default.PlayArrow,
-                                            contentDescription = "Play Playlist",
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
                             }
-                        }
+                        )
                     }
                 }
 
@@ -3382,8 +3034,8 @@ private fun PlaylistView(
             }
         } else {
             val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-            LaunchedEffect(searchQuery) {
-                listState.scrollToItem(0)
+            LaunchedEffect(searchQuery, playlistSortOption, playlists.firstOrNull()?.id) {
+                listState.scrollToItem(0, 0)
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
@@ -3425,40 +3077,14 @@ private fun PlaylistView(
                                 }
                             )
                         } else {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(
-                                            width = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = MaterialTheme.shapes.medium
-                                        )
-                                    } else Modifier
-                                )
-                                .combinedClickable(
-                                    onClick = {
-                                        if (isMultiSelectMode) {
-                                            if (!isFavorites) {
-                                                selectedPlaylistIds = if (isSelected) {
-                                                    selectedPlaylistIds - playlist.id
-                                                } else {
-                                                    selectedPlaylistIds + playlist.id
-                                                }
-                                            }
-                                        } else {
-                                            onSelectPlaylist(playlist)
-                                        }
-                                    },
-                                    onLongClick = {
+                            PlaylistListRow(
+                                playlist = playlist,
+                                coverUri = null,
+                                isCompact = isCompact,
+                                isSelected = isSelected,
+                                onPlayClick = { onPlayPlaylist(playlist) },
+                                onClick = {
+                                    if (isMultiSelectMode) {
                                         if (!isFavorites) {
                                             selectedPlaylistIds = if (isSelected) {
                                                 selectedPlaylistIds - playlist.id
@@ -3466,16 +3092,20 @@ private fun PlaylistView(
                                                 selectedPlaylistIds + playlist.id
                                             }
                                         }
+                                    } else {
+                                        onSelectPlaylist(playlist)
                                     }
-                                )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(if (isCompact) 6.dp else 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(modifier = Modifier.size(if (isCompact) 42.dp else 50.dp)) {
+                                },
+                                onLongClick = {
+                                    if (!isFavorites) {
+                                        selectedPlaylistIds = if (isSelected) {
+                                            selectedPlaylistIds - playlist.id
+                                        } else {
+                                            selectedPlaylistIds + playlist.id
+                                        }
+                                    }
+                                },
+                                coverContent = {
                                     PlaylistCover(
                                         playlist = playlist,
                                         tracks = allTracks,
@@ -3483,33 +3113,7 @@ private fun PlaylistView(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = playlist.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${playlist.trackIds.size} songs",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onPlayPlaylist(playlist) },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = PrismIcons.Default.PlayArrow,
-                                        contentDescription = "Play Playlist",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
+                            )
                         }
                     }
                 }
@@ -3546,8 +3150,8 @@ private fun AlbumGridView(
     val isCompact = viewStyle == CollectionViewStyle.COMPACT_LIST
     if (!isGrid) {
         val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-        LaunchedEffect(searchQuery, albumSortOption) {
-            listState.scrollToItem(0)
+        LaunchedEffect(searchQuery, albumSortOption, albums.firstOrNull()?.id) {
+            listState.scrollToItem(0, 0)
         }
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
@@ -3568,52 +3172,11 @@ private fun AlbumGridView(
                             onClick = { onSelectAlbum(album) }
                         )
                     } else {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable { onSelectAlbum(album) }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(if (isCompact) 6.dp else 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(if (isCompact) 42.dp else 52.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                ) {
-                                    AsyncImage(
-                                        model = album.artworkUri,
-                                        contentDescription = null,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = album.title,
-                                        style = if (isCompact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = album.artist,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
+                        AlbumListRow(
+                            album = album,
+                            isCompact = isCompact,
+                            onClick = { onSelectAlbum(album) }
+                        )
                     }
                 }
             }
@@ -3632,8 +3195,8 @@ private fun AlbumGridView(
         return
     }
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
-    LaunchedEffect(searchQuery, albumSortOption) {
-        gridState.scrollToItem(0)
+    LaunchedEffect(searchQuery, albumSortOption, albums.firstOrNull()?.id) {
+        gridState.scrollToItem(0, 0)
     }
     Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
@@ -3645,45 +3208,11 @@ private fun AlbumGridView(
             verticalArrangement = Arrangement.spacedBy(if (gridColumns == 3) 10.dp else 14.dp)
         ) {
             items(albums, key = { it.id }) { album ->
-                ElevatedCard(
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.large)
-                        .clickable { onSelectAlbum(album) }
-                ) {
-                    Column(modifier = Modifier.padding(if (gridColumns == 3) 8.dp else 10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (gridColumns == 3) 96.dp else 130.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            AsyncImage(
-                                model = album.artworkUri,
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = album.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = album.artist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                AlbumGridCard(
+                    album = album,
+                    is3Col = gridColumns == 3,
+                    onClick = { onSelectAlbum(album) }
+                )
             }
         }
 
@@ -3717,8 +3246,8 @@ private fun ArtistListView(
     val isCompact = viewStyle == CollectionViewStyle.COMPACT_LIST
     if (isGrid) {
         val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
-        LaunchedEffect(searchQuery, artistSortOption) {
-            gridState.scrollToItem(0)
+        LaunchedEffect(searchQuery, artistSortOption, artists.firstOrNull()?.id) {
+            gridState.scrollToItem(0, 0)
         }
         Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
@@ -3730,59 +3259,11 @@ private fun ArtistListView(
                 verticalArrangement = Arrangement.spacedBy(if (gridColumns == 3) 10.dp else 14.dp)
             ) {
                 items(artists, key = { it.id }) { artist ->
-                    ElevatedCard(
-                        shape = MaterialTheme.shapes.large,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.large)
-                            .clickable { onSelectArtist(artist) }
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(if (gridColumns == 3) 8.dp else 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(if (gridColumns == 3) 68.dp else 96.dp)
-                            ) {
-                                if (!artist.artworkUri.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = artist.artworkUri,
-                                        contentDescription = artist.name,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                } else {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = artist.name.take(1).uppercase(),
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = artist.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "${artist.trackCount} tracks",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                    ArtistGridCard(
+                        artist = artist,
+                        is3Col = gridColumns == 3,
+                        onClick = { onSelectArtist(artist) }
+                    )
                 }
             }
             val showScrollBubble = isArtistScrollBubbleEnabled(artistSortOption)
@@ -3800,8 +3281,8 @@ private fun ArtistListView(
         return
     }
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-    LaunchedEffect(searchQuery, artistSortOption) {
-        listState.scrollToItem(0)
+    LaunchedEffect(searchQuery, artistSortOption, artists.firstOrNull()?.id) {
+        listState.scrollToItem(0, 0)
     }
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -3823,58 +3304,11 @@ private fun ArtistListView(
                         onClick = { onSelectArtist(artist) }
                     )
                 } else {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .clickable { onSelectArtist(artist) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(if (isCompact) 8.dp else 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(if (isCompact) 38.dp else 44.dp)
-                        ) {
-                            if (!artist.artworkUri.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = artist.artworkUri,
-                                    contentDescription = artist.name,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = artist.name.take(1).uppercase(),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = artist.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "${artist.trackCount} tracks • ${artist.albumCount} albums",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+                    ArtistListRow(
+                        artist = artist,
+                        isCompact = isCompact,
+                        onClick = { onSelectArtist(artist) }
+                    )
                 }
             }
         }
@@ -4655,35 +4089,47 @@ private fun LibrarySortBottomSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val isSongMostPlayed = songSort == SongSortOption.MOST_PLAYED_PLAYS ||
+                            songSort == SongSortOption.MOST_PLAYED_PLAYS_ASC ||
+                            songSort == SongSortOption.MOST_PLAYED_TIME ||
+                            songSort == SongSortOption.MOST_PLAYED_TIME_ASC
                         SortGridTile(
                             label = "Most Played",
-                            isSelected = songSort == SongSortOption.MOST_PLAYED_PLAYS,
-                            directionLabel = "↓ Streams",
+                            isSelected = isSongMostPlayed,
+                            directionLabel = when (songSort) {
+                                SongSortOption.MOST_PLAYED_PLAYS_ASC -> "↑ Streams"
+                                SongSortOption.MOST_PLAYED_TIME -> "↓ Time"
+                                SongSortOption.MOST_PLAYED_TIME_ASC -> "↑ Time"
+                                else -> "↓ Streams"
+                            },
                             modifier = Modifier.weight(1f),
-                            onClick = { onSelectSongSort(SongSortOption.MOST_PLAYED_PLAYS) }
+                            onClick = {
+                                onSelectSongSort(
+                                    when (songSort) {
+                                        SongSortOption.MOST_PLAYED_PLAYS -> SongSortOption.MOST_PLAYED_PLAYS_ASC
+                                        SongSortOption.MOST_PLAYED_PLAYS_ASC -> SongSortOption.MOST_PLAYED_TIME
+                                        SongSortOption.MOST_PLAYED_TIME -> SongSortOption.MOST_PLAYED_TIME_ASC
+                                        SongSortOption.MOST_PLAYED_TIME_ASC -> SongSortOption.MOST_PLAYED_PLAYS
+                                        else -> SongSortOption.MOST_PLAYED_PLAYS
+                                    }
+                                )
+                            }
                         )
                         SortGridTile(
-                            label = "Most Played",
-                            isSelected = songSort == SongSortOption.MOST_PLAYED_TIME,
-                            directionLabel = "↓ Time",
+                            label = "Device Order",
+                            isSelected = isDeviceFamily,
+                            directionLabel = if (songSort == SongSortOption.DEVICE_FAMILY_ORDER_ASC) "↑ 1 → N" else "↓ N → 1",
                             modifier = Modifier.weight(1f),
-                            onClick = { onSelectSongSort(SongSortOption.MOST_PLAYED_TIME) }
+                            onClick = {
+                                val next = if (songSort == SongSortOption.DEVICE_FAMILY_ORDER_DESC || songSort == SongSortOption.DEVICE_FAMILY_ORDER) {
+                                    SongSortOption.DEVICE_FAMILY_ORDER_ASC
+                                } else {
+                                    SongSortOption.DEVICE_FAMILY_ORDER_DESC
+                                }
+                                onSelectSongSort(next)
+                            }
                         )
                     }
-                    SortGridTile(
-                        label = "Device Order",
-                        isSelected = isDeviceFamily,
-                        directionLabel = if (songSort == SongSortOption.DEVICE_FAMILY_ORDER_ASC) "↑ 1 → N" else "↓ N → 1",
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            val next = if (songSort == SongSortOption.DEVICE_FAMILY_ORDER_DESC || songSort == SongSortOption.DEVICE_FAMILY_ORDER) {
-                                SongSortOption.DEVICE_FAMILY_ORDER_ASC
-                            } else {
-                                SongSortOption.DEVICE_FAMILY_ORDER_DESC
-                            }
-                            onSelectSongSort(next)
-                        }
-                    )
                 }
                 LibraryFilterChip.ALBUMS -> {
                     Row(
@@ -4740,25 +4186,32 @@ private fun LibrarySortBottomSheet(
                             }
                         )
                     }
-                    Row(
+                    val isAlbumMostPlayed = albumSort == AlbumSortOption.MOST_PLAYED_PLAYS ||
+                        albumSort == AlbumSortOption.MOST_PLAYED_PLAYS_ASC ||
+                        albumSort == AlbumSortOption.MOST_PLAYED_TIME ||
+                        albumSort == AlbumSortOption.MOST_PLAYED_TIME_ASC
+                    SortGridTile(
+                        label = "Most Played",
+                        isSelected = isAlbumMostPlayed,
+                        directionLabel = when (albumSort) {
+                            AlbumSortOption.MOST_PLAYED_PLAYS_ASC -> "↑ Streams"
+                            AlbumSortOption.MOST_PLAYED_TIME -> "↓ Time"
+                            AlbumSortOption.MOST_PLAYED_TIME_ASC -> "↑ Time"
+                            else -> "↓ Streams"
+                        },
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SortGridTile(
-                            label = "Most Played",
-                            isSelected = albumSort == AlbumSortOption.MOST_PLAYED_PLAYS,
-                            directionLabel = "↓ Streams",
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSelectAlbumSort(AlbumSortOption.MOST_PLAYED_PLAYS) }
-                        )
-                        SortGridTile(
-                            label = "Most Played",
-                            isSelected = albumSort == AlbumSortOption.MOST_PLAYED_TIME,
-                            directionLabel = "↓ Time",
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSelectAlbumSort(AlbumSortOption.MOST_PLAYED_TIME) }
-                        )
-                    }
+                        onClick = {
+                            onSelectAlbumSort(
+                                when (albumSort) {
+                                    AlbumSortOption.MOST_PLAYED_PLAYS -> AlbumSortOption.MOST_PLAYED_PLAYS_ASC
+                                    AlbumSortOption.MOST_PLAYED_PLAYS_ASC -> AlbumSortOption.MOST_PLAYED_TIME
+                                    AlbumSortOption.MOST_PLAYED_TIME -> AlbumSortOption.MOST_PLAYED_TIME_ASC
+                                    AlbumSortOption.MOST_PLAYED_TIME_ASC -> AlbumSortOption.MOST_PLAYED_PLAYS
+                                    else -> AlbumSortOption.MOST_PLAYED_PLAYS
+                                }
+                            )
+                        }
+                    )
                 }
                 LibraryFilterChip.ARTISTS -> {
                     Row(
@@ -4792,32 +4245,44 @@ private fun LibrarySortBottomSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val isArtistMostPlayed = artistSort == ArtistSortOption.MOST_PLAYED_PLAYS ||
+                            artistSort == ArtistSortOption.MOST_PLAYED_PLAYS_ASC ||
+                            artistSort == ArtistSortOption.MOST_PLAYED_TIME ||
+                            artistSort == ArtistSortOption.MOST_PLAYED_TIME_ASC
                         SortGridTile(
                             label = "Most Played",
-                            isSelected = artistSort == ArtistSortOption.MOST_PLAYED_PLAYS,
-                            directionLabel = "↓ Streams",
+                            isSelected = isArtistMostPlayed,
+                            directionLabel = when (artistSort) {
+                                ArtistSortOption.MOST_PLAYED_PLAYS_ASC -> "↑ Streams"
+                                ArtistSortOption.MOST_PLAYED_TIME -> "↓ Time"
+                                ArtistSortOption.MOST_PLAYED_TIME_ASC -> "↑ Time"
+                                else -> "↓ Streams"
+                            },
                             modifier = Modifier.weight(1f),
-                            onClick = { onSelectArtistSort(ArtistSortOption.MOST_PLAYED_PLAYS) }
+                            onClick = {
+                                onSelectArtistSort(
+                                    when (artistSort) {
+                                        ArtistSortOption.MOST_PLAYED_PLAYS -> ArtistSortOption.MOST_PLAYED_PLAYS_ASC
+                                        ArtistSortOption.MOST_PLAYED_PLAYS_ASC -> ArtistSortOption.MOST_PLAYED_TIME
+                                        ArtistSortOption.MOST_PLAYED_TIME -> ArtistSortOption.MOST_PLAYED_TIME_ASC
+                                        ArtistSortOption.MOST_PLAYED_TIME_ASC -> ArtistSortOption.MOST_PLAYED_PLAYS
+                                        else -> ArtistSortOption.MOST_PLAYED_PLAYS
+                                    }
+                                )
+                            }
                         )
                         SortGridTile(
-                            label = "Most Played",
-                            isSelected = artistSort == ArtistSortOption.MOST_PLAYED_TIME,
-                            directionLabel = "↓ Time",
+                            label = "Albums",
+                            isSelected = artistSort == ArtistSortOption.ALBUM_COUNT_DESC || artistSort == ArtistSortOption.ALBUM_COUNT_ASC,
+                            directionLabel = if (artistSort == ArtistSortOption.ALBUM_COUNT_ASC) "↑ Least" else "↓ Most",
                             modifier = Modifier.weight(1f),
-                            onClick = { onSelectArtistSort(ArtistSortOption.MOST_PLAYED_TIME) }
+                            onClick = {
+                                onSelectArtistSort(
+                                    if (artistSort == ArtistSortOption.ALBUM_COUNT_DESC) ArtistSortOption.ALBUM_COUNT_ASC else ArtistSortOption.ALBUM_COUNT_DESC
+                                )
+                            }
                         )
                     }
-                    SortGridTile(
-                        label = "Albums",
-                        isSelected = artistSort == ArtistSortOption.ALBUM_COUNT_DESC || artistSort == ArtistSortOption.ALBUM_COUNT_ASC,
-                        directionLabel = if (artistSort == ArtistSortOption.ALBUM_COUNT_ASC) "↑ Least" else "↓ Most",
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            onSelectArtistSort(
-                                if (artistSort == ArtistSortOption.ALBUM_COUNT_DESC) ArtistSortOption.ALBUM_COUNT_ASC else ArtistSortOption.ALBUM_COUNT_DESC
-                            )
-                        }
-                    )
                 }
                 LibraryFilterChip.PLAYLISTS -> {
                     Row(
