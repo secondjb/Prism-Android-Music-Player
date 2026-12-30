@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -751,38 +752,52 @@ private fun TrackInfoTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(androidx.compose.foundation.layout.IntrinsicSize.Max),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SpecMiniTile(
                             label = "Format",
                             value = track.format.uppercase(),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(0.82f)
+                                .fillMaxHeight()
                         )
                         SpecMiniTile(
                             label = "Sample Rate",
                             value = if (track.sampleRate % 1000 == 0) "${track.sampleRate / 1000} kHz" else "${track.sampleRate} Hz",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1.24f)
+                                .fillMaxHeight()
                         )
                         SpecMiniTile(
                             label = "Bit Depth",
                             value = if (track.bitDepth > 0) "${track.bitDepth}-bit" else "Standard",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(0.94f)
+                                .fillMaxHeight()
                         )
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(androidx.compose.foundation.layout.IntrinsicSize.Max),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SpecMiniTile(
                             label = "Bitrate",
                             value = if (track.bitRateKbps != null && track.bitRateKbps > 0) "${track.bitRateKbps} kbps" else "Lossless / VBR",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .fillMaxHeight()
                         )
                         SpecMiniTile(
                             label = "Channels",
                             value = if (track.channels == 2) "Stereo" else "${track.channels} ch",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(0.85f)
+                                .fillMaxHeight()
                         )
                     }
                 }

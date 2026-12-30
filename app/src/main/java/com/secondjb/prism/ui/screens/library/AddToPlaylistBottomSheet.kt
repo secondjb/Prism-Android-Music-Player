@@ -149,6 +149,7 @@ fun AddToPlaylistBottomSheet(
                 FilledTonalButton(
                     onClick = onCreateNewPlaylistClick,
                     shape = PillShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
@@ -156,11 +157,12 @@ fun AddToPlaylistBottomSheet(
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = "New playlist",
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        overflow = TextOverflow.Clip
                     )
                 }
 
