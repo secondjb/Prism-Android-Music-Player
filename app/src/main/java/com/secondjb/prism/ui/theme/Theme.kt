@@ -69,34 +69,66 @@ private val DefaultLightColorScheme = lightColorScheme(
 
 /**
  * Core dynamic theme provider for Prism Android.
- * Dynamically extracts colors from the active track's album art using AndroidX Palette
- * and pipes them into the Material 3 ColorScheme with smooth animations.
+ * Dynamically extracts colors from the active track's album art (or uses a custom seed color)
+ * and pipes them into a deeply-tinted Material 3 Expressive ColorScheme with smooth animations.
  */
 @Composable
 fun PrismTheme(
     artworkData: Any? = null,
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    oledBlack: Boolean = false,
+    colorSource: ColorSource = ColorSource.CURRENT_SONG,
+    customSeedColorArgb: Int = 0xFF4D8BFF.toInt(),
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val albumPalette = rememberAlbumPalette(artworkData = artworkData)
+    val resolvedDarkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> darkTheme
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+    }
+    val albumPalette = if (colorSource == ColorSource.CURRENT_SONG) {
+        rememberAlbumPalette(artworkData = artworkData)
+    } else {
+        null
+    }
 
     val targetColorScheme: ColorScheme = when {
+        colorSource == ColorSource.CUSTOM -> {
+            buildSeedColorScheme(
+                seedArgb = customSeedColorArgb,
+                isDark = resolvedDarkTheme,
+                oledBlack = oledBlack
+            )
+        }
         albumPalette != null -> {
-            buildDynamicColorScheme(albumPalette, isDark = darkTheme)
+            buildDynamicColorScheme(
+                palette = albumPalette,
+                isDark = resolvedDarkTheme,
+                oledBlack = oledBlack
+            )
         }
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val base = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            val base = if (resolvedDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             base.copy(
+                background = if (resolvedDarkTheme && oledBlack) Color.Black else base.background,
+                surface = if (resolvedDarkTheme && oledBlack) Color.Black else base.surface,
+                surfaceContainerLowest = if (resolvedDarkTheme && oledBlack) Color.Black else base.surfaceContainerLowest,
                 error = base.primary,
                 onError = base.onPrimary,
                 errorContainer = base.primaryContainer,
                 onErrorContainer = base.onPrimaryContainer
             )
         }
-        darkTheme -> DefaultDarkColorScheme
-        else -> DefaultLightColorScheme
+        else -> {
+            buildSeedColorScheme(
+                seedArgb = customSeedColorArgb,
+                isDark = resolvedDarkTheme,
+                oledBlack = oledBlack
+            )
+        }
     }
 
     // Smoothly animate only the dynamic accent tokens when album art changes
@@ -109,8 +141,8 @@ fun PrismTheme(
             if (window != null) {
                 window.statusBarColor = Color.Transparent.toArgb()
                 window.navigationBarColor = Color.Transparent.toArgb()
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
-                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !darkTheme
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !resolvedDarkTheme
+                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !resolvedDarkTheme
             }
         }
     }

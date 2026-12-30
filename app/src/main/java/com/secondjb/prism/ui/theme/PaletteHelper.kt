@@ -180,35 +180,62 @@ fun extractPaletteFromBitmap(bitmap: Bitmap): PrismAlbumPalette {
 }
 
 /**
- * Builds a harmonious Material 3 ColorScheme from album art swatches using perceptual HCT tones.
- * Keeps surface/background anchored to legible Material 3 tokens while using the album palette
- * for accurate, high-contrast accents (primary, primaryContainer, secondary, tertiary).
+ * Builds a deeply-tinted Material 3 Expressive ColorScheme from a single ARGB seed color
+ * using perceptual HCT tones. All surface roles (`background`, `surface`, `surfaceDim`,
+ * `surfaceBright`, `surfaceContainerLowest..Highest`, `surfaceVariant`, `onSurface`,
+ * `onSurfaceVariant`, `outline`, `outlineVariant`) are tinted to match the seed hue.
+ *
+ * When [isDark] and [oledBlack] are both true, `background`, `surface`, and
+ * `surfaceContainerLowest` are pure [Color.Black], while elevated containers remain
+ * subtly tinted so cards and sheets stay visually distinguishable.
  */
-fun buildDynamicColorScheme(palette: PrismAlbumPalette, isDark: Boolean): ColorScheme {
-    val primaryHct = Hct.fromInt(palette.primary.toArgb())
-    val secondaryHct = Hct.fromInt(palette.secondary.toArgb())
-    val tertiaryHct = Hct.fromInt(palette.tertiary.toArgb())
+fun buildSeedColorScheme(
+    seedArgb: Int,
+    isDark: Boolean,
+    oledBlack: Boolean = false
+): ColorScheme {
+    val seedHct = Hct.fromInt(seedArgb)
+    val hue = seedHct.hue
+    val isMono = seedHct.chroma < 12.0
+    val primaryChroma = if (isMono) seedHct.chroma.coerceAtLeast(4.0) else seedHct.chroma.coerceIn(36.0, 88.0)
+    val secondaryChroma = if (isMono) 6.0 else (primaryChroma * 0.45).coerceIn(12.0, 32.0)
+    val tertiaryHue = (hue + 28.0) % 360.0
+    val tertiaryChroma = if (isMono) 8.0 else (primaryChroma * 0.72).coerceIn(16.0, 56.0)
+    // Richly tinted neutral chroma for PixelPlayer-style sapphire/rose/emerald surfaces
+    val neutralChroma = if (isMono) 2.0 else (primaryChroma * 0.24).coerceIn(8.0, 18.0)
+    val neutralVariantChroma = if (isMono) 3.0 else (primaryChroma * 0.30).coerceIn(10.0, 22.0)
 
     return if (isDark) {
-        val primaryChroma = primaryHct.chroma.coerceAtLeast(if (primaryHct.chroma < 12.0) 8.0 else 36.0)
-        val primary = Color(Hct.from(primaryHct.hue, primaryChroma, 80.0).toInt())
-        val onPrimary = Color(Hct.from(primaryHct.hue, primaryChroma, 20.0).toInt())
-        val primaryContainer = Color(Hct.from(primaryHct.hue, (primaryChroma * 0.85).coerceAtLeast(8.0), 30.0).toInt())
-        val onPrimaryContainer = Color(Hct.from(primaryHct.hue, (primaryChroma * 0.65).coerceAtLeast(8.0), 90.0).toInt())
+        val primary = Color(Hct.from(hue, primaryChroma, 80.0).toInt())
+        val onPrimary = Color(Hct.from(hue, primaryChroma, 20.0).toInt())
+        val primaryContainer = Color(Hct.from(hue, (primaryChroma * 0.85).coerceAtLeast(8.0), 30.0).toInt())
+        val onPrimaryContainer = Color(Hct.from(hue, (primaryChroma * 0.65).coerceAtLeast(8.0), 92.0).toInt())
 
-        val secondaryChroma = secondaryHct.chroma.coerceAtMost(32.0)
-        val secondary = Color(Hct.from(secondaryHct.hue, secondaryChroma, 80.0).toInt())
-        val onSecondary = Color(Hct.from(secondaryHct.hue, secondaryChroma, 20.0).toInt())
-        val secondaryContainer = Color(Hct.from(secondaryHct.hue, secondaryChroma, 30.0).toInt())
-        val onSecondaryContainer = Color(Hct.from(secondaryHct.hue, secondaryChroma, 90.0).toInt())
+        val secondary = Color(Hct.from(hue, secondaryChroma, 80.0).toInt())
+        val onSecondary = Color(Hct.from(hue, secondaryChroma, 20.0).toInt())
+        val secondaryContainer = Color(Hct.from(hue, secondaryChroma, 30.0).toInt())
+        val onSecondaryContainer = Color(Hct.from(hue, secondaryChroma, 90.0).toInt())
 
-        val tertiary = Color(Hct.from(tertiaryHct.hue, tertiaryHct.chroma.coerceAtMost(56.0), 80.0).toInt())
-        val onTertiary = Color(Hct.from(tertiaryHct.hue, tertiaryHct.chroma.coerceAtMost(56.0), 20.0).toInt())
+        val tertiary = Color(Hct.from(tertiaryHue, tertiaryChroma, 80.0).toInt())
+        val onTertiary = Color(Hct.from(tertiaryHue, tertiaryChroma, 20.0).toInt())
+        val tertiaryContainer = Color(Hct.from(tertiaryHue, tertiaryChroma, 30.0).toInt())
+        val onTertiaryContainer = Color(Hct.from(tertiaryHue, tertiaryChroma, 90.0).toInt())
 
-        // Maintain rock-solid dark surface hierarchy (never black-out)
-        val surfaceBase = Color(0xFF141519)
-        val surfaceContainer = Color(0xFF1E2026)
-        val surfaceVariant = Color(0xFF282A32)
+        val tintedBg = Color(Hct.from(hue, neutralChroma, 6.5).toInt())
+        val background = if (oledBlack) Color.Black else tintedBg
+        val surface = if (oledBlack) Color.Black else tintedBg
+        val surfaceDim = if (oledBlack) Color.Black else Color(Hct.from(hue, neutralChroma, 5.5).toInt())
+        val surfaceBright = Color(Hct.from(hue, neutralChroma, if (oledBlack) 18.0 else 24.0).toInt())
+        val surfaceContainerLowest = if (oledBlack) Color.Black else Color(Hct.from(hue, neutralChroma, 4.0).toInt())
+        val surfaceContainerLow = Color(Hct.from(hue, neutralChroma, if (oledBlack) 7.0 else 10.5).toInt())
+        val surfaceContainer = Color(Hct.from(hue, neutralChroma, if (oledBlack) 10.0 else 13.5).toInt())
+        val surfaceContainerHigh = Color(Hct.from(hue, neutralChroma, if (oledBlack) 14.0 else 17.5).toInt())
+        val surfaceContainerHighest = Color(Hct.from(hue, neutralChroma, if (oledBlack) 18.0 else 22.0).toInt())
+        val surfaceVariant = Color(Hct.from(hue, neutralVariantChroma, 28.0).toInt())
+        val onSurface = Color(Hct.from(hue, (neutralChroma * 0.45).coerceAtMost(8.0), 92.0).toInt())
+        val onSurfaceVariant = Color(Hct.from(hue, (neutralVariantChroma * 0.7).coerceAtMost(14.0), 80.0).toInt())
+        val outline = Color(Hct.from(hue, (neutralVariantChroma * 0.6).coerceAtMost(12.0), 58.0).toInt())
+        val outlineVariant = Color(Hct.from(hue, (neutralVariantChroma * 0.6).coerceAtMost(12.0), 28.0).toInt())
 
         darkColorScheme(
             primary = primary,
@@ -221,35 +248,47 @@ fun buildDynamicColorScheme(palette: PrismAlbumPalette, isDark: Boolean): ColorS
             onSecondaryContainer = onSecondaryContainer,
             tertiary = tertiary,
             onTertiary = onTertiary,
-            background = surfaceBase,
-            onBackground = Color(0xFFEDEAEF),
-            surface = surfaceContainer,
-            onSurface = Color(0xFFEDEAEF),
+            tertiaryContainer = tertiaryContainer,
+            onTertiaryContainer = onTertiaryContainer,
+            background = background,
+            onBackground = onSurface,
+            surface = surface,
+            onSurface = onSurface,
             surfaceVariant = surfaceVariant,
-            onSurfaceVariant = Color(0xFFC7C5D0),
+            onSurfaceVariant = onSurfaceVariant,
+            surfaceDim = surfaceDim,
+            surfaceBright = surfaceBright,
+            surfaceContainerLowest = surfaceContainerLowest,
+            surfaceContainerLow = surfaceContainerLow,
             surfaceContainer = surfaceContainer,
-            surfaceContainerHigh = Color(0xFF2A2C34),
-            surfaceContainerHighest = Color(0xFF33353E),
+            surfaceContainerHigh = surfaceContainerHigh,
+            surfaceContainerHighest = surfaceContainerHighest,
+            outline = outline,
+            outlineVariant = outlineVariant,
             error = primary,
             onError = onPrimary,
             errorContainer = primaryContainer,
             onErrorContainer = onPrimaryContainer
         )
     } else {
-        val primaryChroma = primaryHct.chroma.coerceAtLeast(if (primaryHct.chroma < 12.0) 8.0 else 40.0)
-        val primary = Color(Hct.from(primaryHct.hue, primaryChroma, 40.0).toInt())
-        val onPrimary = Color(Hct.from(primaryHct.hue, primaryChroma, 100.0).toInt())
-        val primaryContainer = Color(Hct.from(primaryHct.hue, (primaryChroma * 0.85).coerceAtLeast(8.0), 90.0).toInt())
-        val onPrimaryContainer = Color(Hct.from(primaryHct.hue, (primaryChroma * 0.85).coerceAtLeast(8.0), 10.0).toInt())
+        val primary = Color(Hct.from(hue, primaryChroma.coerceAtLeast(if (isMono) 4.0 else 40.0), 40.0).toInt())
+        val onPrimary = Color(Hct.from(hue, primaryChroma, 100.0).toInt())
+        val primaryContainer = Color(Hct.from(hue, (primaryChroma * 0.85).coerceAtLeast(8.0), 90.0).toInt())
+        val onPrimaryContainer = Color(Hct.from(hue, (primaryChroma * 0.85).coerceAtLeast(8.0), 12.0).toInt())
 
-        val secondaryChroma = secondaryHct.chroma.coerceAtMost(32.0)
-        val secondary = Color(Hct.from(secondaryHct.hue, secondaryChroma, 40.0).toInt())
-        val onSecondary = Color(Hct.from(secondaryHct.hue, secondaryChroma, 100.0).toInt())
-        val secondaryContainer = Color(Hct.from(secondaryHct.hue, secondaryChroma, 90.0).toInt())
-        val onSecondaryContainer = Color(Hct.from(secondaryHct.hue, secondaryChroma, 10.0).toInt())
+        val secondary = Color(Hct.from(hue, secondaryChroma, 40.0).toInt())
+        val onSecondary = Color(Hct.from(hue, secondaryChroma, 100.0).toInt())
+        val secondaryContainer = Color(Hct.from(hue, secondaryChroma, 90.0).toInt())
+        val onSecondaryContainer = Color(Hct.from(hue, secondaryChroma, 12.0).toInt())
 
-        val tertiary = Color(Hct.from(tertiaryHct.hue, tertiaryHct.chroma.coerceAtMost(56.0), 40.0).toInt())
-        val onTertiary = Color(Hct.from(tertiaryHct.hue, tertiaryHct.chroma.coerceAtMost(56.0), 100.0).toInt())
+        val tertiary = Color(Hct.from(tertiaryHue, tertiaryChroma, 40.0).toInt())
+        val onTertiary = Color(Hct.from(tertiaryHue, tertiaryChroma, 100.0).toInt())
+        val tertiaryContainer = Color(Hct.from(tertiaryHue, tertiaryChroma, 90.0).toInt())
+        val onTertiaryContainer = Color(Hct.from(tertiaryHue, tertiaryChroma, 12.0).toInt())
+
+        val tintedLightBg = Color(Hct.from(hue, neutralChroma, 97.5).toInt())
+        val onSurface = Color(Hct.from(hue, (neutralChroma * 0.6).coerceAtMost(10.0), 12.0).toInt())
+        val onSurfaceVariant = Color(Hct.from(hue, (neutralVariantChroma * 0.7).coerceAtMost(14.0), 30.0).toInt())
 
         lightColorScheme(
             primary = primary,
@@ -262,21 +301,45 @@ fun buildDynamicColorScheme(palette: PrismAlbumPalette, isDark: Boolean): ColorS
             onSecondaryContainer = onSecondaryContainer,
             tertiary = tertiary,
             onTertiary = onTertiary,
-            background = Color(0xFFF9F9FC),
-            onBackground = Color(0xFF1B1B1F),
-            surface = Color(0xFFFFFFFF),
-            onSurface = Color(0xFF1B1B1F),
-            surfaceVariant = Color(0xFFE2E1EC),
-            onSurfaceVariant = Color(0xFF45464F),
-            surfaceContainer = Color(0xFFF0EFF6),
-            surfaceContainerHigh = Color(0xFFEAE9F0),
-            surfaceContainerHighest = Color(0xFFE4E3EA),
+            tertiaryContainer = tertiaryContainer,
+            onTertiaryContainer = onTertiaryContainer,
+            background = tintedLightBg,
+            onBackground = onSurface,
+            surface = tintedLightBg,
+            onSurface = onSurface,
+            surfaceVariant = Color(Hct.from(hue, neutralVariantChroma, 90.0).toInt()),
+            onSurfaceVariant = onSurfaceVariant,
+            surfaceDim = Color(Hct.from(hue, neutralChroma, 87.5).toInt()),
+            surfaceBright = Color(Hct.from(hue, neutralChroma, 98.5).toInt()),
+            surfaceContainerLowest = Color(Hct.from(hue, (neutralChroma * 0.5).coerceAtMost(6.0), 99.5).toInt()),
+            surfaceContainerLow = Color(Hct.from(hue, neutralChroma, 96.0).toInt()),
+            surfaceContainer = Color(Hct.from(hue, neutralChroma, 93.5).toInt()),
+            surfaceContainerHigh = Color(Hct.from(hue, neutralChroma, 91.0).toInt()),
+            surfaceContainerHighest = Color(Hct.from(hue, neutralChroma, 88.5).toInt()),
+            outline = Color(Hct.from(hue, (neutralVariantChroma * 0.6).coerceAtMost(12.0), 48.0).toInt()),
+            outlineVariant = Color(Hct.from(hue, (neutralVariantChroma * 0.6).coerceAtMost(12.0), 80.0).toInt()),
             error = primary,
             onError = onPrimary,
             errorContainer = primaryContainer,
             onErrorContainer = onPrimaryContainer
         )
     }
+}
+
+/**
+ * Builds a harmonious, deeply-tinted Material 3 ColorScheme from album art swatches
+ * using perceptual HCT tones.
+ */
+fun buildDynamicColorScheme(
+    palette: PrismAlbumPalette,
+    isDark: Boolean,
+    oledBlack: Boolean = false
+): ColorScheme {
+    return buildSeedColorScheme(
+        seedArgb = palette.primary.toArgb(),
+        isDark = isDark,
+        oledBlack = oledBlack
+    )
 }
 
 /**

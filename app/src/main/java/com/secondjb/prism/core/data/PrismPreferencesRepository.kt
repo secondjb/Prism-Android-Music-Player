@@ -13,6 +13,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.secondjb.prism.domain.model.Track
+import com.secondjb.prism.ui.theme.ArtworkDisplayMode
+import com.secondjb.prism.ui.theme.ColorSource
+import com.secondjb.prism.ui.theme.DefaultTrackActionsOrder
+import com.secondjb.prism.ui.theme.LyricsPresentationMode
+import com.secondjb.prism.ui.theme.NavShortcutAction
+import com.secondjb.prism.ui.theme.SeekbarStyle
+import com.secondjb.prism.ui.theme.SongsViewStyle
+import com.secondjb.prism.ui.theme.ThemeMode
 import java.io.File
 import java.util.UUID
 
@@ -99,6 +107,21 @@ data class PrismPreferences(
     // Theme & Appearance
     val isDynamicThemingEnabled: Boolean = true,
     val darkThemeMode: String = "system", // "system", "dark", "light"
+    val themeMode: String = ThemeMode.SYSTEM.key,
+    val oledBlack: Boolean = false,
+    val colorSource: String = ColorSource.CURRENT_SONG.key,
+    val customSeedColorArgb: Int = 0xFF4D8BFF.toInt(),
+    val nowPlayingSeekbarStyle: String = SeekbarStyle.WAVY.key,
+    val miniPlayerSeekbarStyle: String = SeekbarStyle.COMET.key,
+    val nowPlayingArtworkMode: String = ArtworkDisplayMode.POND_REFLECTION.key,
+    val lyricsPresentationMode: String = LyricsPresentationMode.STANDALONE_PAGE.key,
+    val showStatsNavTab: Boolean = false,
+    val homeDoubleTapAction: String = NavShortcutAction.OPEN_STATS.key,
+    val libraryDoubleTapAction: String = NavShortcutAction.OPEN_NOW_PLAYING.key,
+    val settingsDoubleTapAction: String = NavShortcutAction.NONE.key,
+    val songsViewStyle: String = SongsViewStyle.COMFORTABLE_LIST.key,
+    val trackActionsOrder: List<String> = DefaultTrackActionsOrder,
+    val trackActionsHidden: Set<String> = emptySet(),
 
     // Listening Stats & Companion Sync
     val autoSyncStats: Boolean = true,
@@ -153,6 +176,21 @@ class PrismPreferencesRepository internal constructor(
             colorOsLiveLyricsEnabled = prefs.getBoolean(KEY_COLOROS_LIVE_LYRICS_ENABLED, false),
             isDynamicThemingEnabled = prefs.getBoolean(KEY_DYNAMIC_THEME, true),
             darkThemeMode = prefs.getString(KEY_DARK_THEME_MODE, "system") ?: "system",
+            themeMode = ThemeMode.fromKey(prefs.getString(KEY_THEME_MODE, prefs.getString(KEY_DARK_THEME_MODE, ThemeMode.SYSTEM.key))).key,
+            oledBlack = prefs.getBoolean(KEY_OLED_BLACK, false),
+            colorSource = ColorSource.fromKey(prefs.getString(KEY_COLOR_SOURCE, ColorSource.CURRENT_SONG.key)).key,
+            customSeedColorArgb = prefs.getInt(KEY_CUSTOM_SEED_COLOR_ARGB, 0xFF4D8BFF.toInt()),
+            nowPlayingSeekbarStyle = SeekbarStyle.fromKey(prefs.getString(KEY_NOW_PLAYING_SEEKBAR_STYLE, SeekbarStyle.WAVY.key)).key,
+            miniPlayerSeekbarStyle = SeekbarStyle.fromKey(prefs.getString(KEY_MINI_PLAYER_SEEKBAR_STYLE, SeekbarStyle.COMET.key)).key,
+            nowPlayingArtworkMode = ArtworkDisplayMode.fromKey(prefs.getString(KEY_NOW_PLAYING_ARTWORK_MODE, ArtworkDisplayMode.POND_REFLECTION.key)).key,
+            lyricsPresentationMode = LyricsPresentationMode.fromKey(prefs.getString(KEY_LYRICS_PRESENTATION_MODE, LyricsPresentationMode.STANDALONE_PAGE.key)).key,
+            showStatsNavTab = prefs.getBoolean(KEY_SHOW_STATS_NAV_TAB, false),
+            homeDoubleTapAction = NavShortcutAction.fromKey(prefs.getString(KEY_HOME_DOUBLE_TAP_ACTION, NavShortcutAction.OPEN_STATS.key), NavShortcutAction.OPEN_STATS).key,
+            libraryDoubleTapAction = NavShortcutAction.fromKey(prefs.getString(KEY_LIBRARY_DOUBLE_TAP_ACTION, NavShortcutAction.OPEN_NOW_PLAYING.key), NavShortcutAction.OPEN_NOW_PLAYING).key,
+            settingsDoubleTapAction = NavShortcutAction.fromKey(prefs.getString(KEY_SETTINGS_DOUBLE_TAP_ACTION, NavShortcutAction.NONE.key), NavShortcutAction.NONE).key,
+            songsViewStyle = SongsViewStyle.fromKey(prefs.getString(KEY_SONGS_VIEW_STYLE, SongsViewStyle.COMFORTABLE_LIST.key)).key,
+            trackActionsOrder = loadTrackActionsOrder(),
+            trackActionsHidden = prefs.getStringSet(KEY_TRACK_ACTIONS_HIDDEN, emptySet())?.toSet() ?: emptySet(),
             autoSyncStats = prefs.getBoolean(KEY_AUTO_SYNC_STATS, true),
             preventDoubleCounting = prefs.getBoolean(KEY_PREVENT_DOUBLE_COUNTING, true),
             isStatsCollectionEnabled = prefs.getBoolean(KEY_STATS_COLLECTION_ENABLED, true),
@@ -389,8 +427,93 @@ class PrismPreferencesRepository internal constructor(
     }
 
     fun setDarkThemeMode(mode: String) {
-        prefs.edit().putString(KEY_DARK_THEME_MODE, mode).apply()
-        _preferences.value = _preferences.value.copy(darkThemeMode = mode)
+        val normalized = ThemeMode.fromKey(mode).key
+        prefs.edit()
+            .putString(KEY_DARK_THEME_MODE, normalized)
+            .putString(KEY_THEME_MODE, normalized)
+            .apply()
+        _preferences.value = _preferences.value.copy(darkThemeMode = normalized, themeMode = normalized)
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        setDarkThemeMode(mode.key)
+    }
+
+    fun setOledBlack(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_OLED_BLACK, enabled).apply()
+        _preferences.value = _preferences.value.copy(oledBlack = enabled)
+    }
+
+    fun setColorSource(source: ColorSource) {
+        prefs.edit().putString(KEY_COLOR_SOURCE, source.key).apply()
+        _preferences.value = _preferences.value.copy(colorSource = source.key)
+    }
+
+    fun setCustomSeedColorArgb(argb: Int) {
+        prefs.edit().putInt(KEY_CUSTOM_SEED_COLOR_ARGB, argb).apply()
+        _preferences.value = _preferences.value.copy(customSeedColorArgb = argb)
+    }
+
+    fun setNowPlayingSeekbarStyle(style: SeekbarStyle) {
+        prefs.edit().putString(KEY_NOW_PLAYING_SEEKBAR_STYLE, style.key).apply()
+        _preferences.value = _preferences.value.copy(nowPlayingSeekbarStyle = style.key)
+    }
+
+    fun setMiniPlayerSeekbarStyle(style: SeekbarStyle) {
+        prefs.edit().putString(KEY_MINI_PLAYER_SEEKBAR_STYLE, style.key).apply()
+        _preferences.value = _preferences.value.copy(miniPlayerSeekbarStyle = style.key)
+    }
+
+    fun setNowPlayingArtworkMode(mode: ArtworkDisplayMode) {
+        prefs.edit().putString(KEY_NOW_PLAYING_ARTWORK_MODE, mode.key).apply()
+        _preferences.value = _preferences.value.copy(nowPlayingArtworkMode = mode.key)
+    }
+
+    fun setLyricsPresentationMode(mode: LyricsPresentationMode) {
+        prefs.edit().putString(KEY_LYRICS_PRESENTATION_MODE, mode.key).apply()
+        _preferences.value = _preferences.value.copy(lyricsPresentationMode = mode.key)
+    }
+
+    fun setShowStatsNavTab(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_STATS_NAV_TAB, show).apply()
+        _preferences.value = _preferences.value.copy(showStatsNavTab = show)
+    }
+
+    fun setHomeDoubleTapAction(action: NavShortcutAction) {
+        prefs.edit().putString(KEY_HOME_DOUBLE_TAP_ACTION, action.key).apply()
+        _preferences.value = _preferences.value.copy(homeDoubleTapAction = action.key)
+    }
+
+    fun setLibraryDoubleTapAction(action: NavShortcutAction) {
+        prefs.edit().putString(KEY_LIBRARY_DOUBLE_TAP_ACTION, action.key).apply()
+        _preferences.value = _preferences.value.copy(libraryDoubleTapAction = action.key)
+    }
+
+    fun setSettingsDoubleTapAction(action: NavShortcutAction) {
+        prefs.edit().putString(KEY_SETTINGS_DOUBLE_TAP_ACTION, action.key).apply()
+        _preferences.value = _preferences.value.copy(settingsDoubleTapAction = action.key)
+    }
+
+    fun setSongsViewStyle(style: SongsViewStyle) {
+        prefs.edit().putString(KEY_SONGS_VIEW_STYLE, style.key).apply()
+        _preferences.value = _preferences.value.copy(songsViewStyle = style.key)
+    }
+
+    private fun loadTrackActionsOrder(): List<String> {
+        val raw = prefs.getString(KEY_TRACK_ACTIONS_ORDER, null) ?: return DefaultTrackActionsOrder
+        val parsed = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        return if (parsed.isEmpty()) DefaultTrackActionsOrder else parsed
+    }
+
+    fun setTrackActionsOrder(order: List<String>) {
+        val normalized = if (order.isEmpty()) DefaultTrackActionsOrder else order
+        prefs.edit().putString(KEY_TRACK_ACTIONS_ORDER, normalized.joinToString(",")).apply()
+        _preferences.value = _preferences.value.copy(trackActionsOrder = normalized)
+    }
+
+    fun setTrackActionsHidden(hidden: Set<String>) {
+        prefs.edit().putStringSet(KEY_TRACK_ACTIONS_HIDDEN, hidden).apply()
+        _preferences.value = _preferences.value.copy(trackActionsHidden = hidden)
     }
 
     fun setAutoSyncStats(enabled: Boolean) {
@@ -548,6 +671,21 @@ class PrismPreferencesRepository internal constructor(
         private const val KEY_WAVY_SEEKBAR = "key_wavy_seekbar"
         private const val KEY_DYNAMIC_THEME = "key_dynamic_theme"
         private const val KEY_DARK_THEME_MODE = "key_dark_theme_mode"
+        private const val KEY_THEME_MODE = "key_theme_mode"
+        private const val KEY_OLED_BLACK = "key_oled_black"
+        private const val KEY_COLOR_SOURCE = "key_color_source"
+        private const val KEY_CUSTOM_SEED_COLOR_ARGB = "key_custom_seed_color_argb"
+        private const val KEY_NOW_PLAYING_SEEKBAR_STYLE = "key_now_playing_seekbar_style"
+        private const val KEY_MINI_PLAYER_SEEKBAR_STYLE = "key_mini_player_seekbar_style"
+        private const val KEY_NOW_PLAYING_ARTWORK_MODE = "key_now_playing_artwork_mode"
+        private const val KEY_LYRICS_PRESENTATION_MODE = "key_lyrics_presentation_mode"
+        private const val KEY_SHOW_STATS_NAV_TAB = "key_show_stats_nav_tab"
+        private const val KEY_HOME_DOUBLE_TAP_ACTION = "key_home_double_tap_action"
+        private const val KEY_LIBRARY_DOUBLE_TAP_ACTION = "key_library_double_tap_action"
+        private const val KEY_SETTINGS_DOUBLE_TAP_ACTION = "key_settings_double_tap_action"
+        private const val KEY_SONGS_VIEW_STYLE = "key_songs_view_style"
+        private const val KEY_TRACK_ACTIONS_ORDER = "key_track_actions_order"
+        private const val KEY_TRACK_ACTIONS_HIDDEN = "key_track_actions_hidden"
         private const val KEY_PAIRED_DEVICES = "key_paired_devices"
         private const val KEY_AUTO_SYNC_STATS = "key_auto_sync_stats"
         private const val KEY_PREVENT_DOUBLE_COUNTING = "key_prevent_double_counting"
