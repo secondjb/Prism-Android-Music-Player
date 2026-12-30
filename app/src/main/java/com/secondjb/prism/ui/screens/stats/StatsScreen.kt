@@ -62,9 +62,14 @@ import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.icons.PrismIcons
 import com.secondjb.prism.ui.screens.main.MainUiState
 import com.secondjb.prism.ui.theme.PillShape
+import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+
+private val statsIntFormat: NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
+private fun formatCount(value: Int): String = statsIntFormat.format(value)
+private fun formatCount(value: Long): String = statsIntFormat.format(value)
 
 private fun formatStatsDuration(ms: Long): String {
     val totalSeconds = (ms / 1000).coerceAtLeast(0L)
@@ -165,14 +170,14 @@ fun StatsScreen(
     val totalDays = stats.totalListeningSeconds / 86400.0
     val percentOfYear = (stats.totalListeningSeconds / (365.25 * 86400.0)) * 100.0
     val (heroDurationValue, heroDurationLabel) = when (timeFormatIndex % 4) {
-        0 -> String.format(Locale.US, "%.1f", totalHours) to "Hours streamed"
-        1 -> totalMinutes.toString() to "Minutes streamed"
-        2 -> String.format(Locale.US, "%.1f", totalDays) to "Days of audio"
+        0 -> String.format(Locale.US, "%,.1f", totalHours) to "Hours streamed"
+        1 -> formatCount(totalMinutes) to "Minutes streamed"
+        2 -> String.format(Locale.US, "%,.1f", totalDays) to "Days streamed"
         else -> {
             val formatted = if (percentOfYear < 1.0) {
                 String.format(Locale.US, "%.2f%%", percentOfYear)
             } else {
-                String.format(Locale.US, "%.1f%%", percentOfYear)
+                String.format(Locale.US, "%,.1f%%", percentOfYear)
             }
             formatted to "Of a year"
         }
@@ -227,31 +232,38 @@ fun StatsScreen(
                         shape = PillShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHighest
                     ) {
-                        Row(modifier = Modifier.padding(3.dp)) {
-                            Surface(
-                                onClick = { onMetricChange(StatsMetric.TIME) },
-                                shape = PillShape,
-                                color = if (isTimeMetric) MaterialTheme.colorScheme.primary else Color.Transparent
+                        Row(
+                            modifier = Modifier.padding(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(PillShape)
+                                    .background(if (isTimeMetric) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                    .clickable { onMetricChange(StatsMetric.TIME) }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "Time",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isTimeMetric) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    color = if (isTimeMetric) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Surface(
-                                onClick = { onMetricChange(StatsMetric.PLAYS) },
-                                shape = PillShape,
-                                color = if (!isTimeMetric) MaterialTheme.colorScheme.primary else Color.Transparent
+                            Box(
+                                modifier = Modifier
+                                    .clip(PillShape)
+                                    .background(if (!isTimeMetric) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                    .clickable { onMetricChange(StatsMetric.PLAYS) }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "Plays",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (!isTimeMetric) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    color = if (!isTimeMetric) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -310,7 +322,7 @@ fun StatsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             HeroBentoTile(
-                                value = stats.uniqueAlbumsCount.toString(),
+                                value = formatCount(stats.uniqueAlbumsCount),
                                 label = "Different albums",
                                 accentColor = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f)
@@ -324,13 +336,13 @@ fun StatsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             HeroBentoTile(
-                                value = stats.uniqueDaysStreamed.toString(),
+                                value = formatCount(stats.uniqueDaysStreamed),
                                 label = "Days streamed",
                                 accentColor = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f)
                             )
                             HeroBentoTile(
-                                value = stats.totalTracksPlayed.toString(),
+                                value = formatCount(stats.totalTracksPlayed),
                                 label = "Total streams",
                                 accentColor = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f)
@@ -344,13 +356,13 @@ fun StatsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             HeroBentoTile(
-                                value = stats.avgStreamsPerDay.roundToInt().toString(),
+                                value = formatCount(stats.avgStreamsPerDay.roundToInt()),
                                 label = "Avg streams / day",
                                 accentColor = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.weight(1f)
                             )
                             HeroBentoTile(
-                                value = stats.avgMinutesPerDay.roundToInt().toString(),
+                                value = formatCount(stats.avgMinutesPerDay.roundToInt()),
                                 label = "Avg minutes / day",
                                 accentColor = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.weight(1f)
@@ -500,8 +512,8 @@ fun StatsScreen(
                                 artworkUri = art,
                                 isCircle = false,
                                 progressFraction = (value.toFloat() / maxTrackValue.toFloat()).coerceIn(0f, 1f),
-                                primaryMetric = if (isTimeMetric) formatStatsDuration(item.listenedMs) else "${item.count} plays",
-                                secondaryMetric = if (isTimeMetric) "${item.count} plays" else formatStatsDuration(item.listenedMs),
+                                primaryMetric = if (isTimeMetric) formatStatsDuration(item.listenedMs) else "${formatCount(item.count)} plays",
+                                secondaryMetric = if (isTimeMetric) "${formatCount(item.count)} plays" else formatStatsDuration(item.listenedMs),
                                 onClick = {
                                     sheetTarget = SelectedEntitySheetTarget(
                                         type = "track",
@@ -569,8 +581,8 @@ fun StatsScreen(
                                 artworkUri = art,
                                 isCircle = false,
                                 progressFraction = (value.toFloat() / maxTrackValue.toFloat()).coerceIn(0f, 1f),
-                                primaryMetric = if (isTimeMetric) formatStatsDuration(item.listenedMs) else "${item.count} plays",
-                                secondaryMetric = if (isTimeMetric) "${item.count} plays" else formatStatsDuration(item.listenedMs),
+                                primaryMetric = if (isTimeMetric) formatStatsDuration(item.listenedMs) else "${formatCount(item.count)} plays",
+                                secondaryMetric = if (isTimeMetric) "${formatCount(item.count)} plays" else formatStatsDuration(item.listenedMs),
                                 onClick = {
                                     sheetTarget = SelectedEntitySheetTarget(
                                         type = "track",
@@ -606,8 +618,8 @@ fun StatsScreen(
                                 artworkUri = art,
                                 isCircle = true,
                                 progressFraction = (value.toFloat() / maxArtistValue.toFloat()).coerceIn(0f, 1f),
-                                primaryMetric = if (isTimeMetric) formatStatsDuration(item.listenedMs) else "${item.count} plays",
-                                secondaryMetric = if (isTimeMetric) "${item.count} plays" else formatStatsDuration(item.listenedMs),
+                                primaryMetric = if (isTimeMetric) formatStatsDuration(item.listenedMs) else "${formatCount(item.count)} plays",
+                                secondaryMetric = if (isTimeMetric) "${formatCount(item.count)} plays" else formatStatsDuration(item.listenedMs),
                                 onClick = {
                                     sheetTarget = SelectedEntitySheetTarget(
                                         type = "artist",
@@ -642,8 +654,8 @@ fun StatsScreen(
                                 artworkUri = art,
                                 isCircle = false,
                                 progressFraction = (value.toFloat() / maxAlbumValue.toFloat()).coerceIn(0f, 1f),
-                                primaryMetric = if (isTimeMetric) formatStatsDuration(item.listenedMs) else "${item.count} plays",
-                                secondaryMetric = if (isTimeMetric) "${item.count} plays" else formatStatsDuration(item.listenedMs),
+                                primaryMetric = if (isTimeMetric) formatStatsDuration(item.listenedMs) else "${formatCount(item.count)} plays",
+                                secondaryMetric = if (isTimeMetric) "${formatCount(item.count)} plays" else formatStatsDuration(item.listenedMs),
                                 onClick = {
                                     sheetTarget = SelectedEntitySheetTarget(
                                         type = "album",
@@ -758,7 +770,7 @@ fun StatsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HeroBentoTile(
-                        value = plays.toString(),
+                        value = formatCount(plays),
                         label = "Total streams",
                         accentColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)

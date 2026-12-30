@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.secondjb.prism.core.stats.DailyStatPoint
 import com.secondjb.prism.ui.theme.PillShape
+import java.text.NumberFormat
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -62,35 +64,21 @@ private fun formatHourRange(hour: Int): String {
     return "${h1.toString().padStart(2, '0')}:00–${h2.toString().padStart(2, '0')}:00"
 }
 
+private val clockIntFormat: NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
+
 private fun formatClockValue(value: Float, isMinutes: Boolean): String {
     return if (isMinutes) {
         val totalMin = value.roundToInt()
         if (totalMin >= 60) {
             val h = totalMin / 60
             val m = totalMin % 60
-            if (m > 0) "${h}h ${m}m" else "${h}h"
+            if (m > 0) "${clockIntFormat.format(h)}h ${m}m" else "${clockIntFormat.format(h)}h"
         } else {
-            "${totalMin}m"
+            "${clockIntFormat.format(totalMin)}m"
         }
     } else {
-        value.roundToInt().toString()
+        clockIntFormat.format(value.roundToInt())
     }
-}
-
-private fun formatHour12(hour: Int): String {
-    val h = ((hour % 24) + 24) % 24
-    return when (h) {
-        0 -> "12 AM"
-        12 -> "12 PM"
-        in 1..11 -> "$h AM"
-        else -> "${h - 12} PM"
-    }
-}
-
-private fun formatHourRange12(hour: Int): String {
-    val h1 = ((hour % 24) + 24) % 24
-    val h2 = (h1 + 1) % 24
-    return "${formatHour12(h1)} – ${formatHour12(h2)}"
 }
 
 private fun formatShortHour(hour: Int): String = hour.toString()
@@ -147,9 +135,6 @@ fun ListeningClockCanvas(
     }
     val maxVal = remember(normalized) { normalized.maxOrNull()?.coerceAtLeast(0f) ?: 0f }
     val totalVal = remember(normalized) { normalized.sum() }
-    val peakHour = remember(normalized) {
-        if (maxVal <= 0f) null else normalized.indices.maxByOrNull { normalized[it] }
-    }
     var selectedHour by remember { mutableStateOf<Int?>(null) }
     val textMeasurer = rememberTextMeasurer()
 
@@ -172,13 +157,6 @@ fun ListeningClockCanvas(
     } else {
         val formattedTotal = formatClockValue(totalVal, isMinutes)
         if (isMinutes) formattedTotal else "$formattedTotal $unitLabel"
-    }
-    val peakStripText = if (peakHour != null && maxVal > 0f) {
-        val peakVal = formatClockValue(normalized[peakHour], isMinutes)
-        if (isMinutes) "Peak hour: ${formatHourRange12(peakHour)} · $peakVal"
-        else "Peak hour: ${formatHourRange12(peakHour)} · $peakVal $unitLabel"
-    } else {
-        "No activity recorded"
     }
 
     Surface(
@@ -399,25 +377,6 @@ fun ListeningClockCanvas(
 
                     // Center dial is intentionally left clean and empty.
                 }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Clean Peak Time info strip underneath the clock
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
-            ) {
-                Text(
-                    text = peakStripText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
             }
         }
     }
