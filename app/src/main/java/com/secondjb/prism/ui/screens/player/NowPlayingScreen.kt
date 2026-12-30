@@ -146,6 +146,7 @@ fun NowPlayingScreen(
     preferencesRepository: PrismPreferencesRepository? = null,
     positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
     isAppForeground: Boolean = true,
+    deepOpenRequest: Pair<com.secondjb.prism.ui.theme.NavShortcutAction, Int>? = null,
     modifier: Modifier = Modifier
 ) {
     var cachedTrack by remember { mutableStateOf(playbackState.currentTrack) }
@@ -194,6 +195,23 @@ fun NowPlayingScreen(
             if (!fetched.isNullOrBlank()) {
                 resolvedLyrics = fetched
             }
+        }
+    }
+
+    LaunchedEffect(deepOpenRequest) {
+        val action = deepOpenRequest?.first ?: return@LaunchedEffect
+        when (action) {
+            com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_SLEEP_TIMER -> showSleepTimer = true
+            com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_QUEUE -> showQueueSheet = true
+            com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_DEVICE_SWITCHER -> showDeviceSheet = true
+            com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_LYRICS -> {
+                if (lyricsPresentationMode == LyricsPresentationMode.IMMERSIVE_OVER_ART) {
+                    isImmersiveLyricsOpen = true
+                } else {
+                    isLyricsFullscreen = true
+                }
+            }
+            else -> Unit
         }
     }
 

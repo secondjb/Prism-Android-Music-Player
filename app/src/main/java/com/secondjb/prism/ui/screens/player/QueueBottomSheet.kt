@@ -244,28 +244,19 @@ fun QueueBottomSheet(
                 ) {
                     if (upcomingContextTracks.size > 1) {
                         Surface(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable(onClick = onReshuffleUpcoming)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = PrismIcons.Default.Shuffle,
                                     contentDescription = "Reshuffle Play Queue",
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Shuffle",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -273,28 +264,19 @@ fun QueueBottomSheet(
 
                     if (userQueue.isNotEmpty() || contextQueue.isNotEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable(onClick = onClearQueue)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = PrismIcons.Outlined.DeleteOutline,
                                     contentDescription = "Clear Queue",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Clear",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -596,9 +578,10 @@ private fun LazyItemScope.QueueTrackRow(
                                     if (isOperating) return@detectHorizontalDragGestures
                                     val finalOffset = offsetX.value
                                     if (finalOffset >= thresholdPx) {
-                                        // Swipe Right -> Add to custom queue & smoothly spring back
+                                        // Swipe Right -> Add to custom queue immediately & spring back in parallel
                                         isOperating = true
                                         onDismissStartToEnd()
+                                        onSwipeEnd()
                                         coroutineScope.launch {
                                             try {
                                                 offsetX.animateTo(
@@ -610,7 +593,6 @@ private fun LazyItemScope.QueueTrackRow(
                                                 )
                                             } finally {
                                                 isOperating = false
-                                                onSwipeEnd()
                                             }
                                         }
                                     } else if (finalOffset <= -thresholdPx) {

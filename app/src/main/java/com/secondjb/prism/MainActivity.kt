@@ -851,6 +851,18 @@ class MainActivity : ComponentActivity() {
 			} else null
 
 			var libraryNavNonce by remember { mutableStateOf(0) }
+			var deepOpenRequest by remember { mutableStateOf<Pair<com.secondjb.prism.ui.theme.NavShortcutAction, Int>?>(null) }
+			var deepOpenNonce by remember { mutableStateOf(0) }
+			val navStatePrefs = remember { getSharedPreferences("prism_nav_state", android.content.Context.MODE_PRIVATE) }
+			var lastUsedPlaylistId by remember { mutableStateOf(navStatePrefs.getString("last_used_playlist_id", null)) }
+			val libraryUiStateForRecent by libraryViewModel.uiState.collectAsState()
+			LaunchedEffect(libraryUiStateForRecent.activePlaylist?.id) {
+				val activeId = libraryUiStateForRecent.activePlaylist?.id
+				if (!activeId.isNullOrBlank()) {
+					lastUsedPlaylistId = activeId
+					navStatePrefs.edit().putString("last_used_playlist_id", activeId).apply()
+				}
+			}
 			val navigateToArtistInLibrary: (String) -> Unit = { artistName ->
 				isNowPlayingExpanded = false
 				val state = libraryViewModel.uiState.value
@@ -902,6 +914,11 @@ class MainActivity : ComponentActivity() {
 						onExpandNowPlaying = {
 							isNowPlayingExpanded = true
 						},
+						onDeepOpenShortcut = { action ->
+							isNowPlayingExpanded = true
+							deepOpenRequest = action to (++deepOpenNonce)
+						},
+						lastUsedPlaylistId = lastUsedPlaylistId,
 						onOpenQrPairing = {
 							showQrPairingDialog = true
 						},
@@ -967,6 +984,7 @@ class MainActivity : ComponentActivity() {
 							artistSplitSnapshot = artistSplitSnapshot,
 							onGoToArtist = navigateToArtistInLibrary,
 							positionMsFlow = activePositionMsFlow,
+							deepOpenRequest = deepOpenRequest,
 							onTogglePlayPause = handleTogglePlayPause,
 							onSeek = handleSeek,
 							onSkipNext = handleSkipNext,
@@ -1402,6 +1420,8 @@ fun PrismAppRoot(
 	onSkipPrevious: () -> Unit = { playbackEngine.skipPrevious() },
 	onShuffleAll: () -> Unit,
 	onExpandNowPlaying: () -> Unit,
+	onDeepOpenShortcut: (com.secondjb.prism.ui.theme.NavShortcutAction) -> Unit = {},
+	lastUsedPlaylistId: String? = null,
 	onOpenQrPairing: () -> Unit,
 	onRescanLibrary: () -> Unit = {},
 	isRemoteActive: Boolean = false,
@@ -1469,12 +1489,14 @@ fun PrismAppRoot(
 
 	val handleNavShortcut: (com.secondjb.prism.ui.theme.NavShortcutAction) -> Unit = { action ->
 		when (action) {
-			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_NOW_PLAYING,
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_NOW_PLAYING -> {
+				onExpandNowPlaying()
+			}
 			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_LYRICS,
 			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_QUEUE,
 			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_SLEEP_TIMER,
 			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_DEVICE_SWITCHER -> {
-				onExpandNowPlaying()
+				onDeepOpenShortcut(action)
 			}
 			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_STATS -> {
 				navController.navigate(Screen.Stats.route) {
@@ -1485,9 +1507,11 @@ fun PrismAppRoot(
 			}
 			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_RECENT_PLAYLIST -> {
 				libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.PLAYLISTS)
-				libraryViewModel.uiState.value.playlists.firstOrNull()?.let { recent ->
-					libraryViewModel.openPlaylist(recent)
-				}
+				val playlists = libraryViewModel.uiState.value.playlists
+				val recent = playlists.firstOrNull { it.id == lastUsedPlaylistId }
+					?: playlists.firstOrNull { !it.name.equals("Favorites", ignoreCase = true) }
+					?: playlists.firstOrNull()
+				recent?.let { libraryViewModel.openPlaylist(it) }
 				navController.navigate(Screen.Library.route) {
 					popUpTo(navController.graph.findStartDestination().id) { saveState = true }
 					launchSingleTop = true
@@ -1530,6 +1554,7 @@ fun PrismAppRoot(
 				containerColor = MaterialTheme.colorScheme.surfaceContainerLow
 			) {
 				navItems.forEach { screen ->
+					androidx.compose.runtime.key(screen.route) {
 					val isSelected = currentDestination?.route == screen.route
 					val iconScale by androidx.compose.animation.core.animateFloatAsState(
 						targetValue = if (isSelected) 1.12f else 1f,
@@ -1599,6 +1624,7 @@ fun PrismAppRoot(
 							unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
 						)
 					)
+					}
 				}
 			}
 		}
@@ -1690,6 +1716,8 @@ fun PrismAppRoot(
 						onSetArtistSort = libraryViewModel::setArtistSort,
 						onSetPlaylistSort = libraryViewModel::setPlaylistSort,
 						onDeletePlaylist = libraryViewModel::deletePlaylist,
+						onDeletePlaylists = { ids -> libraryViewModel.deletePlaylists(ids) },
+						onClearPlaylist = { id -> libraryViewModel.clearPlaylistTracks(id) },
 						onAddTrackToPlaylist = libraryViewModel::addTrackToPlaylist,
 						onRemoveTrackFromPlaylist = libraryViewModel::removeTrackFromPlaylist,
 						onToggleLikeTrack = libraryViewModel::toggleLikeTrack,

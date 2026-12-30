@@ -131,8 +131,11 @@ fun PrismTheme(
         }
     }
 
-    // Smoothly animate only the dynamic accent tokens when album art changes
-    val animatedColorScheme = animateDynamicAccentColorScheme(target = targetColorScheme)
+    // Smoothly animate dynamic accent tokens on album art changes,
+    // but snap in a single frame when Dark <-> Light mode flips to avoid blinking.
+    val animatedColorScheme = androidx.compose.runtime.key(resolvedDarkTheme) {
+        animateDynamicAccentColorScheme(target = targetColorScheme)
+    }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
