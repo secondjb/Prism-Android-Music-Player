@@ -295,7 +295,7 @@ fun QueueBottomSheet(
                 state = lazyListState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(440.dp)
+                    .weight(1f, fill = false)
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -644,28 +644,26 @@ private fun LazyItemScope.QueueTrackRow(
     val offsetX = remember { Animatable(0f) }
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
-    var isDismissed by remember { mutableStateOf(false) }
     var isOperating by remember { mutableStateOf(false) }
 
     LaunchedEffect(entry.stableId) {
         offsetX.snapTo(0f)
-        isDismissed = false
         isOperating = false
     }
 
-    AnimatedVisibility(
-        visible = !isDismissed,
+    ReorderableItem(
+        reorderableState,
+        key = entry.stableId,
         modifier = Modifier.animateItem(
             fadeInSpec = tween(180),
+            fadeOutSpec = tween(160),
             placementSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMediumLow
             )
-        ),
-        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140))
-    ) {
-        ReorderableItem(reorderableState, key = entry.stableId) { isDragging ->
-            val elevation by animateDpAsState(if (isDragging) 8.dp else 0.dp, label = "elevation")
+        )
+    ) { isDragging ->
+        val elevation by animateDpAsState(if (isDragging) 8.dp else 0.dp, label = "elevation")
             val thresholdPx = with(density) { 64.dp.toPx() }
             val maxRightPx = with(density) { 100.dp.toPx() }
 
@@ -753,12 +751,11 @@ private fun LazyItemScope.QueueTrackRow(
                                             }
                                         }
                                     } else if (finalOffset <= -thresholdPx) {
-                                        // Swipe Left -> Animate offscreen & delete item
+                                        // Swipe Left -> Animate offscreen & delete item immediately
                                         isOperating = true
                                         coroutineScope.launch {
                                             try {
                                                 offsetX.animateTo(-size.width.toFloat(), tween(160))
-                                                isDismissed = true
                                                 onDismissEndToStart()
                                             } finally {
                                                 onSwipeEnd()
@@ -886,7 +883,6 @@ private fun LazyItemScope.QueueTrackRow(
                     }
                 }
             }
-        }
     }
 }
 

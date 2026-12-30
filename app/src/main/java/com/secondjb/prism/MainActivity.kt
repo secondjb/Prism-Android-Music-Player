@@ -918,6 +918,7 @@ class MainActivity : ComponentActivity() {
 							handleShuffleAll(tracks)
 						},
 						onExpandNowPlaying = {
+							deepOpenRequest = null
 							isNowPlayingExpanded = true
 						},
 						onDeepOpenShortcut = { action ->
@@ -961,6 +962,7 @@ class MainActivity : ComponentActivity() {
 
 					// BackHandler collapses now playing before exiting app
 					BackHandler(enabled = isNowPlayingExpanded) {
+						deepOpenRequest = null
 						isNowPlayingExpanded = false
 					}
 
@@ -1014,7 +1016,10 @@ class MainActivity : ComponentActivity() {
 							onSkipPrevious = handleSkipPrevious,
 							onToggleShuffle = handleToggleShuffle,
 							onCycleRepeatMode = handleCycleRepeatMode,
-							onDismiss = { isNowPlayingExpanded = false },
+							onDismiss = {
+								deepOpenRequest = null
+								isNowPlayingExpanded = false
+							},
 							onSelectQueueIndex = { index ->
 								if (index in effectivePlaybackState.queue.indices) {
 									val targetTrack = effectivePlaybackState.queue[index]
