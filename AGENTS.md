@@ -79,7 +79,11 @@
 
 ## 🚀 Rule for Agents: Commit, Push, Install & Windows Sync
 👉 **Before ending your turn, always execute:**
-1. **Android**: Build debug APK, verify regression tests (`Run-Regression-Tests.bat`), install to connected phone (`41ab1f9a`), and push changes to `origin/master`.
+1. **Android**: Build debug APK, verify regression tests (`Run-Regression-Tests.bat`), install to connected phone (`41ab1f9a`), and push changes to `origin/master` using **Conventional Commits 1.0.0**:
+   * Format: `<type>(<scope>): <imperative lowercase summary>` (or `<type>: <summary>` when spanning 2+ unrelated areas)
+   * Allowed `<type>`: `feat`, `fix`, `perf`, `refactor`, `style`, `docs`, `test`, `build`, `ci`, `chore`
+   * `<scope>`: short kebab-case subsystem (e.g., `ui`, `library`, `player`, `theme`, `lyrics`, `stats`, `sync`, `sleep-timer`)
+   * Summary: imperative mood, lowercase start, concise (≤72 chars total), no trailing period
 2. **Windows (if touched)**: Whenever you edit anything to do with the Windows app (`prism-windows`), push to remote and pull down the updates in the standalone Desktop replica:
    ```bash
    git -C prism-windows push origin master
