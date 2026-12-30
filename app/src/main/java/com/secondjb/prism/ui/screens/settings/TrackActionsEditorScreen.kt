@@ -32,10 +32,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,14 +120,25 @@ fun TrackActionsEditorScreen(
         allIds.filterNot { it in activeIds }
     }
 
-    // Determine currently hovered drop target while dragging
-    val hoveredSlot: EditorSlotTarget? = remember(activeDrag, dragPointerInRoot, slotBounds.size) {
-        if (activeDrag == null) null
-        else slotBounds.entries.firstOrNull { (_, rect) -> rect.contains(dragPointerInRoot) }?.key
+    // Prune stale slotBounds whenever row/column counts change so empty slots hit-test cleanly
+    LaunchedEffect(editorRows) {
+        val validTargets = buildSet {
+            editorRows.forEachIndexed { rIdx, row ->
+                row.indices.forEach { cIdx ->
+                    add(EditorSlotTarget(rIdx, cIdx))
+                }
+            }
+        }
+        slotBounds.keys.retainAll(validTargets)
     }
-    val isHoveringDock: Boolean = remember(activeDrag, dragPointerInRoot, dockBounds) {
-        activeDrag != null && dockBounds?.contains(dragPointerInRoot) == true
+
+    // Determine currently hovered drop target while dragging (reads SnapshotStateMap directly so every rect update triggers recomposition)
+    val hoveredSlot: EditorSlotTarget? = if (activeDrag == null) {
+        null
+    } else {
+        slotBounds.entries.firstOrNull { (_, rect) -> rect.contains(dragPointerInRoot) }?.key
     }
+    val isHoveringDock: Boolean = activeDrag != null && dockBounds?.contains(dragPointerInRoot) == true
 
     fun persist(nextRows: List<List<String?>>) {
         editorRows = nextRows
@@ -166,6 +179,17 @@ fun TrackActionsEditorScreen(
             }
         }
     }
+
+    fun finishDrag() {
+        val src = activeDrag ?: return
+        val pt = dragPointerInRoot
+        val dropOnDock = dockBounds?.contains(pt) == true
+        val dropSlot = slotBounds.entries.firstOrNull { (_, rect) -> rect.contains(pt) }?.key
+        handleDrop(src, dropSlot, dropOnDock)
+        activeDrag = null
+    }
+
+    val currentFinishDrag by rememberUpdatedState(::finishDrag)
 
     fun setRowColumns(rowIndex: Int, targetColumns: Int) {
         val clamped = targetColumns.coerceIn(1, 4)
@@ -490,11 +514,7 @@ fun TrackActionsEditorScreen(
                                                                     dragPointerInRoot += delta
                                                                 },
                                                                 onDragEnd = {
-                                                                    val src = activeDrag
-                                                                    if (src != null) {
-                                                                        handleDrop(src, hoveredSlot, isHoveringDock)
-                                                                    }
-                                                                    activeDrag = null
+                                                                    currentFinishDrag()
                                                                 },
                                                                 onDragCancel = {
                                                                     activeDrag = null
@@ -674,11 +694,7 @@ fun TrackActionsEditorScreen(
                                                                     dragPointerInRoot += dragAmount
                                                                 },
                                                                 onDragEnd = {
-                                                                    val src = activeDrag
-                                                                    if (src != null) {
-                                                                        handleDrop(src, hoveredSlot, false)
-                                                                    }
-                                                                    activeDrag = null
+                                                                    currentFinishDrag()
                                                                 },
                                                                 onDragCancel = { activeDrag = null }
                                                             )
@@ -860,6 +876,10 @@ private fun DraggableActionTile(
         else -> Color.Transparent
     }
     val shape = RoundedCornerShape(if (compact) 16.dp else 20.dp)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
 
     Surface(
         shape = shape,
@@ -877,26 +897,26 @@ private fun DraggableActionTile(
             .clickable(onClick = onClick)
             .pointerInput(actionId) {
                 detectDragGestures(
-                    onDragStart = { startOffset -> onDragStart(startOffset) },
+                    onDragStart = { startOffset -> latestOnDragStart(startOffset) },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        onDragDelta(dragAmount)
+                        latestOnDragDelta(dragAmount)
                     },
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragCancel
+                    onDragEnd = { latestOnDragEnd() },
+                    onDragCancel = { latestOnDragCancel() }
                 )
             }
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Subtle Drag Handle in top-right
+            // 6-dot Drag Handle on the left without shifting centered icon/text
             Icon(
-                imageVector = PrismIcons.Default.DragHandle,
+                imageVector = PrismIcons.Default.DragIndicator,
                 contentDescription = "Drag to reorder",
                 tint = spec.contentColor.copy(alpha = 0.55f),
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 6.dp, end = 6.dp)
-                    .size(16.dp)
+                    .align(Alignment.CenterStart)
+                    .padding(start = if (compact) 3.dp else 6.dp)
+                    .size(if (compact) 14.dp else 16.dp)
             )
 
             Column(

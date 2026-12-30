@@ -1038,6 +1038,38 @@ object PrismIcons {
 
         val DeleteOutline: ImageVector get() = Outlined.DeleteOutline
 
+        val DragIndicator: ImageVector by lazy {
+            prismIcon("Filled.DragIndicator") {
+                val r = 1.7f
+                val xs = floatArrayOf(9f, 15f)
+                val ys = floatArrayOf(6f, 12f, 18f)
+                for (x in xs) {
+                    for (y in ys) {
+                        moveTo(x - r, y)
+                        arcTo(
+                            horizontalEllipseRadius = r,
+                            verticalEllipseRadius = r,
+                            theta = 0f,
+                            isMoreThanHalf = true,
+                            isPositiveArc = true,
+                            x1 = x + r,
+                            y1 = y
+                        )
+                        arcTo(
+                            horizontalEllipseRadius = r,
+                            verticalEllipseRadius = r,
+                            theta = 0f,
+                            isMoreThanHalf = true,
+                            isPositiveArc = true,
+                            x1 = x - r,
+                            y1 = y
+                        )
+                        close()
+                    }
+                }
+            }
+        }
+
         val Devices: ImageVector by lazy {
             prismIcon("Filled.Devices") {
                 moveTo(4f, 6f)

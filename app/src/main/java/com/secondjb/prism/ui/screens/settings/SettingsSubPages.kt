@@ -1,12 +1,17 @@
 package com.secondjb.prism.ui.screens.settings
 
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
-
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.secondjb.prism.ui.screens.library.LibraryFilterChip
+import com.secondjb.prism.ui.screens.library.LibraryTopTabBar
+import com.secondjb.prism.ui.screens.library.libraryTabKeyToChip
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -716,188 +721,144 @@ private fun LibraryTabsCustomizationCard(
     }
 
     SettingsGroupCard(shape = RoundedCornerShape(24.dp)) {
-        // Live Preview of the Library icon tab bar
+        // Live Preview — uses the EXACT SAME LibraryTopTabBar composable as LibraryScreen
         Text(
             text = "Preview",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 8.dp)
         )
+        val previewChips = remember(visibleTabs) {
+            visibleTabs.mapNotNull { libraryTabKeyToChip(it) }.ifEmpty { listOf(LibraryFilterChip.ALL_SONGS) }
+        }
+        var previewSelected by remember(previewChips) { mutableStateOf(previewChips.first()) }
+        if (previewSelected !in previewChips) {
+            previewSelected = previewChips.first()
+        }
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                visibleTabs.forEachIndexed { idx, key ->
-                    val isSelected = idx == 0
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(
-                                imageVector = tabIcon(key),
-                                contentDescription = tabLabel(key),
-                                tint = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = tabLabel(key),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
+            LibraryTopTabBar(
+                tabs = previewChips,
+                selectedTab = previewSelected,
+                onSelectTab = { previewSelected = it }
+            )
         }
 
         Spacer(Modifier.height(12.dp))
 
-        // Reorderable list with drag handles and visibility Switches
-        var draggingKey by remember { mutableStateOf<String?>(null) }
-        var dragAccumY by remember { mutableStateOf(0f) }
-        val rowStepPx = with(androidx.compose.ui.platform.LocalDensity.current) { 54.dp.toPx() }
-        Column(
+        // Industry-standard drag-and-drop reorderable list (sh.calvin.reorderable)
+        val haptic = LocalHapticFeedback.current
+        val reorderLazyState = rememberLazyListState()
+        val reorderableState = rememberReorderableLazyListState(reorderLazyState) { from, to ->
+            val fromKey = from.key as? String ?: return@rememberReorderableLazyListState
+            val toKey = to.key as? String ?: return@rememberReorderableLazyListState
+            val fromIdx = localOrder.indexOf(fromKey)
+            val toIdx = localOrder.indexOf(toKey)
+            if (fromIdx != -1 && toIdx != -1 && fromIdx != toIdx) {
+                val updated = localOrder.toMutableList().apply {
+                    add(toIdx, removeAt(fromIdx))
+                }
+                localOrder = updated
+                onOrderChange(updated)
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+
+        LazyColumn(
+            state = reorderLazyState,
+            userScrollEnabled = false,
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .height((localOrder.size * 58).dp)
         ) {
-            localOrder.forEachIndexed { index, key ->
-                val isDragging = draggingKey == key
-                val isVisible = key !in hiddenTabs
-                val canHide = !isVisible || visibleTabs.size > 1
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isDragging) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainer
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
+            items(localOrder, key = { it }) { key ->
+                ReorderableItem(reorderableState, key = key) { isDragging ->
+                    val isVisible = key !in hiddenTabs
+                    val canHide = !isVisible || visibleTabs.size > 1
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isDragging) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
+                        shadowElevation = if (isDragging) 6.dp else 0.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .height(52.dp)
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(36.dp)
-                                .pointerInput(key) {
-                                    detectVerticalDragGestures(
-                                        onDragStart = {
-                                            draggingKey = key
-                                            dragAccumY = 0f
-                                        },
-                                        onDragEnd = {
-                                            draggingKey = null
-                                            dragAccumY = 0f
-                                        },
-                                        onDragCancel = {
-                                            draggingKey = null
-                                            dragAccumY = 0f
-                                        },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragAccumY += dragAmount
-                                            val curIdx = localOrder.indexOf(key)
-                                            if (curIdx != -1) {
-                                                if (dragAccumY > rowStepPx && curIdx < localOrder.lastIndex) {
-                                                    val updated = localOrder.toMutableList().apply {
-                                                        add(curIdx + 1, removeAt(curIdx))
-                                                    }
-                                                    localOrder = updated
-                                                    onOrderChange(updated)
-                                                    dragAccumY -= rowStepPx
-                                                } else if (dragAccumY < -rowStepPx && curIdx > 0) {
-                                                    val updated = localOrder.toMutableList().apply {
-                                                        add(curIdx - 1, removeAt(curIdx))
-                                                    }
-                                                    localOrder = updated
-                                                    onOrderChange(updated)
-                                                    dragAccumY += rowStepPx
-                                                }
-                                            }
-                                        }
-                                    )
-                                },
-                            contentAlignment = Alignment.Center
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .draggableHandle(
+                                        onDragStarted = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = PrismIcons.Default.DragIndicator,
+                                    contentDescription = "Drag to reorder ${tabLabel(key)}",
+                                    tint = if (isDragging) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
                             Icon(
-                                imageVector = PrismIcons.Default.DragHandle,
-                                contentDescription = "Drag to reorder ${tabLabel(key)}",
-                                tint = if (isDragging) {
+                                imageVector = tabIcon(key),
+                                contentDescription = null,
+                                tint = if (isVisible) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                 },
                                 modifier = Modifier.size(20.dp)
                             )
+
+                            Text(
+                                text = tabLabel(key),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isVisible) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            Switch(
+                                checked = isVisible,
+                                enabled = canHide,
+                                onCheckedChange = { checked ->
+                                    val updatedHidden = hiddenTabs.toMutableSet()
+                                    if (checked) {
+                                        updatedHidden.remove(key)
+                                    } else if (visibleTabs.size > 1) {
+                                        updatedHidden.add(key)
+                                    }
+                                    onHiddenChange(updatedHidden)
+                                }
+                            )
                         }
-
-                    Icon(
-                        imageVector = tabIcon(key),
-                        contentDescription = null,
-                        tint = if (isVisible) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        },
-                        modifier = Modifier.size(20.dp)
-                    )
-
-                    Text(
-                        text = tabLabel(key),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = if (isVisible) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    Switch(
-                        checked = isVisible,
-                        enabled = canHide,
-                        onCheckedChange = { checked ->
-                            val updatedHidden = hiddenTabs.toMutableSet()
-                            if (checked) {
-                                updatedHidden.remove(key)
-                            } else if (visibleTabs.size > 1) {
-                                updatedHidden.add(key)
-                            }
-                            onHiddenChange(updatedHidden)
-                        }
-                    )
+                    }
                 }
-            }
             }
         }
     }

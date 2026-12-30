@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,10 +72,19 @@ fun SettingsScreen(
     onSyncStatsNow: () -> Unit = {},
     onClearStatsHistory: () -> Unit = {},
     onToggleStatsOnlySync: (Boolean) -> Unit = { preferencesRepository.setStatsOnlySync(it) },
+    resetToHubNonce: Int = 0,
+    onSubPageStateChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val prefs by preferencesRepository.preferences.collectAsState()
     var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+
+    LaunchedEffect(resetToHubNonce) {
+        if (resetToHubNonce > 0) activeCategory = null
+    }
+    LaunchedEffect(activeCategory) {
+        onSubPageStateChange?.invoke(activeCategory != null)
+    }
 
     BackHandler(enabled = activeCategory != null) {
         activeCategory = if (activeCategory == SettingsCategory.TRACK_ACTIONS_EDITOR) {
