@@ -1612,21 +1612,16 @@ fun PrismAppRoot(
 									Screen.Stats -> com.secondjb.prism.ui.theme.NavShortcutAction.NONE
 								}
 								handleNavShortcut(shortcut)
-							} else if (screen == Screen.Main) {
-								val popped = navController.popBackStack(Screen.Main.route, inclusive = false)
-								if (!popped) {
-									navController.navigate(Screen.Main.route) {
-										popUpTo(navController.graph.findStartDestination().id) { inclusive = false }
-										launchSingleTop = true
-									}
-								}
 							} else {
-								navController.navigate(screen.route) {
-									popUpTo(navController.graph.findStartDestination().id) {
-										saveState = true
+								val popped = navController.popBackStack(screen.route, inclusive = false)
+								if (!popped) {
+									navController.navigate(screen.route) {
+										popUpTo(navController.graph.findStartDestination().id) {
+											saveState = false
+										}
+										launchSingleTop = true
+										restoreState = false
 									}
-									launchSingleTop = true
-									restoreState = true
 								}
 							}
 						},
