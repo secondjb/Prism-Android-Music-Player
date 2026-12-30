@@ -50,7 +50,9 @@ enum class SongSortOption(val label: String) {
     YEAR_DESC("Year (Newest)"),
     YEAR_ASC("Year (Oldest)"),
     MOST_PLAYED_PLAYS("Most Played (Streams)"),
+    MOST_PLAYED_PLAYS_ASC("Least Played (Streams)"),
     MOST_PLAYED_TIME("Most Played (Time)"),
+    MOST_PLAYED_TIME_ASC("Least Played (Time)"),
     DEVICE_FAMILY_ORDER_DESC("Device Family Order (Desc)"),
     DEVICE_FAMILY_ORDER_ASC("Device Family Order (Asc)"),
     DEVICE_FAMILY_ORDER("Device Family Order")
@@ -66,7 +68,9 @@ enum class AlbumSortOption(val label: String) {
     TRACK_COUNT_DESC("Tracks (Most)"),
     TRACK_COUNT_ASC("Tracks (Least)"),
     MOST_PLAYED_PLAYS("Most Played (Streams)"),
-    MOST_PLAYED_TIME("Most Played (Time)")
+    MOST_PLAYED_PLAYS_ASC("Least Played (Streams)"),
+    MOST_PLAYED_TIME("Most Played (Time)"),
+    MOST_PLAYED_TIME_ASC("Least Played (Time)")
 }
 
 enum class ArtistSortOption(val label: String) {
@@ -77,7 +81,9 @@ enum class ArtistSortOption(val label: String) {
     ALBUM_COUNT_DESC("Albums (Most)"),
     ALBUM_COUNT_ASC("Albums (Least)"),
     MOST_PLAYED_PLAYS("Most Played (Streams)"),
-    MOST_PLAYED_TIME("Most Played (Time)")
+    MOST_PLAYED_PLAYS_ASC("Least Played (Streams)"),
+    MOST_PLAYED_TIME("Most Played (Time)"),
+    MOST_PLAYED_TIME_ASC("Least Played (Time)")
 }
 
 enum class PlaylistSortOption(val label: String) {
@@ -95,7 +101,9 @@ fun isTrackScrollBubbleEnabled(sortOption: SongSortOption): Boolean {
         SongSortOption.DATE_ADDED_DESC,
         SongSortOption.DATE_ADDED_ASC,
         SongSortOption.MOST_PLAYED_PLAYS,
+        SongSortOption.MOST_PLAYED_PLAYS_ASC,
         SongSortOption.MOST_PLAYED_TIME,
+        SongSortOption.MOST_PLAYED_TIME_ASC,
         SongSortOption.DEVICE_FAMILY_ORDER_DESC,
         SongSortOption.DEVICE_FAMILY_ORDER_ASC,
         SongSortOption.DEVICE_FAMILY_ORDER -> false
@@ -123,7 +131,9 @@ fun getTrackScrollBubbleLabel(track: Track?, sortOption: SongSortOption): String
         SongSortOption.DATE_ADDED_DESC,
         SongSortOption.DATE_ADDED_ASC,
         SongSortOption.MOST_PLAYED_PLAYS,
+        SongSortOption.MOST_PLAYED_PLAYS_ASC,
         SongSortOption.MOST_PLAYED_TIME,
+        SongSortOption.MOST_PLAYED_TIME_ASC,
         SongSortOption.DEVICE_FAMILY_ORDER_DESC,
         SongSortOption.DEVICE_FAMILY_ORDER_ASC,
         SongSortOption.DEVICE_FAMILY_ORDER -> null
@@ -134,7 +144,9 @@ fun isAlbumScrollBubbleEnabled(sortOption: AlbumSortOption): Boolean {
     return sortOption != AlbumSortOption.TRACK_COUNT_DESC &&
         sortOption != AlbumSortOption.TRACK_COUNT_ASC &&
         sortOption != AlbumSortOption.MOST_PLAYED_PLAYS &&
-        sortOption != AlbumSortOption.MOST_PLAYED_TIME
+        sortOption != AlbumSortOption.MOST_PLAYED_PLAYS_ASC &&
+        sortOption != AlbumSortOption.MOST_PLAYED_TIME &&
+        sortOption != AlbumSortOption.MOST_PLAYED_TIME_ASC
 }
 
 fun getAlbumScrollBubbleLabel(album: Album?, sortOption: AlbumSortOption): String? {
@@ -149,7 +161,9 @@ fun getAlbumScrollBubbleLabel(album: Album?, sortOption: AlbumSortOption): Strin
         AlbumSortOption.TRACK_COUNT_DESC,
         AlbumSortOption.TRACK_COUNT_ASC,
         AlbumSortOption.MOST_PLAYED_PLAYS,
-        AlbumSortOption.MOST_PLAYED_TIME -> null
+        AlbumSortOption.MOST_PLAYED_PLAYS_ASC,
+        AlbumSortOption.MOST_PLAYED_TIME,
+        AlbumSortOption.MOST_PLAYED_TIME_ASC -> null
     }
 }
 
@@ -287,7 +301,13 @@ data class LibraryUiState(
             SongSortOption.MOST_PLAYED_PLAYS -> compareByDescending<Track> {
                 songPlaysMap["${it.title.lowercase()}::${it.artist.lowercase()}"] ?: 0
             }.thenBy { it.title.lowercase() }
+            SongSortOption.MOST_PLAYED_PLAYS_ASC -> compareBy<Track> {
+                songPlaysMap["${it.title.lowercase()}::${it.artist.lowercase()}"] ?: 0
+            }.thenBy { it.title.lowercase() }
             SongSortOption.MOST_PLAYED_TIME -> compareByDescending<Track> {
+                songTimeMap["${it.title.lowercase()}::${it.artist.lowercase()}"] ?: 0L
+            }.thenBy { it.title.lowercase() }
+            SongSortOption.MOST_PLAYED_TIME_ASC -> compareBy<Track> {
                 songTimeMap["${it.title.lowercase()}::${it.artist.lowercase()}"] ?: 0L
             }.thenBy { it.title.lowercase() }
             SongSortOption.DEVICE_FAMILY_ORDER_DESC,
@@ -390,7 +410,15 @@ data class LibraryUiState(
                 albumPlaysMap["${it.title.lowercase()}::${it.artist.lowercase()}"]
                     ?: albumPlaysMap[it.title.lowercase()] ?: 0
             }.thenBy { it.title.lowercase() }
+            AlbumSortOption.MOST_PLAYED_PLAYS_ASC -> compareBy<Album> {
+                albumPlaysMap["${it.title.lowercase()}::${it.artist.lowercase()}"]
+                    ?: albumPlaysMap[it.title.lowercase()] ?: 0
+            }.thenBy { it.title.lowercase() }
             AlbumSortOption.MOST_PLAYED_TIME -> compareByDescending<Album> {
+                albumTimeMap["${it.title.lowercase()}::${it.artist.lowercase()}"]
+                    ?: albumTimeMap[it.title.lowercase()] ?: 0L
+            }.thenBy { it.title.lowercase() }
+            AlbumSortOption.MOST_PLAYED_TIME_ASC -> compareBy<Album> {
                 albumTimeMap["${it.title.lowercase()}::${it.artist.lowercase()}"]
                     ?: albumTimeMap[it.title.lowercase()] ?: 0L
             }.thenBy { it.title.lowercase() }
@@ -416,7 +444,13 @@ data class LibraryUiState(
             ArtistSortOption.MOST_PLAYED_PLAYS -> compareByDescending<Artist> {
                 artistPlaysMap[it.name.lowercase()] ?: 0
             }.thenBy { it.name.lowercase() }
+            ArtistSortOption.MOST_PLAYED_PLAYS_ASC -> compareBy<Artist> {
+                artistPlaysMap[it.name.lowercase()] ?: 0
+            }.thenBy { it.name.lowercase() }
             ArtistSortOption.MOST_PLAYED_TIME -> compareByDescending<Artist> {
+                artistTimeMap[it.name.lowercase()] ?: 0L
+            }.thenBy { it.name.lowercase() }
+            ArtistSortOption.MOST_PLAYED_TIME_ASC -> compareBy<Artist> {
                 artistTimeMap[it.name.lowercase()] ?: 0L
             }.thenBy { it.name.lowercase() }
         }
