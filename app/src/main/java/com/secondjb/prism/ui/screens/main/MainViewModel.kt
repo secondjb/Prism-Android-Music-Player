@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.secondjb.prism.core.data.MediaStoreAudioRepository
 import com.secondjb.prism.core.stats.AggregatedStats
+import com.secondjb.prism.core.stats.EntityListeningStats
 import com.secondjb.prism.core.stats.ListeningStatsRepository
 import com.secondjb.prism.core.stats.StatsFilterRange
 import com.secondjb.prism.core.stats.StatsMetric
@@ -19,6 +20,7 @@ data class MainUiState(
     val stats: ListeningStats = ListeningStats(),
     val aggregatedStats: AggregatedStats = AggregatedStats(),
     val selectedRange: StatsFilterRange = StatsFilterRange.ALL_TIME,
+    val periodOffset: Int = 0,
     val leaderboardMetric: StatsMetric = StatsMetric.TIME,
     val recentTracks: List<Track> = emptyList(),
     val quickRecommendations: List<Track> = emptyList(),
@@ -49,9 +51,30 @@ class MainViewModel(
     }
 
     fun setStatsRange(range: StatsFilterRange) {
-        _uiState.update { it.copy(selectedRange = range) }
+        _uiState.update { it.copy(selectedRange = range, periodOffset = 0) }
         viewModelScope.launch {
             refreshStatsOnly()
+        }
+    }
+
+    fun stepStatsPeriod(delta: Int) {
+        val current = _uiState.value
+        if (current.selectedRange == StatsFilterRange.ALL_TIME) return
+        val nextOffset = (current.periodOffset + delta).coerceAtMost(0)
+        if (nextOffset == current.periodOffset) return
+        _uiState.update { it.copy(periodOffset = nextOffset) }
+        viewModelScope.launch {
+            refreshStatsOnly()
+        }
+    }
+
+    suspend fun loadEntityStats(type: String, title: String, subtitle: String?): EntityListeningStats? {
+        val repo = statsRepository ?: return null
+        return when (type.lowercase()) {
+            "track" -> repo.getTrackStats(title, subtitle.orEmpty())
+            "artist" -> repo.getArtistStats(title)
+            "album" -> repo.getAlbumStats(title)
+            else -> null
         }
     }
 
@@ -65,7 +88,13 @@ class MainViewModel(
     private suspend fun refreshStatsOnly() {
         val range = _uiState.value.selectedRange
         val metric = _uiState.value.leaderboardMetric
-        val aggregated = statsRepository?.getAggregatedStats(range, metric, cachedTracks) ?: AggregatedStats()
+        val offset = _uiState.value.periodOffset
+        val aggregated = statsRepository?.getAggregatedStats(
+            range = range,
+            metric = metric,
+            libraryTracks = cachedTracks,
+            periodOffset = offset
+        ) ?: AggregatedStats()
         _uiState.update {
             it.copy(
                 aggregatedStats = aggregated,
@@ -88,7 +117,8 @@ class MainViewModel(
             val aggregated = statsRepository?.getAggregatedStats(
                 range = _uiState.value.selectedRange,
                 metric = _uiState.value.leaderboardMetric,
-                libraryTracks = tracks
+                libraryTracks = tracks,
+                periodOffset = _uiState.value.periodOffset
             ) ?: AggregatedStats()
 
             // Recommended tracks: prioritize top played songs if available, else shuffle

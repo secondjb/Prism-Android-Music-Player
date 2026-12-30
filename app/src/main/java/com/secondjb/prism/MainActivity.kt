@@ -1639,6 +1639,7 @@ fun PrismAppRoot(
 						onBackClick = { navController.popBackStack() },
 						onTrackClick = onPlayTrack,
 						onSelectStatsRange = { mainViewModel.setStatsRange(it) },
+						onStepStatsPeriod = { mainViewModel.stepStatsPeriod(it) },
 						onMetricChange = { mainViewModel.setLeaderboardMetric(it) },
 						onGoToArtist = { artistName ->
 							navController.popBackStack()

@@ -81,7 +81,8 @@ fun DeviceSwitcherSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
@@ -148,8 +149,8 @@ fun DeviceSwitcherSheet(
                 val remoteDeviceDisplayName = formatDeviceDisplayName(rawDisplayName, 0)
 
                 Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = if (desktopActive) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (desktopActive) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
@@ -257,8 +258,8 @@ fun DeviceSwitcherSheet(
             // 2. This Phone Device Row (with Bluetooth detection)
             val isLocalStarred = starredDeviceId == "local" || starredDeviceId == "phone"
             Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = if (isLocalOutputEnabled) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(20.dp),
+                color = if (isLocalOutputEnabled) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onToggleLocalOutput(!isLocalOutputEnabled) }
