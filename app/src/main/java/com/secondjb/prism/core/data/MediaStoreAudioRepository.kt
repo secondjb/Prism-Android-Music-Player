@@ -371,14 +371,30 @@ class MediaStoreAudioRepository(
             tracks: List<Track>,
             splitSnapshot: ArtistSplitSnapshot? = null
         ): List<Album> {
-            return tracks.groupBy { it.album.lowercase() to resolveAlbumArtistName(it, splitSnapshot).lowercase() }
+            return tracks.groupBy {
+                it.album.trim().ifBlank { "Unknown Album" }.lowercase()
+            }
                 .values
                 .map { albumTracks ->
-                    val firstTrack = albumTracks.first()
-                    val displayArtist = resolveAlbumArtistName(firstTrack, splitSnapshot)
+                    val displayTitle = albumTracks.firstNotNullOfOrNull {
+                        it.album.trim().takeIf { a -> a.isNotEmpty() }
+                    } ?: "Unknown Album"
+                    val distinctAlbumArtists = albumTracks.mapNotNull {
+                        it.albumArtist?.trim()?.takeIf { aa ->
+                            aa.isNotEmpty() && !aa.equals("<unknown>", ignoreCase = true)
+                        }
+                    }.distinctBy { it.lowercase() }
+                    val distinctTrackArtists = albumTracks.map {
+                        it.artist.trim().ifBlank { "Unknown Artist" }
+                    }.distinctBy { it.lowercase() }
+                    val displayArtist = when {
+                        distinctAlbumArtists.size == 1 -> distinctAlbumArtists.first()
+                        distinctTrackArtists.size == 1 -> distinctTrackArtists.first()
+                        else -> "Various Artists"
+                    }
                     Album(
-                        id = "${firstTrack.album}|$displayArtist".hashCode().toString(),
-                        title = firstTrack.album,
+                        id = displayTitle.lowercase().hashCode().toString(),
+                        title = displayTitle,
                         artist = displayArtist,
                         artworkUri = albumTracks.firstNotNullOfOrNull { it.artworkUri?.takeIf { u -> u.isNotBlank() } },
                         trackCount = albumTracks.size,

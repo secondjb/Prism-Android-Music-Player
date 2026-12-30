@@ -241,6 +241,19 @@ class PlaylistRepository(
         }
     }
 
+    suspend fun reorderPlaylistTracks(playlistId: String, newTrackIds: List<String>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val updated = _playlists.value.map { pl ->
+                if (pl.id == playlistId) {
+                    pl.copy(trackIds = newTrackIds)
+                } else pl
+            }
+            _playlists.value = updated
+            persistToDisk(updated)
+        }
+    }
+
     suspend fun toggleLikeTrack(trackId: String): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureLoadedFromDiskLocked()

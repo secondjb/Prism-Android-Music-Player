@@ -14,7 +14,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -203,6 +206,8 @@ fun LibraryScreen(
     onAddTracksToPlaylist: (String, List<String>) -> Unit = { playlistId, trackIds ->
         trackIds.forEach { onAddTrackToPlaylist(playlistId, it) }
     },
+    onPlayNow: ((Track) -> Unit)? = null,
+    onReorderPlaylistTracks: ((String, List<String>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -211,6 +216,10 @@ fun LibraryScreen(
     var pendingOpenPlaylistName by remember { mutableStateOf<String?>(null) }
     var pendingOpenPlaylistCoverUri by remember { mutableStateOf<Uri?>(null) }
     var trackForPlaylistDialog by remember { mutableStateOf<Track?>(null) }
+    var savedTrackForPlaylistDialog by remember { mutableStateOf<Track?>(null) }
+    var savedBatchAddToPlaylist by remember { mutableStateOf(false) }
+    var reopenAddToPlaylistAfterCreate by remember { mutableStateOf(false) }
+    var createdPlaylistIdToPreselect by remember { mutableStateOf<String?>(null) }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
     var actionTrackIsInPlaylist by remember { mutableStateOf(false) }
     var selectedTrackIds by remember { mutableStateOf(emptySet<String>()) }
@@ -256,7 +265,19 @@ fun LibraryScreen(
                     onUpdatePlaylistCover(created.id, localPath)
                 }
             }
-            onOpenPlaylist(created)
+            if (reopenAddToPlaylistAfterCreate) {
+                reopenAddToPlaylistAfterCreate = false
+                createdPlaylistIdToPreselect = created.id
+                if (savedBatchAddToPlaylist) {
+                    savedBatchAddToPlaylist = false
+                    showBatchAddToPlaylistDialog = true
+                } else {
+                    trackForPlaylistDialog = savedTrackForPlaylistDialog
+                    savedTrackForPlaylistDialog = null
+                }
+            } else {
+                onOpenPlaylist(created)
+            }
         }
     }
 
@@ -833,6 +854,9 @@ fun LibraryScreen(
                     onRemoveTrack = { trackId ->
                         onRemoveTrackFromPlaylist(uiState.activePlaylist.id, trackId)
                     },
+                    onReorderTracks = { newIds ->
+                        onReorderPlaylistTracks?.invoke(uiState.activePlaylist.id, newIds)
+                    },
                     onDeletePlaylist = {
                         onDeletePlaylist(uiState.activePlaylist.id)
                     },
@@ -1098,10 +1122,26 @@ fun LibraryScreen(
             onDismissRequest = {
                 showCreatePlaylistDialog = false
                 pendingPlaylistCoverUri = null
+                if (reopenAddToPlaylistAfterCreate) {
+                    reopenAddToPlaylistAfterCreate = false
+                    if (savedBatchAddToPlaylist) {
+                        savedBatchAddToPlaylist = false
+                        showBatchAddToPlaylistDialog = true
+                    } else {
+                        trackForPlaylistDialog = savedTrackForPlaylistDialog
+                        savedTrackForPlaylistDialog = null
+                    }
+                }
             },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Create New Playlist") },
+            title = {
+                Text(
+                    text = "Create New Playlist",
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
             text = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1171,6 +1211,16 @@ fun LibraryScreen(
                     onClick = {
                         showCreatePlaylistDialog = false
                         pendingPlaylistCoverUri = null
+                        if (reopenAddToPlaylistAfterCreate) {
+                            reopenAddToPlaylistAfterCreate = false
+                            if (savedBatchAddToPlaylist) {
+                                savedBatchAddToPlaylist = false
+                                showBatchAddToPlaylistDialog = true
+                            } else {
+                                trackForPlaylistDialog = savedTrackForPlaylistDialog
+                                savedTrackForPlaylistDialog = null
+                            }
+                        }
                     }
                 ) {
                     Text("Cancel")
@@ -1181,21 +1231,29 @@ fun LibraryScreen(
 
     // Add Track to Playlist Bottom Sheet
     trackForPlaylistDialog?.let { track ->
-        val preselected = remember(uiState.playlists, track.id) {
-            uiState.playlists.filter { track.id in it.trackIds }.map { it.id }.toSet()
+        val preselected = remember(uiState.playlists, track.id, createdPlaylistIdToPreselect) {
+            val base = uiState.playlists.filter { track.id in it.trackIds }.map { it.id }.toSet()
+            createdPlaylistIdToPreselect?.let { base + it } ?: base
         }
         AddToPlaylistBottomSheet(
             title = "Add to playlist",
             playlists = uiState.playlists,
             allTracks = uiState.tracks,
             preselectedPlaylistIds = preselected,
-            onDismiss = { trackForPlaylistDialog = null },
+            onDismiss = {
+                trackForPlaylistDialog = null
+                createdPlaylistIdToPreselect = null
+            },
             onConfirmPlaylists = { selected ->
                 selected.forEach { pl ->
                     handleAddTrackToPlaylistWithUndo(pl.id, track.id)
                 }
+                createdPlaylistIdToPreselect = null
             },
             onCreateNewPlaylistClick = {
+                savedTrackForPlaylistDialog = track
+                savedBatchAddToPlaylist = false
+                reopenAddToPlaylistAfterCreate = true
                 trackForPlaylistDialog = null
                 showCreatePlaylistDialog = true
             }
@@ -1212,7 +1270,8 @@ fun LibraryScreen(
             resolvedArtists = uiState.resolvedArtistsFor(currTrack),
             hasManualSplitOverride = hasManualOverride,
             onDismiss = { actionTrack = null },
-            onPlayNow = { onTrackClick(currTrack, uiState.filteredTracks) },
+            onPlayNow = { onPlayNow?.invoke(currTrack) ?: onTrackClick(currTrack, uiState.filteredTracks) },
+            actionRows = prefs.trackActionRows,
             onPlayNext = { onPlayNext(currTrack) },
             onAddToQueue = { onAddToQueue(currTrack) },
             onAddToPlaylist = { trackForPlaylistDialog = currTrack },
@@ -1232,24 +1291,36 @@ fun LibraryScreen(
     if (showBatchAddToPlaylistDialog) {
         val selectedTracks = uiState.filteredTracks.filter { selectedTrackIds.contains(it.id) }
         val selectedIds = selectedTracks.map { it.id }
+        val preselectedBatch = remember(createdPlaylistIdToPreselect) {
+            createdPlaylistIdToPreselect?.let { setOf(it) } ?: emptySet()
+        }
         AddToPlaylistBottomSheet(
-            title = "Add ${selectedTracks.size} songs to playlist",
+            title = "Add ${selectedTracks.size} ${if (selectedTracks.size == 1) "song" else "songs"} to playlist",
             playlists = uiState.playlists,
             allTracks = uiState.tracks,
-            onDismiss = { showBatchAddToPlaylistDialog = false },
+            preselectedPlaylistIds = preselectedBatch,
+            onDismiss = {
+                showBatchAddToPlaylistDialog = false
+                createdPlaylistIdToPreselect = null
+            },
             onConfirmPlaylists = { selected ->
                 selected.forEach { pl ->
                     onAddTracksToPlaylist(pl.id, selectedIds)
                 }
                 if (selected.isNotEmpty()) {
                     val label = if (selected.size == 1) selected.first().name else "${selected.size} playlists"
+                    val trackWord = if (selectedTracks.size == 1) "track" else "tracks"
                     coroutineScope.launch {
-                        snackbarHostState.showSnackbar("Added ${selectedTracks.size} tracks to $label", duration = SnackbarDuration.Short)
+                        snackbarHostState.showSnackbar("Added ${selectedTracks.size} $trackWord to $label", duration = SnackbarDuration.Short)
                     }
                 }
+                createdPlaylistIdToPreselect = null
                 selectedTrackIds = emptySet()
             },
             onCreateNewPlaylistClick = {
+                savedBatchAddToPlaylist = true
+                savedTrackForPlaylistDialog = null
+                reopenAddToPlaylistAfterCreate = true
                 showBatchAddToPlaylistDialog = false
                 showCreatePlaylistDialog = true
             }
@@ -1426,6 +1497,13 @@ private suspend fun copyPlaylistImageToAppStorage(context: Context, uri: Uri, pl
         }
     }
 
+private enum class PlaylistTrackSortOption(val label: String) {
+    OLDEST_ADDED("Oldest Added"),
+    NEWEST_ADDED("Newest Added"),
+    TITLE_ASC("Title (A–Z)"),
+    CUSTOM_ORDER("Custom Order")
+}
+
 @Composable
 private fun PlaylistDetailScreen(
     playlist: Playlist,
@@ -1437,6 +1515,7 @@ private fun PlaylistDetailScreen(
     onShuffleAll: (List<Track>) -> Unit,
     onAddTrackToPlaylist: (String) -> Unit = {},
     onRemoveTrack: (String) -> Unit,
+    onReorderTracks: (List<String>) -> Unit = {},
     onDeletePlaylist: () -> Unit,
     onClearPlaylist: () -> Unit = {},
     onUpdateCover: (String?) -> Unit = {},
@@ -1451,9 +1530,27 @@ private fun PlaylistDetailScreen(
     var showAddSongsPanel by remember { mutableStateOf(false) }
     var addSongsQuery by remember { mutableStateOf("") }
     var addSongsFilter by remember { mutableStateOf("ALL") } // "ALL" or "RECENT"
-    var optimisticAddedIds by remember(playlist.id) { mutableStateOf(emptySet<String>()) }
-    val existingTrackIds = remember(tracks, playlist.trackIds, optimisticAddedIds) {
-        tracks.map { it.id }.toSet() + playlist.trackIds + optimisticAddedIds
+    var sessionAddedIds by remember(playlist.id) { mutableStateOf(emptySet<String>()) }
+    var optimisticRemovedIds by remember(playlist.id) { mutableStateOf(emptySet<String>()) }
+    var trackSortOption by remember(playlist.id) { mutableStateOf(PlaylistTrackSortOption.OLDEST_ADDED) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var isReorderMode by remember(playlist.id) { mutableStateOf(false) }
+    var reorderableTracks by remember(playlist.id, tracks) { mutableStateOf(tracks) }
+
+    val existingTrackIds = remember(tracks, playlist.trackIds, sessionAddedIds, optimisticRemovedIds) {
+        (tracks.map { it.id }.toSet() + playlist.trackIds + sessionAddedIds) - optimisticRemovedIds
+    }
+    val displayedTracks = remember(tracks, trackSortOption, isReorderMode, reorderableTracks) {
+        if (isReorderMode) {
+            reorderableTracks
+        } else {
+            when (trackSortOption) {
+                PlaylistTrackSortOption.OLDEST_ADDED,
+                PlaylistTrackSortOption.CUSTOM_ORDER -> tracks
+                PlaylistTrackSortOption.NEWEST_ADDED -> tracks.asReversed()
+                PlaylistTrackSortOption.TITLE_ASC -> tracks.sortedBy { it.title.lowercase() }
+            }
+        }
     }
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -1470,6 +1567,18 @@ private fun PlaylistDetailScreen(
         }
     }
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
+        if (!isReorderMode) return@rememberReorderableLazyListState
+        val fromKey = from.key as? String ?: return@rememberReorderableLazyListState
+        val toKey = to.key as? String ?: return@rememberReorderableLazyListState
+        val fromIdx = reorderableTracks.indexOfFirst { it.id == fromKey }
+        val toIdx = reorderableTracks.indexOfFirst { it.id == toKey }
+        if (fromIdx != -1 && toIdx != -1 && fromIdx != toIdx) {
+            reorderableTracks = reorderableTracks.toMutableList().apply {
+                add(toIdx, removeAt(fromIdx))
+            }
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -1538,28 +1647,12 @@ private fun PlaylistDetailScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = playlist.name,
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                maxLines = 1,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
-                            Spacer(Modifier.height(6.dp))
-                            val totalMs = remember(tracks) { tracks.sumOf { it.durationMs } }
-                            Surface(
-                                shape = PillShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = "${tracks.size} songs • ${formatTotalDuration(totalMs)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(14.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1571,7 +1664,7 @@ private fun PlaylistDetailScreen(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(CircleShape)
-                                        .clickable(enabled = tracks.isNotEmpty()) { onPlayAll(tracks) }
+                                        .clickable(enabled = tracks.isNotEmpty()) { onPlayAll(displayedTracks) }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
@@ -1588,7 +1681,7 @@ private fun PlaylistDetailScreen(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(CircleShape)
-                                        .clickable(enabled = tracks.isNotEmpty()) { onShuffleAll(tracks) }
+                                        .clickable(enabled = tracks.isNotEmpty()) { onShuffleAll(displayedTracks) }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
@@ -1606,7 +1699,14 @@ private fun PlaylistDetailScreen(
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(CircleShape)
-                                            .clickable { showAddSongsPanel = !showAddSongsPanel }
+                                            .clickable {
+                                                if (!showAddSongsPanel) {
+                                                    sessionAddedIds = emptySet()
+                                                    optimisticRemovedIds = emptySet()
+                                                    isReorderMode = false
+                                                }
+                                                showAddSongsPanel = !showAddSongsPanel
+                                            }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -1622,7 +1722,107 @@ private fun PlaylistDetailScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
+
+                    if (!showAddSongsPanel && tracks.isNotEmpty()) {
+                        val totalMs = remember(tracks) { tracks.sumOf { it.durationMs } }
+                        val songWord = if (tracks.size == 1) "song" else "songs"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${tracks.size} $songWord • ${formatTotalDuration(totalMs)}",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (isReorderMode) {
+                                Button(
+                                    onClick = {
+                                        onReorderTracks(reorderableTracks.map { it.id })
+                                        trackSortOption = PlaylistTrackSortOption.CUSTOM_ORDER
+                                        isReorderMode = false
+                                    },
+                                    shape = PillShape,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("Done", style = MaterialTheme.typography.labelMedium)
+                                }
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box {
+                                        Surface(
+                                            shape = PillShape,
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier
+                                                .clip(PillShape)
+                                                .clickable { showSortMenu = true }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = PrismIcons.AutoMirrored.Sort,
+                                                    contentDescription = "Sort playlist",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                                Text(
+                                                    text = trackSortOption.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+                                        }
+                                        DropdownMenu(
+                                            expanded = showSortMenu,
+                                            onDismissRequest = { showSortMenu = false }
+                                        ) {
+                                            PlaylistTrackSortOption.entries.forEach { opt ->
+                                                DropdownMenuItem(
+                                                    text = { Text(opt.label) },
+                                                    trailingIcon = if (trackSortOption == opt) {
+                                                        { Icon(PrismIcons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                                    } else null,
+                                                    onClick = {
+                                                        trackSortOption = opt
+                                                        showSortMenu = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            reorderableTracks = tracks
+                                            trackSortOption = PlaylistTrackSortOption.CUSTOM_ORDER
+                                            isReorderMode = true
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = PrismIcons.Default.Edit,
+                                            contentDescription = "Reorder songs",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     if (tracks.isEmpty() && !showAddSongsPanel) {
                         Box(
@@ -1685,18 +1885,20 @@ private fun PlaylistDetailScreen(
                                 ) {
                                     IconButton(
                                         onClick = { showClearConfirm = true },
-                                        enabled = existingTrackIds.isNotEmpty()
+                                        enabled = sessionAddedIds.isNotEmpty()
                                     ) {
                                         Icon(
                                             imageVector = PrismIcons.Default.Delete,
-                                            contentDescription = "Clear all songs",
-                                            tint = if (existingTrackIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                            contentDescription = "Remove songs added in this session",
+                                            tint = if (sessionAddedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                                         )
                                     }
                                     Button(
                                         onClick = {
                                             showAddSongsPanel = false
                                             addSongsQuery = ""
+                                            sessionAddedIds = emptySet()
+                                            optimisticRemovedIds = emptySet()
                                         },
                                         shape = PillShape,
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
@@ -1827,10 +2029,12 @@ private fun PlaylistDetailScreen(
                                                         .clip(CircleShape)
                                                         .clickable {
                                                             if (isAdded) {
-                                                                optimisticAddedIds = optimisticAddedIds - candidate.id
+                                                                sessionAddedIds = sessionAddedIds - candidate.id
+                                                                optimisticRemovedIds = optimisticRemovedIds + candidate.id
                                                                 onRemoveTrack(candidate.id)
                                                             } else {
-                                                                optimisticAddedIds = optimisticAddedIds + candidate.id
+                                                                optimisticRemovedIds = optimisticRemovedIds - candidate.id
+                                                                sessionAddedIds = sessionAddedIds + candidate.id
                                                                 onAddTrackToPlaylist(candidate.id)
                                                             }
                                                         }
@@ -1857,62 +2061,130 @@ private fun PlaylistDetailScreen(
                     }
                 }
             } else {
-                items(tracks, key = { it.id }) { track ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlayTrack(track, tracks) },
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainer
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+                items(displayedTracks, key = { it.id }) { track ->
+                    if (isReorderMode) {
+                        ReorderableItem(reorderableState, key = track.id) { isDragging ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.medium,
+                                color = if (isDragging) {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                tonalElevation = if (isDragging) 6.dp else 0.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 4.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        modifier = Modifier.draggableHandle(),
+                                        onClick = {}
+                                    ) {
+                                        Icon(
+                                            imageVector = PrismIcons.Default.DragHandle,
+                                            contentDescription = "Drag to reorder",
+                                            tint = if (isDragging) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                            },
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    ) {
+                                        AsyncImage(
+                                            model = track.artworkUri,
+                                            contentDescription = null,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = track.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = track.artist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
                             modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .fillMaxWidth()
+                                .clickable { onPlayTrack(track, displayedTracks) },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer
                         ) {
-                            AsyncImage(
-                                model = track.artworkUri,
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
-                            ClickableArtistLinks(
-                                artists = rowArtists,
-                                fallbackText = track.artist,
-                                onArtistClick = onArtistClick,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(onClick = { onMoreClick(track) }) {
-                            Icon(PrismIcons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
-                        }
-                        IconButton(onClick = { onRemoveTrack(track.id) }) {
-                            Icon(PrismIcons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                ) {
+                                    AsyncImage(
+                                        model = track.artworkUri,
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val rowArtists = remember(track, resolveArtists) { resolveArtists(track) }
+                                    ClickableArtistLinks(
+                                        artists = rowArtists,
+                                        fallbackText = track.artist,
+                                        onArtistClick = onArtistClick,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(onClick = { onMoreClick(track) }) {
+                                    Icon(PrismIcons.Default.MoreVert, contentDescription = "More Options", modifier = Modifier.size(20.dp))
+                                }
+                                IconButton(onClick = { onRemoveTrack(track.id) }) {
+                                    Icon(PrismIcons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
                     }
                 }
-            }
             }
         }
 
@@ -1929,21 +2201,30 @@ private fun PlaylistDetailScreen(
     }
 
     if (showClearConfirm) {
+        val addedCount = sessionAddedIds.size
+        val songWord = if (addedCount == 1) "song" else "songs"
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Clear Playlist") },
-            text = { Text("Clear all songs from '${playlist.name}'?") },
+            title = {
+                Text(
+                    text = "Remove Added Songs",
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            text = { Text("Remove $addedCount $songWord added in this session?") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        optimisticAddedIds = emptySet()
-                        onClearPlaylist()
+                        sessionAddedIds.forEach { id -> onRemoveTrack(id) }
+                        optimisticRemovedIds = optimisticRemovedIds + sessionAddedIds
+                        sessionAddedIds = emptySet()
                         showClearConfirm = false
                     }
                 ) {
-                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -1959,7 +2240,13 @@ private fun PlaylistDetailScreen(
             onDismissRequest = { showDeleteConfirm = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Delete Playlist") },
+            title = {
+                Text(
+                    text = "Delete Playlist",
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
             text = { Text("Are you sure you want to delete '${playlist.name}'?") },
             confirmButton = {
                 TextButton(
@@ -1985,7 +2272,13 @@ private fun PlaylistDetailScreen(
             onDismissRequest = { showCoverOptionsDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Playlist Artwork") },
+            title = {
+                Text(
+                    text = "Playlist Artwork",
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -2668,9 +2961,17 @@ private fun PlaylistView(
     }
 
     if (showDeleteSelectedPlaylistsConfirm) {
+        val count = selectedPlaylistIds.size
+        val plWord = if (count == 1) "playlist" else "playlists"
         AlertDialog(
             onDismissRequest = { showDeleteSelectedPlaylistsConfirm = false },
-            title = { Text("Delete ${selectedPlaylistIds.size} playlist(s)?") },
+            title = {
+                Text(
+                    text = "Delete $count $plWord?",
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
             text = { Text("This action cannot be undone. Songs in your library will not be deleted.") },
             confirmButton = {
                 TextButton(
@@ -3874,44 +4175,82 @@ private fun ArtistDetailScreen(
 }
 
 @Composable
+private fun SortGridTile(
+    label: String,
+    isSelected: Boolean,
+    directionLabel: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = PrismIcons.AutoMirrored.Sort,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = directionLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SortCategoryItem(
     label: String,
     isSelected: Boolean,
     directionLabel: String?,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(
-            selected = isSelected,
-            onClick = onClick
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f)
-        )
-        if (isSelected && directionLabel != null) {
-            Surface(
-                shape = PillShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.padding(end = 4.dp)
-            ) {
-                Text(
-                    text = directionLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
-        }
-    }
+    SortGridTile(
+        label = label,
+        isSelected = isSelected,
+        directionLabel = directionLabel ?: "",
+        onClick = onClick
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -3934,92 +4273,108 @@ private fun LibrarySortBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = "Sort by",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 4.dp)
+                modifier = Modifier.padding(bottom = 2.dp)
             )
 
             when (selectedChip) {
                 LibraryFilterChip.ALL_SONGS -> {
-                    SortCategoryItem(
-                        label = "Title",
-                        isSelected = songSort == SongSortOption.TITLE_ASC || songSort == SongSortOption.TITLE_DESC,
-                        directionLabel = if (songSort == SongSortOption.TITLE_ASC) "A → Z  ↑" else if (songSort == SongSortOption.TITLE_DESC) "Z → A  ↓" else null,
-                        onClick = {
-                            onSelectSongSort(
-                                if (songSort == SongSortOption.TITLE_ASC) SongSortOption.TITLE_DESC else SongSortOption.TITLE_ASC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Artist",
-                        isSelected = songSort == SongSortOption.ARTIST_ASC || songSort == SongSortOption.ARTIST_DESC,
-                        directionLabel = if (songSort == SongSortOption.ARTIST_ASC) "A → Z  ↑" else if (songSort == SongSortOption.ARTIST_DESC) "Z → A  ↓" else null,
-                        onClick = {
-                            onSelectSongSort(
-                                if (songSort == SongSortOption.ARTIST_ASC) SongSortOption.ARTIST_DESC else SongSortOption.ARTIST_ASC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Album",
-                        isSelected = songSort == SongSortOption.ALBUM_ASC || songSort == SongSortOption.ALBUM_DESC,
-                        directionLabel = if (songSort == SongSortOption.ALBUM_ASC) "A → Z  ↑" else if (songSort == SongSortOption.ALBUM_DESC) "Z → A  ↓" else null,
-                        onClick = {
-                            onSelectSongSort(
-                                if (songSort == SongSortOption.ALBUM_ASC) SongSortOption.ALBUM_DESC else SongSortOption.ALBUM_ASC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Date Added",
-                        isSelected = songSort == SongSortOption.DATE_ADDED_DESC || songSort == SongSortOption.DATE_ADDED_ASC,
-                        directionLabel = if (songSort == SongSortOption.DATE_ADDED_DESC) "Newest  ↓" else if (songSort == SongSortOption.DATE_ADDED_ASC) "Oldest  ↑" else null,
-                        onClick = {
-                            onSelectSongSort(
-                                if (songSort == SongSortOption.DATE_ADDED_DESC) SongSortOption.DATE_ADDED_ASC else SongSortOption.DATE_ADDED_DESC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Duration",
-                        isSelected = songSort == SongSortOption.DURATION_DESC || songSort == SongSortOption.DURATION_ASC,
-                        directionLabel = if (songSort == SongSortOption.DURATION_DESC) "Longest  ↓" else if (songSort == SongSortOption.DURATION_ASC) "Shortest  ↑" else null,
-                        onClick = {
-                            onSelectSongSort(
-                                if (songSort == SongSortOption.DURATION_DESC) SongSortOption.DURATION_ASC else SongSortOption.DURATION_DESC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Year",
-                        isSelected = songSort == SongSortOption.YEAR_DESC || songSort == SongSortOption.YEAR_ASC,
-                        directionLabel = if (songSort == SongSortOption.YEAR_DESC) "Newest  ↓" else if (songSort == SongSortOption.YEAR_ASC) "Oldest  ↑" else null,
-                        onClick = {
-                            onSelectSongSort(
-                                if (songSort == SongSortOption.YEAR_DESC) SongSortOption.YEAR_ASC else SongSortOption.YEAR_DESC
-                            )
-                        }
-                    )
                     val isDeviceFamily = songSort == SongSortOption.DEVICE_FAMILY_ORDER_DESC ||
                         songSort == SongSortOption.DEVICE_FAMILY_ORDER_ASC ||
                         songSort == SongSortOption.DEVICE_FAMILY_ORDER
-                    SortCategoryItem(
-                        label = "Device Family Order",
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Title",
+                            isSelected = songSort == SongSortOption.TITLE_ASC || songSort == SongSortOption.TITLE_DESC,
+                            directionLabel = if (songSort == SongSortOption.TITLE_DESC) "↓ Z–A" else "↑ A–Z",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectSongSort(
+                                    if (songSort == SongSortOption.TITLE_ASC) SongSortOption.TITLE_DESC else SongSortOption.TITLE_ASC
+                                )
+                            }
+                        )
+                        SortGridTile(
+                            label = "Date Added",
+                            isSelected = songSort == SongSortOption.DATE_ADDED_DESC || songSort == SongSortOption.DATE_ADDED_ASC,
+                            directionLabel = if (songSort == SongSortOption.DATE_ADDED_ASC) "↑ Oldest" else "↓ Newest",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectSongSort(
+                                    if (songSort == SongSortOption.DATE_ADDED_DESC) SongSortOption.DATE_ADDED_ASC else SongSortOption.DATE_ADDED_DESC
+                                )
+                            }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Artist",
+                            isSelected = songSort == SongSortOption.ARTIST_ASC || songSort == SongSortOption.ARTIST_DESC,
+                            directionLabel = if (songSort == SongSortOption.ARTIST_DESC) "↓ Z–A" else "↑ A–Z",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectSongSort(
+                                    if (songSort == SongSortOption.ARTIST_ASC) SongSortOption.ARTIST_DESC else SongSortOption.ARTIST_ASC
+                                )
+                            }
+                        )
+                        SortGridTile(
+                            label = "Album",
+                            isSelected = songSort == SongSortOption.ALBUM_ASC || songSort == SongSortOption.ALBUM_DESC,
+                            directionLabel = if (songSort == SongSortOption.ALBUM_DESC) "↓ Z–A" else "↑ A–Z",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectSongSort(
+                                    if (songSort == SongSortOption.ALBUM_ASC) SongSortOption.ALBUM_DESC else SongSortOption.ALBUM_ASC
+                                )
+                            }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Duration",
+                            isSelected = songSort == SongSortOption.DURATION_DESC || songSort == SongSortOption.DURATION_ASC,
+                            directionLabel = if (songSort == SongSortOption.DURATION_ASC) "↑ Shortest" else "↓ Longest",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectSongSort(
+                                    if (songSort == SongSortOption.DURATION_DESC) SongSortOption.DURATION_ASC else SongSortOption.DURATION_DESC
+                                )
+                            }
+                        )
+                        SortGridTile(
+                            label = "Year",
+                            isSelected = songSort == SongSortOption.YEAR_DESC || songSort == SongSortOption.YEAR_ASC,
+                            directionLabel = if (songSort == SongSortOption.YEAR_ASC) "↑ Oldest" else "↓ Newest",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectSongSort(
+                                    if (songSort == SongSortOption.YEAR_DESC) SongSortOption.YEAR_ASC else SongSortOption.YEAR_DESC
+                                )
+                            }
+                        )
+                    }
+                    SortGridTile(
+                        label = "Device Order",
                         isSelected = isDeviceFamily,
-                        directionLabel = if (songSort == SongSortOption.DEVICE_FAMILY_ORDER_ASC) {
-                            "Asc (# 1 → N)  ↑"
-                        } else if (isDeviceFamily) {
-                            "Desc (# N → 1)  ↓"
-                        } else {
-                            null
-                        },
+                        directionLabel = if (songSort == SongSortOption.DEVICE_FAMILY_ORDER_ASC) "↑ 1 → N" else "↓ N → 1",
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             val next = if (songSort == SongSortOption.DEVICE_FAMILY_ORDER_DESC || songSort == SongSortOption.DEVICE_FAMILY_ORDER) {
                                 SongSortOption.DEVICE_FAMILY_ORDER_ASC
@@ -4031,72 +4386,94 @@ private fun LibrarySortBottomSheet(
                     )
                 }
                 LibraryFilterChip.ALBUMS -> {
-                    SortCategoryItem(
-                        label = "Album",
-                        isSelected = albumSort == AlbumSortOption.TITLE_ASC || albumSort == AlbumSortOption.TITLE_DESC,
-                        directionLabel = if (albumSort == AlbumSortOption.TITLE_ASC) "A → Z  ↑" else if (albumSort == AlbumSortOption.TITLE_DESC) "Z → A  ↓" else null,
-                        onClick = {
-                            onSelectAlbumSort(
-                                if (albumSort == AlbumSortOption.TITLE_ASC) AlbumSortOption.TITLE_DESC else AlbumSortOption.TITLE_ASC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Artist",
-                        isSelected = albumSort == AlbumSortOption.ARTIST_ASC || albumSort == AlbumSortOption.ARTIST_DESC,
-                        directionLabel = if (albumSort == AlbumSortOption.ARTIST_ASC) "A → Z  ↑" else if (albumSort == AlbumSortOption.ARTIST_DESC) "Z → A  ↓" else null,
-                        onClick = {
-                            onSelectAlbumSort(
-                                if (albumSort == AlbumSortOption.ARTIST_ASC) AlbumSortOption.ARTIST_DESC else AlbumSortOption.ARTIST_ASC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Year",
-                        isSelected = albumSort == AlbumSortOption.YEAR_DESC || albumSort == AlbumSortOption.YEAR_ASC,
-                        directionLabel = if (albumSort == AlbumSortOption.YEAR_DESC) "Newest  ↓" else if (albumSort == AlbumSortOption.YEAR_ASC) "Oldest  ↑" else null,
-                        onClick = {
-                            onSelectAlbumSort(
-                                if (albumSort == AlbumSortOption.YEAR_DESC) AlbumSortOption.YEAR_ASC else AlbumSortOption.YEAR_DESC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Tracks",
-                        isSelected = albumSort == AlbumSortOption.TRACK_COUNT_DESC || albumSort == AlbumSortOption.TRACK_COUNT_ASC,
-                        directionLabel = if (albumSort == AlbumSortOption.TRACK_COUNT_DESC) "Most  ↓" else if (albumSort == AlbumSortOption.TRACK_COUNT_ASC) "Least  ↑" else null,
-                        onClick = {
-                            onSelectAlbumSort(
-                                if (albumSort == AlbumSortOption.TRACK_COUNT_DESC) AlbumSortOption.TRACK_COUNT_ASC else AlbumSortOption.TRACK_COUNT_DESC
-                            )
-                        }
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Album",
+                            isSelected = albumSort == AlbumSortOption.TITLE_ASC || albumSort == AlbumSortOption.TITLE_DESC,
+                            directionLabel = if (albumSort == AlbumSortOption.TITLE_DESC) "↓ Z–A" else "↑ A–Z",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectAlbumSort(
+                                    if (albumSort == AlbumSortOption.TITLE_ASC) AlbumSortOption.TITLE_DESC else AlbumSortOption.TITLE_ASC
+                                )
+                            }
+                        )
+                        SortGridTile(
+                            label = "Artist",
+                            isSelected = albumSort == AlbumSortOption.ARTIST_ASC || albumSort == AlbumSortOption.ARTIST_DESC,
+                            directionLabel = if (albumSort == AlbumSortOption.ARTIST_DESC) "↓ Z–A" else "↑ A–Z",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectAlbumSort(
+                                    if (albumSort == AlbumSortOption.ARTIST_ASC) AlbumSortOption.ARTIST_DESC else AlbumSortOption.ARTIST_ASC
+                                )
+                            }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Year",
+                            isSelected = albumSort == AlbumSortOption.YEAR_DESC || albumSort == AlbumSortOption.YEAR_ASC,
+                            directionLabel = if (albumSort == AlbumSortOption.YEAR_ASC) "↑ Oldest" else "↓ Newest",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectAlbumSort(
+                                    if (albumSort == AlbumSortOption.YEAR_DESC) AlbumSortOption.YEAR_ASC else AlbumSortOption.YEAR_DESC
+                                )
+                            }
+                        )
+                        SortGridTile(
+                            label = "Track Count",
+                            isSelected = albumSort == AlbumSortOption.TRACK_COUNT_DESC || albumSort == AlbumSortOption.TRACK_COUNT_ASC,
+                            directionLabel = if (albumSort == AlbumSortOption.TRACK_COUNT_ASC) "↑ Least" else "↓ Most",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectAlbumSort(
+                                    if (albumSort == AlbumSortOption.TRACK_COUNT_DESC) AlbumSortOption.TRACK_COUNT_ASC else AlbumSortOption.TRACK_COUNT_DESC
+                                )
+                            }
+                        )
+                    }
                 }
                 LibraryFilterChip.ARTISTS -> {
-                    SortCategoryItem(
-                        label = "Artist",
-                        isSelected = artistSort == ArtistSortOption.NAME_ASC || artistSort == ArtistSortOption.NAME_DESC,
-                        directionLabel = if (artistSort == ArtistSortOption.NAME_ASC) "A → Z  ↑" else if (artistSort == ArtistSortOption.NAME_DESC) "Z → A  ↓" else null,
-                        onClick = {
-                            onSelectArtistSort(
-                                if (artistSort == ArtistSortOption.NAME_ASC) ArtistSortOption.NAME_DESC else ArtistSortOption.NAME_ASC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Tracks",
-                        isSelected = artistSort == ArtistSortOption.TRACK_COUNT_DESC || artistSort == ArtistSortOption.TRACK_COUNT_ASC,
-                        directionLabel = if (artistSort == ArtistSortOption.TRACK_COUNT_DESC) "Most  ↓" else if (artistSort == ArtistSortOption.TRACK_COUNT_ASC) "Least  ↑" else null,
-                        onClick = {
-                            onSelectArtistSort(
-                                if (artistSort == ArtistSortOption.TRACK_COUNT_DESC) ArtistSortOption.TRACK_COUNT_ASC else ArtistSortOption.TRACK_COUNT_DESC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Artist",
+                            isSelected = artistSort == ArtistSortOption.NAME_ASC || artistSort == ArtistSortOption.NAME_DESC,
+                            directionLabel = if (artistSort == ArtistSortOption.NAME_DESC) "↓ Z–A" else "↑ A–Z",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectArtistSort(
+                                    if (artistSort == ArtistSortOption.NAME_ASC) ArtistSortOption.NAME_DESC else ArtistSortOption.NAME_ASC
+                                )
+                            }
+                        )
+                        SortGridTile(
+                            label = "Track Count",
+                            isSelected = artistSort == ArtistSortOption.TRACK_COUNT_DESC || artistSort == ArtistSortOption.TRACK_COUNT_ASC,
+                            directionLabel = if (artistSort == ArtistSortOption.TRACK_COUNT_ASC) "↑ Least" else "↓ Most",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectArtistSort(
+                                    if (artistSort == ArtistSortOption.TRACK_COUNT_DESC) ArtistSortOption.TRACK_COUNT_ASC else ArtistSortOption.TRACK_COUNT_DESC
+                                )
+                            }
+                        )
+                    }
+                    SortGridTile(
                         label = "Albums",
                         isSelected = artistSort == ArtistSortOption.ALBUM_COUNT_DESC || artistSort == ArtistSortOption.ALBUM_COUNT_ASC,
-                        directionLabel = if (artistSort == ArtistSortOption.ALBUM_COUNT_DESC) "Most  ↓" else if (artistSort == ArtistSortOption.ALBUM_COUNT_ASC) "Least  ↑" else null,
+                        directionLabel = if (artistSort == ArtistSortOption.ALBUM_COUNT_ASC) "↑ Least" else "↓ Most",
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             onSelectArtistSort(
                                 if (artistSort == ArtistSortOption.ALBUM_COUNT_DESC) ArtistSortOption.ALBUM_COUNT_ASC else ArtistSortOption.ALBUM_COUNT_DESC
@@ -4105,26 +4482,33 @@ private fun LibrarySortBottomSheet(
                     )
                 }
                 LibraryFilterChip.PLAYLISTS -> {
-                    SortCategoryItem(
-                        label = "Name",
-                        isSelected = playlistSort == PlaylistSortOption.NAME_ASC || playlistSort == PlaylistSortOption.NAME_DESC,
-                        directionLabel = if (playlistSort == PlaylistSortOption.NAME_ASC) "A → Z  ↑" else if (playlistSort == PlaylistSortOption.NAME_DESC) "Z → A  ↓" else null,
-                        onClick = {
-                            onSelectPlaylistSort(
-                                if (playlistSort == PlaylistSortOption.NAME_ASC) PlaylistSortOption.NAME_DESC else PlaylistSortOption.NAME_ASC
-                            )
-                        }
-                    )
-                    SortCategoryItem(
-                        label = "Tracks",
-                        isSelected = playlistSort == PlaylistSortOption.TRACK_COUNT_DESC || playlistSort == PlaylistSortOption.TRACK_COUNT_ASC,
-                        directionLabel = if (playlistSort == PlaylistSortOption.TRACK_COUNT_DESC) "Most  ↓" else if (playlistSort == PlaylistSortOption.TRACK_COUNT_ASC) "Least  ↑" else null,
-                        onClick = {
-                            onSelectPlaylistSort(
-                                if (playlistSort == PlaylistSortOption.TRACK_COUNT_DESC) PlaylistSortOption.TRACK_COUNT_ASC else PlaylistSortOption.TRACK_COUNT_DESC
-                            )
-                        }
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Name",
+                            isSelected = playlistSort == PlaylistSortOption.NAME_ASC || playlistSort == PlaylistSortOption.NAME_DESC,
+                            directionLabel = if (playlistSort == PlaylistSortOption.NAME_DESC) "↓ Z–A" else "↑ A–Z",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectPlaylistSort(
+                                    if (playlistSort == PlaylistSortOption.NAME_ASC) PlaylistSortOption.NAME_DESC else PlaylistSortOption.NAME_ASC
+                                )
+                            }
+                        )
+                        SortGridTile(
+                            label = "Track Count",
+                            isSelected = playlistSort == PlaylistSortOption.TRACK_COUNT_DESC || playlistSort == PlaylistSortOption.TRACK_COUNT_ASC,
+                            directionLabel = if (playlistSort == PlaylistSortOption.TRACK_COUNT_ASC) "↑ Least" else "↓ Most",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onSelectPlaylistSort(
+                                    if (playlistSort == PlaylistSortOption.TRACK_COUNT_DESC) PlaylistSortOption.TRACK_COUNT_ASC else PlaylistSortOption.TRACK_COUNT_DESC
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }

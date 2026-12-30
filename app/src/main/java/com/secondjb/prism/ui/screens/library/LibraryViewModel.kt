@@ -408,16 +408,15 @@ data class LibraryUiState(
 
     val activePlaylistTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val pl = activePlaylist ?: return@lazy emptyList()
-        val idSet = pl.trackIds.toSet()
-        tracks.filter { idSet.contains(it.id) }
+        val trackMap = tracks.associateBy { it.id }
+        pl.trackIds.mapNotNull { trackMap[it] }
     }
 
     val activeAlbumTracks: List<Track> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val alb = activeAlbum ?: return@lazy emptyList()
+        val normalizedAlbumTitle = alb.title.trim().ifBlank { "Unknown Album" }
         tracks.filter {
-            it.album.equals(alb.title, ignoreCase = true) &&
-                (MediaStoreAudioRepository.resolveAlbumArtistName(it, artistSplitSnapshot).equals(alb.artist, ignoreCase = true) ||
-                    it.artist.equals(alb.artist, ignoreCase = true))
+            it.album.trim().ifBlank { "Unknown Album" }.equals(normalizedAlbumTitle, ignoreCase = true)
         }.sortedWith(compareBy({ it.trackNumber ?: 0 }, { it.title.lowercase() }))
     }
 
@@ -604,7 +603,12 @@ class LibraryViewModel(
         playlistRepository?.let { plRepo ->
             viewModelScope.launch {
                 plRepo.playlists.collect { plList ->
-                    _uiState.update { it.copy(playlists = plList) }
+                    _uiState.update { curr ->
+                        val updatedActive = curr.activePlaylist?.let { act ->
+                            plList.find { it.id == act.id } ?: act
+                        }
+                        curr.copy(playlists = plList, activePlaylist = updatedActive)
+                    }
                     scheduleFilterRecompute()
                 }
             }
@@ -951,6 +955,23 @@ class LibraryViewModel(
                 it.removeTrackFromPlaylist(playlistId, trackId)
                 onPlaylistsChanged?.invoke()
             }
+        }
+    }
+
+    fun reorderPlaylistTracks(playlistId: String, newTrackIds: List<String>) {
+        _uiState.update { curr ->
+            curr.copy(
+                playlists = curr.playlists.map { if (it.id == playlistId) it.copy(trackIds = newTrackIds) else it },
+                activePlaylist = if (curr.activePlaylist?.id == playlistId) curr.activePlaylist.copy(trackIds = newTrackIds) else curr.activePlaylist
+            )
+        }
+        playlistRepository?.let {
+            viewModelScope.launch {
+                it.reorderPlaylistTracks(playlistId, newTrackIds)
+                onPlaylistsChanged?.invoke()
+            }
+        } ?: run {
+            onPlaylistsChanged?.invoke()
         }
     }
 
