@@ -252,6 +252,7 @@ fun SettingsScreen(
 
             SettingsCategory.COMPANION -> CompanionSyncSettingsPage(
                 prefs = prefs,
+                preferencesRepository = preferencesRepository,
                 pairedDevices = pairedDevices,
                 connectedDeviceName = connectedDeviceName,
                 connectedDeviceId = connectedDeviceId,

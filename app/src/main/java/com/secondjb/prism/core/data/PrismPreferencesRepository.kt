@@ -130,6 +130,7 @@ data class PrismPreferences(
 
     // Listening Stats & Companion Sync
     val autoSyncStats: Boolean = true,
+    val autoBackupStats: Boolean = true,
     val preventDoubleCounting: Boolean = true,
     val isStatsCollectionEnabled: Boolean = true,
     val statsOnlySync: Boolean = false,
@@ -201,6 +202,7 @@ class PrismPreferencesRepository internal constructor(
             trackActionsOrder = loadTrackActionsOrder(),
             trackActionsHidden = prefs.getStringSet(KEY_TRACK_ACTIONS_HIDDEN, emptySet())?.toSet() ?: emptySet(),
             autoSyncStats = prefs.getBoolean(KEY_AUTO_SYNC_STATS, true),
+            autoBackupStats = prefs.getBoolean(KEY_AUTO_BACKUP_STATS, true),
             preventDoubleCounting = prefs.getBoolean(KEY_PREVENT_DOUBLE_COUNTING, true),
             isStatsCollectionEnabled = prefs.getBoolean(KEY_STATS_COLLECTION_ENABLED, true),
             statsOnlySync = prefs.getBoolean(KEY_STATS_ONLY_SYNC, false),
@@ -550,6 +552,11 @@ class PrismPreferencesRepository internal constructor(
         _preferences.value = _preferences.value.copy(autoSyncStats = enabled)
     }
 
+    fun setAutoBackupStats(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_BACKUP_STATS, enabled).apply()
+        _preferences.value = _preferences.value.copy(autoBackupStats = enabled)
+    }
+
     fun setPreventDoubleCounting(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_PREVENT_DOUBLE_COUNTING, enabled).apply()
         _preferences.value = _preferences.value.copy(preventDoubleCounting = enabled)
@@ -721,6 +728,7 @@ class PrismPreferencesRepository internal constructor(
         private const val KEY_TRACK_ACTIONS_HIDDEN = "key_track_actions_hidden"
         private const val KEY_PAIRED_DEVICES = "key_paired_devices"
         private const val KEY_AUTO_SYNC_STATS = "key_auto_sync_stats"
+        private const val KEY_AUTO_BACKUP_STATS = "key_auto_backup_stats"
         private const val KEY_PREVENT_DOUBLE_COUNTING = "key_prevent_double_counting"
         private const val KEY_STATS_COLLECTION_ENABLED = "key_stats_collection_enabled"
         private const val KEY_STATS_ONLY_SYNC = "key_stats_only_sync"
