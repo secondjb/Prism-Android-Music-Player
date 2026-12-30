@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
 					artistImageRepository = artistImageRepository,
 					preferencesRepository = preferencesRepository,
 					artistSplitRepository = artistSplitRepository,
+					statsRepository = statsRepository,
 					initialFilterChip = startupChip ?: com.secondjb.prism.ui.screens.library.LibraryFilterChip.ALL_SONGS,
 					preferInitialFilterChip = startupChip != null
 				)
@@ -1508,6 +1509,9 @@ fun PrismAppRoot(
 		}
 	}
 
+	var settingsResetNonce by remember { mutableStateOf(0) }
+	var isSettingsInSubPage by remember { mutableStateOf(false) }
+
 	val navItems = remember(showStatsNavTab) {
 		if (showStatsNavTab) {
 			listOf(Screen.Main, Screen.Library, Screen.Stats, Screen.Settings)
@@ -1605,13 +1609,23 @@ fun PrismAppRoot(
 						selected = isSelected,
 						onClick = {
 							if (isSelected) {
-								val shortcut = when (screen) {
-									Screen.Main -> homeDoubleTapAction
-									Screen.Library -> libraryDoubleTapAction
-									Screen.Settings -> settingsDoubleTapAction
-									Screen.Stats -> com.secondjb.prism.ui.theme.NavShortcutAction.NONE
+								val libState = libraryViewModel.uiState.value
+								val isLibraryInSubPage = libState.activePlaylist != null || libState.activeAlbum != null || libState.activeArtist != null
+								if (screen == Screen.Library && isLibraryInSubPage) {
+									libraryViewModel.openPlaylist(null)
+									libraryViewModel.openAlbum(null)
+									libraryViewModel.openArtist(null)
+								} else if (screen == Screen.Settings && isSettingsInSubPage) {
+									settingsResetNonce++
+								} else {
+									val shortcut = when (screen) {
+										Screen.Main -> homeDoubleTapAction
+										Screen.Library -> libraryDoubleTapAction
+										Screen.Settings -> settingsDoubleTapAction
+										Screen.Stats -> com.secondjb.prism.ui.theme.NavShortcutAction.NONE
+									}
+									handleNavShortcut(shortcut)
 								}
-								handleNavShortcut(shortcut)
 							} else {
 								val popped = navController.popBackStack(screen.route, inclusive = false)
 								if (!popped) {
@@ -1733,6 +1747,7 @@ fun PrismAppRoot(
 					LibraryScreen(
 						uiState = libraryState,
 						hasNowPlayingBar = playbackState.currentTrack != null,
+						preferencesRepository = preferencesRepository,
 						onFilterSelect = libraryViewModel::setFilterChip,
 						onToggleViewMode = libraryViewModel::toggleViewMode,
 						onSearchChange = libraryViewModel::setSearchQuery,
@@ -1801,7 +1816,9 @@ fun PrismAppRoot(
 						onStartFileSync = onOpenSmartFileSync,
 						onSyncStatsNow = onSyncStatsNow,
 						onClearStatsHistory = onClearStatsHistory,
-						onToggleStatsOnlySync = onToggleStatsOnlySync
+						onToggleStatsOnlySync = onToggleStatsOnlySync,
+						resetToHubNonce = settingsResetNonce,
+						onSubPageStateChange = { isSettingsInSubPage = it }
 					)
 				}
 			}
