@@ -173,10 +173,92 @@ internal class QuickActionFeedbackTracker(
     }
 }
 
+internal fun libraryTabKeyToChip(key: String): LibraryFilterChip? = when (key.trim().uppercase()) {
+    "PLAYLISTS" -> LibraryFilterChip.PLAYLISTS
+    "ARTISTS" -> LibraryFilterChip.ARTISTS
+    "SONGS", "ALL_SONGS" -> LibraryFilterChip.ALL_SONGS
+    "ALBUMS" -> LibraryFilterChip.ALBUMS
+    else -> null
+}
+
+internal fun formatCollectionMeta(trackCount: Int, totalDurationMs: Long): String {
+    val trackWord = if (trackCount == 1) "track" else "tracks"
+    return if (totalDurationMs > 0L) {
+        "$trackCount $trackWord • ${formatTotalDuration(totalDurationMs)}"
+    } else {
+        "$trackCount $trackWord"
+    }
+}
+
+@Composable
+internal fun LibraryTopTabBar(
+    tabs: List<LibraryFilterChip>,
+    selectedTab: LibraryFilterChip,
+    onSelectTab: (LibraryFilterChip) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEach { chip ->
+            val isSelected = selectedTab == chip
+            val icon = when (chip) {
+                LibraryFilterChip.PLAYLISTS -> PrismIcons.AutoMirrored.QueueMusic
+                LibraryFilterChip.ARTISTS -> PrismIcons.Default.Person
+                LibraryFilterChip.ALL_SONGS -> PrismIcons.Default.MusicNote
+                LibraryFilterChip.ALBUMS -> PrismIcons.Default.Album
+            }
+            val indicatorWidth by animateDpAsState(
+                targetValue = if (isSelected) 28.dp else 0.dp,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "TabIndicatorWidth"
+            )
+            val contentTint by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                label = "TabIconTint"
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelectTab(chip) }
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = chip.label,
+                    tint = contentTint,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .width(indicatorWidth)
+                        .height(3.5.dp)
+                        .clip(PillShape)
+                        .background(contentTint)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun LibraryScreen(
     uiState: LibraryUiState,
     hasNowPlayingBar: Boolean = false,
+    preferencesRepository: PrismPreferencesRepository? = null,
     onFilterSelect: (LibraryFilterChip) -> Unit,
     onToggleViewMode: () -> Unit,
     onSearchChange: (String) -> Unit,
@@ -231,7 +313,7 @@ fun LibraryScreen(
     var showDisplayStyleSheet by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
-    val preferencesRepository = remember(context) { PrismPreferencesRepository(context) }
+    val preferencesRepository = preferencesRepository ?: remember(context) { PrismPreferencesRepository(context) }
     val prefs by preferencesRepository.preferences.collectAsState()
     val currentSongsViewStyle = remember(prefs.songsViewStyle) {
         SongsViewStyle.fromKey(prefs.songsViewStyle)
@@ -251,6 +333,29 @@ fun LibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val focusRequester = remember { FocusRequester() }
     val trackArtMap = remember(uiState.tracks) { uiState.tracks.associate { it.id to it.artworkUri } }
+    val trackDurationMap = remember(uiState.tracks) { uiState.tracks.associate { it.id to it.durationMs } }
+    val albumDurationMap = remember(uiState.tracks) {
+        val sums = HashMap<String, Long>()
+        uiState.tracks.forEach { t ->
+            val key = t.album.trim().lowercase()
+            if (key.isNotEmpty()) {
+                sums[key] = (sums[key] ?: 0L) + t.durationMs
+            }
+        }
+        sums
+    }
+    val artistDurationMap = remember(uiState.tracks) {
+        val sums = HashMap<String, Long>()
+        uiState.tracks.forEach { t ->
+            uiState.resolvedArtistsFor(t).forEach { artistName ->
+                val key = artistName.trim().lowercase()
+                if (key.isNotEmpty()) {
+                    sums[key] = (sums[key] ?: 0L) + t.durationMs
+                }
+            }
+        }
+        sums
+    }
     val keyboardController = LocalSoftwareKeyboardController.current
 
     // Immediately open newly created playlist & apply any picked custom cover image
@@ -318,14 +423,13 @@ fun LibraryScreen(
     }
 
     val chips = remember(prefs.libraryTabOrder, prefs.hiddenLibraryTabs) {
-        val allByKey = LibraryFilterChip.entries.associateBy { it.name }
-        val hiddenSet = prefs.hiddenLibraryTabs.toSet()
+        val hiddenChips = prefs.hiddenLibraryTabs.mapNotNull { libraryTabKeyToChip(it) }.toSet()
         val ordered = prefs.libraryTabOrder
-            .mapNotNull { allByKey[it] }
+            .mapNotNull { libraryTabKeyToChip(it) }
             .distinct()
         val remaining = LibraryFilterChip.entries.filterNot { it in ordered }
         (ordered + remaining)
-            .filterNot { it.name in hiddenSet }
+            .filterNot { it in hiddenChips }
             .ifEmpty { listOf(LibraryFilterChip.ALL_SONGS) }
     }
     val initialPageIndex = remember {
@@ -491,89 +595,38 @@ fun LibraryScreen(
             }
 
             // Dynamic Top Tab Switcher driven by prefs.libraryTabOrder & prefs.hiddenLibraryTabs
-            val orderedTabs = chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                orderedTabs.forEach { chip ->
-                    val isSelected = currentSelectedChip == chip
-                    val icon = when (chip) {
-                        LibraryFilterChip.PLAYLISTS -> PrismIcons.AutoMirrored.QueueMusic
-                        LibraryFilterChip.ARTISTS -> PrismIcons.Default.Person
-                        LibraryFilterChip.ALL_SONGS -> PrismIcons.Default.MusicNote
-                        LibraryFilterChip.ALBUMS -> PrismIcons.Default.Album
-                    }
-                    val indicatorWidth by animateDpAsState(
-                        targetValue = if (isSelected) 28.dp else 0.dp,
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                        label = "TabIndicatorWidth"
-                    )
-                    val contentTint by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        label = "TabIconTint"
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable {
-                                val idx = chips.indexOf(chip)
-                                if (idx >= 0) {
-                                    if (uiState.selectedChip != chip) {
-                                        onFilterSelect(chip)
-                                    }
-                                    if (chip != LibraryFilterChip.ALL_SONGS && selectedTrackIds.isNotEmpty()) {
-                                        selectedTrackIds = emptySet()
-                                    }
-                                    if (pagerState.currentPage != idx ||
-                                        isPagerOffsetMisaligned(
-                                            pagerState.isScrollInProgress,
-                                            pagerState.currentPageOffsetFraction
-                                        )
-                                    ) {
-                                        programmaticTargetPage = idx
-                                        coroutineScope.launch {
-                                            try {
-                                                pagerState.animateScrollToPage(idx)
-                                            } finally {
-                                                if (programmaticTargetPage == idx) {
-                                                    programmaticTargetPage = null
-                                                }
-                                            }
-                                        }
+            LibraryTopTabBar(
+                tabs = chips,
+                selectedTab = currentSelectedChip,
+                onSelectTab = { chip ->
+                    val idx = chips.indexOf(chip)
+                    if (idx >= 0) {
+                        if (uiState.selectedChip != chip) {
+                            onFilterSelect(chip)
+                        }
+                        if (chip != LibraryFilterChip.ALL_SONGS && selectedTrackIds.isNotEmpty()) {
+                            selectedTrackIds = emptySet()
+                        }
+                        if (pagerState.currentPage != idx ||
+                            isPagerOffsetMisaligned(
+                                pagerState.isScrollInProgress,
+                                pagerState.currentPageOffsetFraction
+                            )
+                        ) {
+                            programmaticTargetPage = idx
+                            coroutineScope.launch {
+                                try {
+                                    pagerState.animateScrollToPage(idx)
+                                } finally {
+                                    if (programmaticTargetPage == idx) {
+                                        programmaticTargetPage = null
                                     }
                                 }
                             }
-                            .padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = chip.label,
-                            tint = contentTint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(indicatorWidth)
-                                .height(3.5.dp)
-                                .clip(PillShape)
-                                .background(contentTint)
-                        )
+                        }
                     }
                 }
-            }
+            )
 
             // Controls bar: normal count & view toggle OR multi-select toolbar
             if (selectedTrackIds.isNotEmpty()) {
@@ -809,6 +862,7 @@ fun LibraryScreen(
                             albumSortOption = uiState.albumSortOption,
                             viewStyle = currentAlbumsViewStyle,
                             searchQuery = uiState.searchQuery,
+                            albumDurationMap = albumDurationMap,
                             pinnedIds = uiState.pinnedIds,
                             onTogglePin = onTogglePin,
                             onSelectAlbum = onOpenAlbum
@@ -820,6 +874,7 @@ fun LibraryScreen(
                             artistSortOption = uiState.artistSortOption,
                             viewStyle = currentArtistsViewStyle,
                             searchQuery = uiState.searchQuery,
+                            artistDurationMap = artistDurationMap,
                             pinnedIds = uiState.pinnedIds,
                             onTogglePin = onTogglePin,
                             onSelectArtist = onOpenArtist
@@ -1021,12 +1076,14 @@ fun LibraryScreen(
                 )
             }
             LibraryFilterChip.ARTISTS -> {
-                val previewArtists = remember(uiState.filteredArtists) {
-                    uiState.filteredArtists.take(3).map {
+                val previewArtists = remember(uiState.filteredArtists, artistDurationMap) {
+                    uiState.filteredArtists.take(3).map { artist ->
+                        val durMs = artistDurationMap[artist.name.trim().lowercase()] ?: 0L
                         CollectionPreviewItem(
-                            title = it.name,
-                            subtitle = "${it.trackCount} tracks • ${it.albumCount} albums",
-                            artworkUri = it.artworkUri,
+                            title = artist.name,
+                            subtitle = "${artist.albumCount} ${if (artist.albumCount == 1) "album" else "albums"}",
+                            metaText = formatCollectionMeta(artist.trackCount, durMs),
+                            artworkUri = artist.artworkUri,
                             isCircular = true
                         )
                     }
@@ -1041,12 +1098,14 @@ fun LibraryScreen(
                 )
             }
             LibraryFilterChip.ALBUMS -> {
-                val previewAlbums = remember(uiState.filteredAlbums) {
-                    uiState.filteredAlbums.take(3).map {
+                val previewAlbums = remember(uiState.filteredAlbums, albumDurationMap) {
+                    uiState.filteredAlbums.take(3).map { album ->
+                        val durMs = albumDurationMap[album.title.trim().lowercase()] ?: 0L
                         CollectionPreviewItem(
-                            title = it.title,
-                            subtitle = "${it.artist} • ${it.trackCount} tracks",
-                            artworkUri = it.artworkUri,
+                            title = album.title,
+                            subtitle = album.artist,
+                            metaText = formatCollectionMeta(album.trackCount, durMs),
+                            artworkUri = album.artworkUri,
                             isCircular = false
                         )
                     }
@@ -1061,13 +1120,15 @@ fun LibraryScreen(
                 )
             }
             LibraryFilterChip.PLAYLISTS -> {
-                val previewPlaylists = remember(uiState.filteredPlaylists, trackArtMap) {
+                val previewPlaylists = remember(uiState.filteredPlaylists, trackArtMap, trackDurationMap) {
                     uiState.filteredPlaylists.take(3).map { pl ->
                         val art = pl.customCoverUri?.takeUnless { it.startsWith("color:") }
                             ?: pl.trackIds.firstNotNullOfOrNull { trackArtMap[it] }
+                        val durMs = pl.trackIds.sumOf { trackDurationMap[it] ?: 0L }
                         CollectionPreviewItem(
                             title = pl.name,
-                            subtitle = "${pl.trackIds.size} songs",
+                            subtitle = if (pl.name.equals("Favorites", ignoreCase = true)) "Liked songs" else "Playlist",
+                            metaText = formatCollectionMeta(pl.trackIds.size, durMs),
                             artworkUri = art,
                             isCircular = false
                         )
@@ -1853,113 +1914,137 @@ private fun PlaylistDetailScreen(
                     it.album.contains(q, ignoreCase = true)
             }
         }
-        Column(modifier = modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 4.dp)
-            ) {
-                playlistHeaderContent()
+        val addSongsListState = rememberLazyListState()
+        LaunchedEffect(addSongsQuery, addSongsFilter) {
+            // Jump straight to the Add Songs header (index 1) when filtering/searching if already scrolled down
+            if (addSongsListState.firstVisibleItemIndex > 1) {
+                addSongsListState.scrollToItem(1)
             }
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 2.dp
-            ) {
-                Column(
+        }
+        // Single unified LazyColumn: playlist header scrolls smoothly away at top,
+        // and scrolling continues seamlessly through all candidate songs.
+        LazyColumn(
+            state = addSongsListState,
+            modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)
+        ) {
+            item(key = "playlist_header") {
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    playlistHeaderContent()
+                }
+            }
+            item(key = "add_songs_header") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 2.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp)
                     ) {
-                        Text(
-                            text = "Add songs",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(
-                                onClick = { showClearConfirm = true },
-                                enabled = hasSessionChanges
+                            Text(
+                                text = "Add songs",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(
-                                    imageVector = PrismIcons.Default.Refresh,
-                                    contentDescription = "Revert session changes",
-                                    tint = if (hasSessionChanges) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    showAddSongsPanel = false
-                                    addSongsQuery = ""
-                                    sessionAddedIds = emptySet()
-                                    sessionRemovedIds = emptySet()
-                                    optimisticRemovedIds = emptySet()
-                                },
-                                shape = PillShape,
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-                            ) {
-                                Text("Done")
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = addSongsQuery,
-                        onValueChange = { addSongsQuery = it },
-                        placeholder = { Text("Search library songs...") },
-                        leadingIcon = {
-                            Icon(PrismIcons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        trailingIcon = if (addSongsQuery.isNotEmpty()) {
-                            {
-                                IconButton(onClick = { addSongsQuery = "" }) {
-                                    Icon(PrismIcons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
+                                IconButton(
+                                    onClick = { showClearConfirm = true },
+                                    enabled = hasSessionChanges
+                                ) {
+                                    Icon(
+                                        imageVector = PrismIcons.Default.Refresh,
+                                        contentDescription = "Revert session changes",
+                                        tint = if (hasSessionChanges) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        showAddSongsPanel = false
+                                        addSongsQuery = ""
+                                        sessionAddedIds = emptySet()
+                                        sessionRemovedIds = emptySet()
+                                        optimisticRemovedIds = emptySet()
+                                    },
+                                    shape = PillShape,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Done")
                                 }
                             }
-                        } else null,
-                        shape = PillShape,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        }
 
-                    Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = addSongsFilter == "ALL",
-                            onClick = { addSongsFilter = "ALL" },
-                            label = { Text("All Songs") },
-                            shape = PillShape
+                        OutlinedTextField(
+                            value = addSongsQuery,
+                            onValueChange = { addSongsQuery = it },
+                            placeholder = { Text("Search library songs...") },
+                            leadingIcon = {
+                                Icon(PrismIcons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            trailingIcon = if (addSongsQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { addSongsQuery = "" }) {
+                                        Icon(PrismIcons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            } else null,
+                            shape = PillShape,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        FilterChip(
-                            selected = addSongsFilter == "RECENT",
-                            onClick = { addSongsFilter = "RECENT" },
-                            label = { Text("Recent") },
-                            shape = PillShape
-                        )
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = addSongsFilter == "ALL",
+                                onClick = { addSongsFilter = "ALL" },
+                                label = { Text("All Songs") },
+                                shape = PillShape
+                            )
+                            FilterChip(
+                                selected = addSongsFilter == "RECENT",
+                                onClick = { addSongsFilter = "RECENT" },
+                                label = { Text("Recent") },
+                                shape = PillShape
+                            )
+                        }
                     }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    if (candidateTracks.isEmpty()) {
+                }
+            }
+            if (candidateTracks.isEmpty()) {
+                item(key = "add_songs_empty") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 2.dp
+                    ) {
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1968,105 +2053,114 @@ private fun PlaylistDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    } else {
-                        val addSongsListState = rememberLazyListState()
-                        LaunchedEffect(addSongsQuery, addSongsFilter) {
-                            addSongsListState.scrollToItem(0)
-                        }
-                        LazyColumn(
-                            state = addSongsListState,
+                    }
+                }
+            } else {
+                items(candidateTracks.size, key = { idx -> "add_${candidateTracks[idx].id}" }) { idx ->
+                    val candidate = candidateTracks[idx]
+                    val isLast = idx == candidateTracks.lastIndex
+                    val isAdded = existingTrackIds.contains(candidate.id)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        shape = if (isLast) RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp) else RoundedCornerShape(0.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 2.dp
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(bottom = 120.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 3.dp,
+                                    bottom = if (isLast) 16.dp else 3.dp
+                                )
                         ) {
-                            items(candidateTracks, key = { "add_${it.id}" }) { candidate ->
-                                val isAdded = existingTrackIds.contains(candidate.id)
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    modifier = Modifier.fillMaxWidth()
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        ) {
-                                            AsyncImage(
-                                                model = candidate.artworkUri,
-                                                contentDescription = null,
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        }
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = candidate.title,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = candidate.artist,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (isAdded) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.secondaryContainer
-                                            },
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    if (isAdded) {
-                                                        if (candidate.id in sessionAddedIds) {
-                                                            sessionAddedIds = sessionAddedIds - candidate.id
-                                                        } else {
-                                                            sessionRemovedIds = sessionRemovedIds + candidate.id
-                                                        }
-                                                        optimisticRemovedIds = optimisticRemovedIds + candidate.id
-                                                        onRemoveTrack(candidate.id)
+                                        AsyncImage(
+                                            model = candidate.artworkUri,
+                                            contentDescription = null,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = candidate.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = candidate.artist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isAdded) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        },
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                if (isAdded) {
+                                                    if (candidate.id in sessionAddedIds) {
+                                                        sessionAddedIds = sessionAddedIds - candidate.id
                                                     } else {
-                                                        if (candidate.id in sessionRemovedIds) {
-                                                            sessionRemovedIds = sessionRemovedIds - candidate.id
-                                                        } else {
-                                                            sessionAddedIds = sessionAddedIds + candidate.id
-                                                        }
-                                                        optimisticRemovedIds = optimisticRemovedIds - candidate.id
-                                                        onAddTrackToPlaylist(candidate.id)
+                                                        sessionRemovedIds = sessionRemovedIds + candidate.id
                                                     }
-                                                }
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = if (isAdded) PrismIcons.Default.Check else PrismIcons.Default.Add,
-                                                    contentDescription = if (isAdded) "Added" else "Add to playlist",
-                                                    tint = if (isAdded) {
-                                                        MaterialTheme.colorScheme.onPrimary
+                                                    optimisticRemovedIds = optimisticRemovedIds + candidate.id
+                                                    onRemoveTrack(candidate.id)
+                                                } else {
+                                                    if (candidate.id in sessionRemovedIds) {
+                                                        sessionRemovedIds = sessionRemovedIds - candidate.id
                                                     } else {
-                                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                                    },
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                                        sessionAddedIds = sessionAddedIds + candidate.id
+                                                    }
+                                                    optimisticRemovedIds = optimisticRemovedIds - candidate.id
+                                                    onAddTrackToPlaylist(candidate.id)
+                                                }
                                             }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isAdded) PrismIcons.Default.Check else PrismIcons.Default.Add,
+                                                contentDescription = if (isAdded) "Added" else "Add to playlist",
+                                                tint = if (isAdded) {
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -2621,7 +2715,17 @@ private fun TrackListView(
                     EditorialSongCard(
                         track = track,
                         showFormatBadge = showFormatBadge,
-                        onPlayNext = { onPlayNext(track) },
+                        quickAction = quickAction,
+                        isLiked = isLiked,
+                        onPlayNext = {
+                            dispatchAllSongsQuickAction(
+                                action = quickAction,
+                                track = track,
+                                onToggleLike = onToggleLike,
+                                onAddToQueue = onAddToQueue,
+                                onPlayNext = onPlayNext
+                            )
+                        },
                         onMoreClick = { onMoreClick(track) },
                         onClick = {
                             if (isMultiSelectMode) {
@@ -3291,6 +3395,36 @@ private fun PlaylistView(
                     items(playlists, key = { it.id }) { playlist ->
                         val isFavorites = playlist.name.equals("Favorites", ignoreCase = true)
                         val isSelected = selectedPlaylistIds.contains(playlist.id)
+                        if (viewStyle == CollectionViewStyle.EDITORIAL_CARD && !isSelected) {
+                            val coverUri = playlist.customCoverUri?.takeUnless { it.startsWith("color:") }
+                                ?: playlist.trackIds.firstNotNullOfOrNull { trackArtMap[it] }
+                            val totalDurMs = remember(playlist.trackIds, allTracks) {
+                                val idSet = playlist.trackIds.toSet()
+                                allTracks.sumOf { if (it.id in idSet) it.durationMs else 0L }
+                            }
+                            EditorialCollectionCard(
+                                title = playlist.name,
+                                subtitle = if (isFavorites) "Liked songs" else "Playlist",
+                                metaText = formatCollectionMeta(playlist.trackIds.size, totalDurMs),
+                                artworkUri = coverUri,
+                                isCircular = false,
+                                fallbackIcon = PrismIcons.AutoMirrored.QueueMusic,
+                                onClick = {
+                                    if (isMultiSelectMode) {
+                                        if (!isFavorites) {
+                                            selectedPlaylistIds = selectedPlaylistIds + playlist.id
+                                        }
+                                    } else {
+                                        onSelectPlaylist(playlist)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!isFavorites) {
+                                        selectedPlaylistIds = selectedPlaylistIds + playlist.id
+                                    }
+                                }
+                            )
+                        } else {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = if (isSelected) {
@@ -3376,6 +3510,7 @@ private fun PlaylistView(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -3401,6 +3536,7 @@ private fun AlbumGridView(
     albumSortOption: AlbumSortOption = AlbumSortOption.TITLE_ASC,
     viewStyle: CollectionViewStyle = CollectionViewStyle.GRID_2COL,
     searchQuery: String = "",
+    albumDurationMap: Map<String, Long> = emptyMap(),
     pinnedIds: Set<String>,
     onTogglePin: (String) -> Unit,
     onSelectAlbum: (Album) -> Unit = {}
@@ -3422,10 +3558,11 @@ private fun AlbumGridView(
             ) {
                 items(albums, key = { it.id }) { album ->
                     if (viewStyle == CollectionViewStyle.EDITORIAL_CARD) {
+                        val durMs = albumDurationMap[album.title.trim().lowercase()] ?: 0L
                         EditorialCollectionCard(
                             title = album.title,
                             subtitle = album.artist,
-                            metaText = "${album.trackCount} ${if (album.trackCount == 1) "track" else "tracks"}",
+                            metaText = formatCollectionMeta(album.trackCount, durMs),
                             artworkUri = album.artworkUri,
                             fallbackIcon = PrismIcons.Default.Album,
                             onClick = { onSelectAlbum(album) }
@@ -3570,6 +3707,7 @@ private fun ArtistListView(
     artistSortOption: ArtistSortOption = ArtistSortOption.NAME_ASC,
     viewStyle: CollectionViewStyle = CollectionViewStyle.COMFORTABLE_LIST,
     searchQuery: String = "",
+    artistDurationMap: Map<String, Long> = emptyMap(),
     pinnedIds: Set<String>,
     onTogglePin: (String) -> Unit,
     onSelectArtist: (Artist) -> Unit = {}
@@ -3674,10 +3812,11 @@ private fun ArtistListView(
         ) {
             items(artists, key = { it.id }) { artist ->
                 if (viewStyle == CollectionViewStyle.EDITORIAL_CARD) {
+                    val durMs = artistDurationMap[artist.name.trim().lowercase()] ?: 0L
                     EditorialCollectionCard(
                         title = artist.name,
                         subtitle = "${artist.albumCount} ${if (artist.albumCount == 1) "album" else "albums"}",
-                        metaText = "${artist.trackCount} ${if (artist.trackCount == 1) "track" else "tracks"}",
+                        metaText = formatCollectionMeta(artist.trackCount, durMs),
                         artworkUri = artist.artworkUri,
                         isCircular = true,
                         fallbackIcon = PrismIcons.Default.Person,
@@ -4512,6 +4651,25 @@ private fun LibrarySortBottomSheet(
                             }
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Most Played",
+                            isSelected = songSort == SongSortOption.MOST_PLAYED_PLAYS,
+                            directionLabel = "↓ Streams",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectSongSort(SongSortOption.MOST_PLAYED_PLAYS) }
+                        )
+                        SortGridTile(
+                            label = "Most Played",
+                            isSelected = songSort == SongSortOption.MOST_PLAYED_TIME,
+                            directionLabel = "↓ Time",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectSongSort(SongSortOption.MOST_PLAYED_TIME) }
+                        )
+                    }
                     SortGridTile(
                         label = "Device Order",
                         isSelected = isDeviceFamily,
@@ -4582,6 +4740,25 @@ private fun LibrarySortBottomSheet(
                             }
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Most Played",
+                            isSelected = albumSort == AlbumSortOption.MOST_PLAYED_PLAYS,
+                            directionLabel = "↓ Streams",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectAlbumSort(AlbumSortOption.MOST_PLAYED_PLAYS) }
+                        )
+                        SortGridTile(
+                            label = "Most Played",
+                            isSelected = albumSort == AlbumSortOption.MOST_PLAYED_TIME,
+                            directionLabel = "↓ Time",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectAlbumSort(AlbumSortOption.MOST_PLAYED_TIME) }
+                        )
+                    }
                 }
                 LibraryFilterChip.ARTISTS -> {
                     Row(
@@ -4609,6 +4786,25 @@ private fun LibrarySortBottomSheet(
                                     if (artistSort == ArtistSortOption.TRACK_COUNT_DESC) ArtistSortOption.TRACK_COUNT_ASC else ArtistSortOption.TRACK_COUNT_DESC
                                 )
                             }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SortGridTile(
+                            label = "Most Played",
+                            isSelected = artistSort == ArtistSortOption.MOST_PLAYED_PLAYS,
+                            directionLabel = "↓ Streams",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectArtistSort(ArtistSortOption.MOST_PLAYED_PLAYS) }
+                        )
+                        SortGridTile(
+                            label = "Most Played",
+                            isSelected = artistSort == ArtistSortOption.MOST_PLAYED_TIME,
+                            directionLabel = "↓ Time",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectArtistSort(ArtistSortOption.MOST_PLAYED_TIME) }
                         )
                     }
                     SortGridTile(

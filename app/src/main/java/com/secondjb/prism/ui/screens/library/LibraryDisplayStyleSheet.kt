@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.secondjb.prism.core.data.AllSongsQuickAction
 import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.icons.PrismIcons
 import com.secondjb.prism.ui.theme.CollectionViewStyle
@@ -60,6 +61,7 @@ import kotlinx.coroutines.delay
 data class CollectionPreviewItem(
     val title: String,
     val subtitle: String,
+    val metaText: String? = null,
     val artworkUri: String? = null,
     val isCircular: Boolean = false
 )
@@ -290,9 +292,9 @@ fun LibraryCollectionDisplayStyleSheet(
     val resolvedItems = remember(previewItems) {
         val isCirc = previewItems.firstOrNull()?.isCircular ?: false
         val placeholders = listOf(
-            CollectionPreviewItem("Midnight Mix", "18 tracks", null, isCirc),
-            CollectionPreviewItem("Still Water", "9 tracks", null, isCirc),
-            CollectionPreviewItem("Favorites", "12 tracks", null, isCirc)
+            CollectionPreviewItem("Midnight Mix", "Luna Vance", "18 tracks • 1h 4m", null, isCirc),
+            CollectionPreviewItem("Still Water", "Kenji Sato", "9 tracks • 34m", null, isCirc),
+            CollectionPreviewItem("Favorites", "Various Artists", "12 tracks • 45m", null, isCirc)
         )
         when {
             previewItems.size >= 3 -> previewItems.take(3)
@@ -381,7 +383,7 @@ fun LibraryCollectionDisplayStyleSheet(
                                         EditorialCollectionCard(
                                             title = item.title,
                                             subtitle = item.subtitle,
-                                            metaText = null,
+                                            metaText = item.metaText,
                                             artworkUri = item.artworkUri,
                                             isCircular = item.isCircular,
                                             fallbackIcon = fallbackIcon,
@@ -617,6 +619,8 @@ fun EditorialSongCard(
     onMoreClick: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    quickAction: AllSongsQuickAction = AllSongsQuickAction.PLAY_NEXT,
+    isLiked: Boolean = false,
     isSelected: Boolean = false,
     isPlaying: Boolean = false,
     onLongClick: (() -> Unit)? = null
@@ -702,20 +706,43 @@ fun EditorialSongCard(
                         showCheck = false
                     }
                 }
+                val isQueueFeedbackAction =
+                    quickAction == AllSongsQuickAction.ADD_TO_QUEUE ||
+                    quickAction == AllSongsQuickAction.PLAY_NEXT
                 Box(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
                         .clickable {
-                            feedbackNonce++
+                            if (isQueueFeedbackAction) {
+                                feedbackNonce++
+                            }
                             onPlayNext()
                         },
                     contentAlignment = Alignment.Center
                 ) {
+                    val quickIcon = when {
+                        isQueueFeedbackAction && showCheck -> PrismIcons.Default.Check
+                        quickAction == AllSongsQuickAction.FAVORITE -> {
+                            if (isLiked) PrismIcons.Default.Favorite else PrismIcons.Default.FavoriteBorder
+                        }
+                        quickAction == AllSongsQuickAction.ADD_TO_QUEUE -> PrismIcons.AutoMirrored.QueueMusic
+                        else -> PrismIcons.AutoMirrored.PlaylistAdd
+                    }
+                    val quickTint = when {
+                        isQueueFeedbackAction && showCheck -> MaterialTheme.colorScheme.primary
+                        quickAction == AllSongsQuickAction.FAVORITE && isLiked -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val quickDesc = when (quickAction) {
+                        AllSongsQuickAction.FAVORITE -> if (isLiked) "Remove from favorites" else "Add to favorites"
+                        AllSongsQuickAction.ADD_TO_QUEUE -> "Add to queue"
+                        AllSongsQuickAction.PLAY_NEXT -> "Play next"
+                    }
                     Icon(
-                        imageVector = if (showCheck) PrismIcons.Default.Check else PrismIcons.AutoMirrored.QueueMusic,
-                        contentDescription = "Play next",
-                        tint = if (showCheck) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        imageVector = quickIcon,
+                        contentDescription = quickDesc,
+                        tint = quickTint,
                         modifier = Modifier.size(24.dp)
                     )
                 }

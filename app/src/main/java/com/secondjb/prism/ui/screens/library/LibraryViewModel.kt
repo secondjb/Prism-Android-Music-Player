@@ -49,6 +49,8 @@ enum class SongSortOption(val label: String) {
     DURATION_ASC("Duration (Shortest)"),
     YEAR_DESC("Year (Newest)"),
     YEAR_ASC("Year (Oldest)"),
+    MOST_PLAYED_PLAYS("Most Played (Streams)"),
+    MOST_PLAYED_TIME("Most Played (Time)"),
     DEVICE_FAMILY_ORDER_DESC("Device Family Order (Desc)"),
     DEVICE_FAMILY_ORDER_ASC("Device Family Order (Asc)"),
     DEVICE_FAMILY_ORDER("Device Family Order")
@@ -62,7 +64,9 @@ enum class AlbumSortOption(val label: String) {
     YEAR_DESC("Year (Newest)"),
     YEAR_ASC("Year (Oldest)"),
     TRACK_COUNT_DESC("Tracks (Most)"),
-    TRACK_COUNT_ASC("Tracks (Least)")
+    TRACK_COUNT_ASC("Tracks (Least)"),
+    MOST_PLAYED_PLAYS("Most Played (Streams)"),
+    MOST_PLAYED_TIME("Most Played (Time)")
 }
 
 enum class ArtistSortOption(val label: String) {
@@ -71,7 +75,9 @@ enum class ArtistSortOption(val label: String) {
     TRACK_COUNT_DESC("Tracks (Most)"),
     TRACK_COUNT_ASC("Tracks (Least)"),
     ALBUM_COUNT_DESC("Albums (Most)"),
-    ALBUM_COUNT_ASC("Albums (Least)")
+    ALBUM_COUNT_ASC("Albums (Least)"),
+    MOST_PLAYED_PLAYS("Most Played (Streams)"),
+    MOST_PLAYED_TIME("Most Played (Time)")
 }
 
 enum class PlaylistSortOption(val label: String) {
@@ -88,6 +94,8 @@ fun isTrackScrollBubbleEnabled(sortOption: SongSortOption): Boolean {
     return when (sortOption) {
         SongSortOption.DATE_ADDED_DESC,
         SongSortOption.DATE_ADDED_ASC,
+        SongSortOption.MOST_PLAYED_PLAYS,
+        SongSortOption.MOST_PLAYED_TIME,
         SongSortOption.DEVICE_FAMILY_ORDER_DESC,
         SongSortOption.DEVICE_FAMILY_ORDER_ASC,
         SongSortOption.DEVICE_FAMILY_ORDER -> false
@@ -114,6 +122,8 @@ fun getTrackScrollBubbleLabel(track: Track?, sortOption: SongSortOption): String
         SongSortOption.YEAR_DESC -> track.year?.takeIf { it > 0 }?.toString()
         SongSortOption.DATE_ADDED_DESC,
         SongSortOption.DATE_ADDED_ASC,
+        SongSortOption.MOST_PLAYED_PLAYS,
+        SongSortOption.MOST_PLAYED_TIME,
         SongSortOption.DEVICE_FAMILY_ORDER_DESC,
         SongSortOption.DEVICE_FAMILY_ORDER_ASC,
         SongSortOption.DEVICE_FAMILY_ORDER -> null
@@ -121,7 +131,10 @@ fun getTrackScrollBubbleLabel(track: Track?, sortOption: SongSortOption): String
 }
 
 fun isAlbumScrollBubbleEnabled(sortOption: AlbumSortOption): Boolean {
-    return sortOption != AlbumSortOption.TRACK_COUNT_DESC && sortOption != AlbumSortOption.TRACK_COUNT_ASC
+    return sortOption != AlbumSortOption.TRACK_COUNT_DESC &&
+        sortOption != AlbumSortOption.TRACK_COUNT_ASC &&
+        sortOption != AlbumSortOption.MOST_PLAYED_PLAYS &&
+        sortOption != AlbumSortOption.MOST_PLAYED_TIME
 }
 
 fun getAlbumScrollBubbleLabel(album: Album?, sortOption: AlbumSortOption): String? {
@@ -134,7 +147,9 @@ fun getAlbumScrollBubbleLabel(album: Album?, sortOption: AlbumSortOption): Strin
         AlbumSortOption.YEAR_ASC,
         AlbumSortOption.YEAR_DESC -> album.year?.takeIf { it > 0 }?.toString()
         AlbumSortOption.TRACK_COUNT_DESC,
-        AlbumSortOption.TRACK_COUNT_ASC -> null
+        AlbumSortOption.TRACK_COUNT_ASC,
+        AlbumSortOption.MOST_PLAYED_PLAYS,
+        AlbumSortOption.MOST_PLAYED_TIME -> null
     }
 }
 
@@ -236,6 +251,12 @@ data class LibraryUiState(
     val pcTrackOrderList: List<String> = emptyList(),
     val pinnedIds: Set<String> = emptySet(),
     val artistSplitSnapshot: ArtistSplitSnapshot = ArtistSplitSnapshot(),
+    val songPlaysMap: Map<String, Int> = emptyMap(),
+    val songTimeMap: Map<String, Long> = emptyMap(),
+    val albumPlaysMap: Map<String, Int> = emptyMap(),
+    val albumTimeMap: Map<String, Long> = emptyMap(),
+    val artistPlaysMap: Map<String, Int> = emptyMap(),
+    val artistTimeMap: Map<String, Long> = emptyMap(),
     val isLoading: Boolean = false,
     internal val precomputedFilteredTracks: List<Track>? = null,
     internal val precomputedFilteredAlbums: List<Album>? = null,
@@ -263,6 +284,12 @@ data class LibraryUiState(
             SongSortOption.DURATION_ASC -> compareBy<Track> { it.durationMs }.thenBy { it.title.lowercase() }
             SongSortOption.YEAR_DESC -> compareByDescending<Track> { it.year ?: 0 }.thenBy { it.title.lowercase() }
             SongSortOption.YEAR_ASC -> compareBy<Track> { it.year ?: 9999 }.thenBy { it.title.lowercase() }
+            SongSortOption.MOST_PLAYED_PLAYS -> compareByDescending<Track> {
+                songPlaysMap["${it.title.lowercase()}::${it.artist.lowercase()}"] ?: 0
+            }.thenBy { it.title.lowercase() }
+            SongSortOption.MOST_PLAYED_TIME -> compareByDescending<Track> {
+                songTimeMap["${it.title.lowercase()}::${it.artist.lowercase()}"] ?: 0L
+            }.thenBy { it.title.lowercase() }
             SongSortOption.DEVICE_FAMILY_ORDER_DESC,
             SongSortOption.DEVICE_FAMILY_ORDER -> {
                 val map = pcIndexMap
@@ -359,6 +386,14 @@ data class LibraryUiState(
             AlbumSortOption.YEAR_ASC -> compareBy<Album> { it.year ?: 9999 }.thenBy { it.title.lowercase() }
             AlbumSortOption.TRACK_COUNT_DESC -> compareByDescending<Album> { it.trackCount }.thenBy { it.title.lowercase() }
             AlbumSortOption.TRACK_COUNT_ASC -> compareBy<Album> { it.trackCount }.thenBy { it.title.lowercase() }
+            AlbumSortOption.MOST_PLAYED_PLAYS -> compareByDescending<Album> {
+                albumPlaysMap["${it.title.lowercase()}::${it.artist.lowercase()}"]
+                    ?: albumPlaysMap[it.title.lowercase()] ?: 0
+            }.thenBy { it.title.lowercase() }
+            AlbumSortOption.MOST_PLAYED_TIME -> compareByDescending<Album> {
+                albumTimeMap["${it.title.lowercase()}::${it.artist.lowercase()}"]
+                    ?: albumTimeMap[it.title.lowercase()] ?: 0L
+            }.thenBy { it.title.lowercase() }
         }
     }
 
@@ -378,6 +413,12 @@ data class LibraryUiState(
             ArtistSortOption.TRACK_COUNT_ASC -> compareBy { it.trackCount }
             ArtistSortOption.ALBUM_COUNT_DESC -> compareByDescending { it.albumCount }
             ArtistSortOption.ALBUM_COUNT_ASC -> compareBy { it.albumCount }
+            ArtistSortOption.MOST_PLAYED_PLAYS -> compareByDescending<Artist> {
+                artistPlaysMap[it.name.lowercase()] ?: 0
+            }.thenBy { it.name.lowercase() }
+            ArtistSortOption.MOST_PLAYED_TIME -> compareByDescending<Artist> {
+                artistTimeMap[it.name.lowercase()] ?: 0L
+            }.thenBy { it.name.lowercase() }
         }
     }
 
@@ -435,6 +476,7 @@ class LibraryViewModel(
     private val artistImageRepository: com.secondjb.prism.core.data.ArtistImageRepository? = null,
     private val preferencesRepository: com.secondjb.prism.core.data.PrismPreferencesRepository? = null,
     private val artistSplitRepository: ArtistSplitRepository? = null,
+    private val statsRepository: com.secondjb.prism.core.stats.ListeningStatsRepository? = null,
     initialFilterChip: LibraryFilterChip = LibraryFilterChip.ALL_SONGS,
     preferInitialFilterChip: Boolean = false
 ) : ViewModel() {
@@ -634,6 +676,67 @@ class LibraryViewModel(
                     }
             }
         }
+        statsRepository?.let { statsRepo ->
+            viewModelScope.launch {
+                statsRepo.statsUpdateTrigger.collect {
+                    refreshStatsMaps(statsRepo)
+                }
+            }
+        }
+    }
+
+    private data class StatsSortMaps(
+        val songPlays: Map<String, Int>,
+        val songTime: Map<String, Long>,
+        val albumPlays: Map<String, Int>,
+        val albumTime: Map<String, Long>,
+        val artistPlays: Map<String, Int>,
+        val artistTime: Map<String, Long>
+    )
+
+    private suspend fun refreshStatsMaps(statsRepo: com.secondjb.prism.core.stats.ListeningStatsRepository) {
+        val maps = withContext(Dispatchers.IO) {
+            val events = statsRepo.fetchListeningEvents(
+                range = com.secondjb.prism.core.stats.StatsFilterRange.ALL_TIME
+            )
+            val songPlays = HashMap<String, Int>()
+            val songTime = HashMap<String, Long>()
+            val albumPlays = HashMap<String, Int>()
+            val albumTime = HashMap<String, Long>()
+            val artistPlays = HashMap<String, Int>()
+            val artistTime = HashMap<String, Long>()
+            for (e in events) {
+                val artistLower = e.artistName.lowercase()
+                val songKey = "${e.songTitle.lowercase()}::$artistLower"
+                songPlays[songKey] = (songPlays[songKey] ?: 0) + 1
+                songTime[songKey] = (songTime[songKey] ?: 0L) + e.durationMs
+
+                artistPlays[artistLower] = (artistPlays[artistLower] ?: 0) + 1
+                artistTime[artistLower] = (artistTime[artistLower] ?: 0L) + e.durationMs
+
+                val alb = e.albumName
+                if (!alb.isNullOrBlank()) {
+                    val albLower = alb.lowercase()
+                    val albArtistKey = "$albLower::$artistLower"
+                    albumPlays[albArtistKey] = (albumPlays[albArtistKey] ?: 0) + 1
+                    albumTime[albArtistKey] = (albumTime[albArtistKey] ?: 0L) + e.durationMs
+                    albumPlays[albLower] = (albumPlays[albLower] ?: 0) + 1
+                    albumTime[albLower] = (albumTime[albLower] ?: 0L) + e.durationMs
+                }
+            }
+            StatsSortMaps(songPlays, songTime, albumPlays, albumTime, artistPlays, artistTime)
+        }
+        _uiState.update { curr ->
+            curr.copy(
+                songPlaysMap = maps.songPlays,
+                songTimeMap = maps.songTime,
+                albumPlaysMap = maps.albumPlays,
+                albumTimeMap = maps.albumTime,
+                artistPlaysMap = maps.artistPlays,
+                artistTimeMap = maps.artistTime
+            )
+        }
+        scheduleFilterRecompute()
     }
 
     fun loadLibrary(forceRefresh: Boolean = false) {
