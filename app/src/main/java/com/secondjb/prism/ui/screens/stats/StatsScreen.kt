@@ -1131,25 +1131,27 @@ private fun PeriodScrubberBar(
         shadowElevation = 8.dp
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // Period stepper row: < | label | >
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(
                     onClick = { onStepPeriod(-1) },
                     enabled = canStepBack,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = PrismIcons.Default.ChevronRight,
                         contentDescription = "Previous period",
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(18.dp)
                             .graphicsLayer { rotationZ = 180f }
                     )
                 }
@@ -1166,12 +1168,12 @@ private fun PeriodScrubberBar(
                 IconButton(
                     onClick = { onStepPeriod(1) },
                     enabled = canStepForward,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = PrismIcons.Default.ChevronRight,
                         contentDescription = "Next period",
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -1206,7 +1208,7 @@ private fun PeriodScrubberBar(
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp)
+                            modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp)
                         )
                     }
                 }
