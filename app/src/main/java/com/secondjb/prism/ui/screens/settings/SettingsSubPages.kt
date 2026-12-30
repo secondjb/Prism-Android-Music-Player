@@ -116,7 +116,8 @@ internal enum class SettingsCategory(
     LIBRARY("Library & Folders", PrismIcons.Default.Folder),
     COMPANION("Companion Sync", PrismIcons.Default.Sync),
     STATS("Listening Stats", PrismIcons.Default.GraphicEq),
-    ABOUT("About & Updates", PrismIcons.Default.Info)
+    ABOUT("About & Updates", PrismIcons.Default.Info),
+    TRACK_ACTIONS_EDITOR("Track Actions", PrismIcons.Default.Edit)
 }
 
 internal fun settingsGroupShape(index: Int, count: Int): RoundedCornerShape {
@@ -370,6 +371,7 @@ internal fun <T> SegmentedPillRow(
 internal fun AppearanceAndUiSettingsPage(
     prefs: PrismPreferences,
     preferencesRepository: PrismPreferencesRepository,
+    onOpenTrackActionsEditor: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -559,30 +561,48 @@ internal fun AppearanceAndUiSettingsPage(
             )
         }
 
-        // Track Actions Sheet Layout Editor
+        // Track Actions Sheet Layout Editor Entry
         item {
-            SettingsSectionHeader(
-                title = "Track Actions Sheet",
-                trailing = {
-                    TextButton(
-                        onClick = {
-                            preferencesRepository.setTrackActionsOrder(DefaultTrackActionsOrder)
-                            preferencesRepository.setTrackActionsHidden(emptySet())
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text("Reset")
-                    }
-                }
-            )
+            SettingsSectionHeader(title = "Track Actions Sheet")
         }
         item {
-            TrackActionsEditorCard(
-                order = prefs.trackActionsOrder,
-                hidden = prefs.trackActionsHidden,
-                onOrderChange = { preferencesRepository.setTrackActionsOrder(it) },
-                onHiddenChange = { preferencesRepository.setTrackActionsHidden(it) }
-            )
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable(onClick = onOpenTrackActionsEditor)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Track Actions Sheet",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val count = prefs.trackActionRows.flatten().size
+                        val rowCount = prefs.trackActionRows.size
+                        Text(
+                            text = "$count actions in $rowCount row${if (rowCount == 1) "" else "s"} • Open Editor",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = PrismIcons.Default.ChevronRight,
+                        contentDescription = "Open Editor",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
     }
 
@@ -896,8 +916,16 @@ private fun SeekbarStylePickerGrid(
     )
     val previewPositionMs = (animatedProgress * 100000f).toLong().coerceIn(0L, 100000L)
 
+    val availableStyles = remember(isMiniPreview) {
+        if (isMiniPreview) {
+            listOf(SeekbarStyle.STANDARD, SeekbarStyle.COMET)
+        } else {
+            SeekbarStyle.entries
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SeekbarStyle.entries.chunked(2).forEach { pair ->
+        availableStyles.chunked(2).forEach { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1275,6 +1303,9 @@ internal fun PlaybackAndAudioSettingsPage(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
+    var syncJustCompleted by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 140.dp),
@@ -1768,6 +1799,9 @@ internal fun CompanionSyncSettingsPage(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
+    var syncJustCompleted by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 140.dp),
@@ -1804,15 +1838,40 @@ internal fun CompanionSyncSettingsPage(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                val syncBg by animateColorAsState(
+                    targetValue = if (syncJustCompleted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "companionSyncBg"
+                )
+                val syncFg by animateColorAsState(
+                    targetValue = if (syncJustCompleted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                    animationSpec = tween(180),
+                    label = "companionSyncFg"
+                )
                 OutlinedButton(
-                    onClick = onSyncStatsNow,
+                    onClick = {
+                        onSyncStatsNow()
+                        syncJustCompleted = true
+                        scope.launch {
+                            delay(2500L)
+                            syncJustCompleted = false
+                        }
+                    },
                     enabled = isDesktopConnected,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = syncBg,
+                        contentColor = syncFg
+                    )
                 ) {
-                    Icon(PrismIcons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        imageVector = if (syncJustCompleted) PrismIcons.Default.Check else PrismIcons.Default.Sync,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text("Sync Stats Now")
+                    Text(if (syncJustCompleted) "Synced" else "Sync Stats Now")
                 }
             }
         }
@@ -2008,8 +2067,31 @@ internal fun ListeningStatsSettingsPage(
     val statsRepository = remember(context) { ListeningStatsRepository(context) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var isBackingUp by remember { mutableStateOf(false) }
+    var isRestoring by remember { mutableStateOf(false) }
+    var syncJustCompleted by remember { mutableStateOf(false) }
     var lastBackupSummary by remember { mutableStateOf(StatsBackupManager.getLastBackupSummary(context)) }
     var backupError by remember { mutableStateOf<String?>(null) }
+    var restoreMessage by remember { mutableStateOf<String?>(null) }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null && !isRestoring) {
+            isRestoring = true
+            backupError = null
+            restoreMessage = null
+            scope.launch {
+                StatsBackupManager.restoreStatsFromUri(context, uri, statsRepository)
+                    .onSuccess { count ->
+                        restoreMessage = "Imported $count listening events"
+                    }
+                    .onFailure { err ->
+                        backupError = err.message ?: "Import failed"
+                    }
+                isRestoring = false
+            }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -2077,11 +2159,13 @@ internal fun ListeningStatsSettingsPage(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = backupError ?: lastBackupSummary?.let { "Last backup: $it" } ?: "No backup yet",
+                            text = backupError ?: restoreMessage ?: lastBackupSummary?.let { "Last backup: $it" } ?: "No backup yet",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (backupError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = when {
+                                backupError != null -> MaterialTheme.colorScheme.error
+                                restoreMessage != null -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                     FilledTonalButton(
@@ -2089,6 +2173,7 @@ internal fun ListeningStatsSettingsPage(
                             if (!isBackingUp) {
                                 isBackingUp = true
                                 backupError = null
+                                restoreMessage = null
                                 scope.launch {
                                     val result = StatsBackupManager.backupStats(context, statsRepository)
                                     result.onSuccess {
@@ -2115,6 +2200,53 @@ internal fun ListeningStatsSettingsPage(
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                        enabled = !isRestoring,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        if (isRestoring) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Import backup", maxLines = 1)
+                        }
+                    }
+                    if (lastBackupSummary != null) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (!isRestoring) {
+                                    isRestoring = true
+                                    backupError = null
+                                    restoreMessage = null
+                                    scope.launch {
+                                        StatsBackupManager.restoreLatestBackup(context, statsRepository)
+                                            .onSuccess { count ->
+                                                restoreMessage = "Restored $count listening events"
+                                            }
+                                            .onFailure { err ->
+                                                backupError = err.message ?: "Restore failed"
+                                            }
+                                        isRestoring = false
+                                    }
+                                }
+                            },
+                            enabled = !isRestoring,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text("Restore latest", maxLines = 1)
+                        }
+                    }
+                }
             }
         }
 
@@ -2126,13 +2258,30 @@ internal fun ListeningStatsSettingsPage(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val syncBg by animateColorAsState(
+                        targetValue = if (syncJustCompleted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        animationSpec = tween(180),
+                        label = "statsSyncBg"
+                    )
+                    val syncFg by animateColorAsState(
+                        targetValue = if (syncJustCompleted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        animationSpec = tween(180),
+                        label = "statsSyncFg"
+                    )
                     FilledTonalButton(
-                        onClick = onSyncStatsNow,
+                        onClick = {
+                            onSyncStatsNow()
+                            syncJustCompleted = true
+                            scope.launch {
+                                delay(2500L)
+                                syncJustCompleted = false
+                            }
+                        },
                         enabled = isDesktopConnected,
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.onSurface
+                            containerColor = syncBg,
+                            contentColor = syncFg
                         ),
                         shape = RoundedCornerShape(14.dp)
                     ) {
@@ -2140,9 +2289,13 @@ internal fun ListeningStatsSettingsPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(PrismIcons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = if (syncJustCompleted) PrismIcons.Default.Check else PrismIcons.Default.Sync,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text("Sync Now", maxLines = 1)
+                            Text(if (syncJustCompleted) "Synced" else "Sync Now", maxLines = 1)
                         }
                     }
                     OutlinedButton(
@@ -2172,7 +2325,7 @@ internal fun ListeningStatsSettingsPage(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Clear Listening History?") },
             text = {
-                Text("This clears your local listening history on this phone, including play counts and listening time. Your audio files will not be deleted.")
+                Text("This clears listening history on this phone only. To clear both devices, disconnect from Desktop first and clear each individually.")
             },
             confirmButton = {
                 Button(
@@ -2263,9 +2416,23 @@ internal fun AboutSettingsPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = PrismIcons.Default.GitHub,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "GitHub Repository",

@@ -16,6 +16,7 @@ import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.theme.ArtworkDisplayMode
 import com.secondjb.prism.ui.theme.CollectionViewStyle
 import com.secondjb.prism.ui.theme.ColorSource
+import com.secondjb.prism.ui.theme.DefaultTrackActionRows
 import com.secondjb.prism.ui.theme.DefaultTrackActionsOrder
 import com.secondjb.prism.ui.theme.LyricsPresentationMode
 import com.secondjb.prism.ui.theme.NavShortcutAction
@@ -126,6 +127,7 @@ data class PrismPreferences(
     val playlistsViewStyle: String = CollectionViewStyle.GRID_2COL.key,
     val showFormatBadgeInLibrary: Boolean = true,
     val trackActionsOrder: List<String> = DefaultTrackActionsOrder,
+    val trackActionRows: List<List<String>> = DefaultTrackActionRows,
     val trackActionsHidden: Set<String> = emptySet(),
 
     // Listening Stats & Companion Sync
@@ -200,6 +202,7 @@ class PrismPreferencesRepository internal constructor(
             playlistsViewStyle = CollectionViewStyle.fromKey(prefs.getString(KEY_PLAYLISTS_VIEW_STYLE, CollectionViewStyle.GRID_2COL.key), CollectionViewStyle.GRID_2COL).key,
             showFormatBadgeInLibrary = prefs.getBoolean(KEY_SHOW_FORMAT_BADGE_IN_LIBRARY, true),
             trackActionsOrder = loadTrackActionsOrder(),
+            trackActionRows = loadTrackActionRows(),
             trackActionsHidden = prefs.getStringSet(KEY_TRACK_ACTIONS_HIDDEN, emptySet())?.toSet() ?: emptySet(),
             autoSyncStats = prefs.getBoolean(KEY_AUTO_SYNC_STATS, true),
             autoBackupStats = prefs.getBoolean(KEY_AUTO_BACKUP_STATS, true),
@@ -533,13 +536,68 @@ class PrismPreferencesRepository internal constructor(
     private fun loadTrackActionsOrder(): List<String> {
         val raw = prefs.getString(KEY_TRACK_ACTIONS_ORDER, null) ?: return DefaultTrackActionsOrder
         val parsed = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        return if (parsed.isEmpty()) DefaultTrackActionsOrder else parsed
+        if (parsed.isEmpty()) return DefaultTrackActionsOrder
+        val isLegacyDefault = parsed.firstOrNull()?.equals("play_next", ignoreCase = true) == true &&
+            (parsed.any { it.equals("go_to_album", ignoreCase = true) } ||
+                parsed.any { it.equals("go_to_artist", ignoreCase = true) })
+        if (isLegacyDefault) {
+            prefs.edit().putString(KEY_TRACK_ACTIONS_ORDER, DefaultTrackActionsOrder.joinToString(",")).apply()
+            return DefaultTrackActionsOrder
+        }
+        return parsed
+    }
+
+    private fun loadTrackActionRows(): List<List<String>> {
+        val rawRows = prefs.getString(KEY_TRACK_ACTION_ROWS, null)
+        if (!rawRows.isNullOrBlank()) {
+            val parsedRows = rawRows.split('|')
+                .map { row -> row.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
+                .filter { it.isNotEmpty() }
+            if (parsedRows.isNotEmpty()) return parsedRows
+        }
+        // Auto-migrate legacy order to clean 2x2 DefaultTrackActionRows
+        val legacyRaw = prefs.getString(KEY_TRACK_ACTIONS_ORDER, null)
+        if (!legacyRaw.isNullOrBlank()) {
+            val parsed = legacyRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val isLegacyDefault = parsed.firstOrNull()?.equals("play_next", ignoreCase = true) == true &&
+                (parsed.any { it.equals("go_to_album", ignoreCase = true) } ||
+                    parsed.any { it.equals("go_to_artist", ignoreCase = true) })
+            if (isLegacyDefault) {
+                saveTrackActionRowsInternal(DefaultTrackActionRows)
+                return DefaultTrackActionRows
+            }
+        }
+        return DefaultTrackActionRows
+    }
+
+    private fun saveTrackActionRowsInternal(rows: List<List<String>>) {
+        val serialized = rows.joinToString("|") { row -> row.joinToString(",") }
+        prefs.edit().putString(KEY_TRACK_ACTION_ROWS, serialized).apply()
+    }
+
+    fun setTrackActionRows(rows: List<List<String>>) {
+        val normalized = rows
+            .map { row -> row.map { it.trim() }.filter { it.isNotEmpty() }.take(4) }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { DefaultTrackActionRows }
+        saveTrackActionRowsInternal(normalized)
+        val flattened = normalized.flatten()
+        prefs.edit().putString(KEY_TRACK_ACTIONS_ORDER, flattened.joinToString(",")).apply()
+        _preferences.value = _preferences.value.copy(
+            trackActionRows = normalized,
+            trackActionsOrder = flattened
+        )
     }
 
     fun setTrackActionsOrder(order: List<String>) {
         val normalized = if (order.isEmpty()) DefaultTrackActionsOrder else order
+        val rows = normalized.chunked(2)
         prefs.edit().putString(KEY_TRACK_ACTIONS_ORDER, normalized.joinToString(",")).apply()
-        _preferences.value = _preferences.value.copy(trackActionsOrder = normalized)
+        saveTrackActionRowsInternal(rows)
+        _preferences.value = _preferences.value.copy(
+            trackActionsOrder = normalized,
+            trackActionRows = rows
+        )
     }
 
     fun setTrackActionsHidden(hidden: Set<String>) {
@@ -725,6 +783,7 @@ class PrismPreferencesRepository internal constructor(
         private const val KEY_PLAYLISTS_VIEW_STYLE = "key_playlists_view_style"
         private const val KEY_SHOW_FORMAT_BADGE_IN_LIBRARY = "key_show_format_badge_in_library"
         private const val KEY_TRACK_ACTIONS_ORDER = "key_track_actions_order"
+        private const val KEY_TRACK_ACTION_ROWS = "key_track_action_rows"
         private const val KEY_TRACK_ACTIONS_HIDDEN = "key_track_actions_hidden"
         private const val KEY_PAIRED_DEVICES = "key_paired_devices"
         private const val KEY_AUTO_SYNC_STATS = "key_auto_sync_stats"

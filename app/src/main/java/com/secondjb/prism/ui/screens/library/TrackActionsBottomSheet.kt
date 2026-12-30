@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,6 +61,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -69,6 +71,7 @@ import com.secondjb.prism.core.stats.ListeningStatsRepository
 import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.components.ClickableArtistLinks
 import com.secondjb.prism.ui.icons.PrismIcons
+import com.secondjb.prism.ui.theme.DefaultTrackActionRows
 import com.secondjb.prism.ui.theme.DefaultTrackActionsOrder
 import com.secondjb.prism.ui.theme.PillShape
 import java.text.NumberFormat
@@ -99,6 +102,7 @@ fun TrackActionsBottomSheet(
     onOpenTrackStats: ((Track) -> Unit)? = null,
     trackStats: EntityListeningStats? = null,
     visibleActionIds: List<String> = DefaultTrackActionsOrder,
+    actionRows: List<List<String>>? = null,
     hiddenActionIds: Set<String> = emptySet()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -191,44 +195,51 @@ fun TrackActionsBottomSheet(
 
             Spacer(Modifier.height(12.dp))
 
-            // Animated Tab Content
-            AnimatedContent(
-                targetState = selectedTab,
-                transitionSpec = {
-                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                },
-                label = "trackSheetTab"
-            ) { tab ->
-                if (tab == 0) {
-                    TrackOptionsTab(
-                        isInPlaylist = isInPlaylist,
-                        visibleActionIds = visibleActionIds,
-                        hiddenActionIds = hiddenActionIds,
-                        onPlayNow = onPlayNow,
-                        onPlayNext = onPlayNext,
-                        onAddToQueue = onAddToQueue,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onRemoveFromPlaylist = onRemoveFromPlaylist,
-                        onGoToQueue = onGoToQueue,
-                        onGoToAlbum = { onGoToAlbum(track.album) },
-                        onGoToArtist = {
-                            effectiveArtists.firstOrNull()?.let(onGoToArtist)
-                        },
-                        onDismiss = onDismiss
-                    )
-                } else {
-                    TrackInfoTab(
-                        track = track,
-                        trackStats = loadedStats,
-                        hasManualSplitOverride = hasManualSplitOverride,
-                        effectiveArtists = effectiveArtists,
-                        onOpenTrackStats = onOpenTrackStats,
-                        onGoToAlbum = onGoToAlbum,
-                        onEditArtistSplit = if (onSaveArtistSplit != null && track.artist.isNotBlank()) {
-                            { showEditSplitDialog = true }
-                        } else null,
-                        onDismiss = onDismiss
-                    )
+            // Animated Tab Content (bounded so bottom Options | Info bar is ALWAYS pinned on-screen)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+            ) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                    },
+                    label = "trackSheetTab"
+                ) { tab ->
+                    if (tab == 0) {
+                        TrackOptionsTab(
+                            isInPlaylist = isInPlaylist,
+                            visibleActionIds = visibleActionIds,
+                            actionRows = actionRows,
+                            hiddenActionIds = hiddenActionIds,
+                            onPlayNow = onPlayNow,
+                            onPlayNext = onPlayNext,
+                            onAddToQueue = onAddToQueue,
+                            onAddToPlaylist = onAddToPlaylist,
+                            onRemoveFromPlaylist = onRemoveFromPlaylist,
+                            onGoToQueue = onGoToQueue,
+                            onGoToAlbum = { onGoToAlbum(track.album) },
+                            onGoToArtist = {
+                                effectiveArtists.firstOrNull()?.let(onGoToArtist)
+                            },
+                            onDismiss = onDismiss
+                        )
+                    } else {
+                        TrackInfoTab(
+                            track = track,
+                            trackStats = loadedStats,
+                            hasManualSplitOverride = hasManualSplitOverride,
+                            effectiveArtists = effectiveArtists,
+                            onOpenTrackStats = onOpenTrackStats,
+                            onGoToAlbum = onGoToAlbum,
+                            onEditArtistSplit = if (onSaveArtistSplit != null && track.artist.isNotBlank()) {
+                                { showEditSplitDialog = true }
+                            } else null,
+                            onDismiss = onDismiss
+                        )
+                    }
                 }
             }
 
@@ -326,71 +337,80 @@ private fun SheetSegmentButton(
     }
 }
 
-private data class TrackActionSpec(
+internal data class TrackActionTileSpec(
     val id: String,
     val icon: ImageVector,
     val label: String,
+    val shortLabel: String,
     val containerColor: Color,
     val contentColor: Color
 )
 
 @Composable
-private fun resolveTrackActionSpec(rawId: String): TrackActionSpec? {
+internal fun resolveTrackActionSpec(rawId: String): TrackActionTileSpec? {
     val id = rawId.lowercase(Locale.ROOT)
     return when (id) {
-        "play_now" -> TrackActionSpec(
+        "play_now" -> TrackActionTileSpec(
             id = "play_now",
             icon = PrismIcons.Default.PlayArrow,
             label = "Play Now",
+            shortLabel = "Play",
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer
         )
-        "play_next" -> TrackActionSpec(
+        "play_next" -> TrackActionTileSpec(
             id = "play_next",
             icon = PrismIcons.Default.SkipNext,
             label = "Play Next",
+            shortLabel = "Next",
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
         )
-        "add_to_playlist" -> TrackActionSpec(
+        "add_to_playlist" -> TrackActionTileSpec(
             id = "add_to_playlist",
             icon = PrismIcons.Default.PlaylistAdd,
             label = "Add to Playlist",
+            shortLabel = "Playlist",
             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer
         )
-        "add_to_queue" -> TrackActionSpec(
+        "add_to_queue" -> TrackActionTileSpec(
             id = "add_to_queue",
             icon = PrismIcons.AutoMirrored.QueueMusic,
             label = "Add to Queue",
+            shortLabel = "Queue",
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface
         )
-        "remove_from_playlist", "delete" -> TrackActionSpec(
+        "remove_from_playlist", "delete" -> TrackActionTileSpec(
             id = id,
             icon = PrismIcons.Default.Delete,
             label = "Remove",
+            shortLabel = "Remove",
             containerColor = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer
         )
-        "go_to_queue" -> TrackActionSpec(
+        "go_to_queue" -> TrackActionTileSpec(
             id = "go_to_queue",
             icon = PrismIcons.AutoMirrored.List,
             label = "Go to Queue",
+            shortLabel = "Go Queue",
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface
         )
-        "go_to_album" -> TrackActionSpec(
+        "go_to_album" -> TrackActionTileSpec(
             id = "go_to_album",
             icon = PrismIcons.Default.Album,
             label = "Go to Album",
+            shortLabel = "Album",
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface
         )
-        "go_to_artist" -> TrackActionSpec(
+        "go_to_artist" -> TrackActionTileSpec(
             id = "go_to_artist",
             icon = PrismIcons.Default.Person,
             label = "Go to Artist",
+            shortLabel = "Artist",
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface
         )
@@ -408,41 +428,67 @@ fun TrackActionGrid(
     selectedActionId: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val rows = remember(actionIds) { actionIds.chunked(2) }
+    TrackActionGrid(
+        rows = rows,
+        hiddenIds = hiddenIds,
+        isInPlaylist = isInPlaylist,
+        onActionClick = onActionClick,
+        onActionDoubleClick = onActionDoubleClick,
+        selectedActionId = selectedActionId,
+        modifier = modifier
+    )
+}
+
+@JvmName("TrackActionGridByRows")
+@Composable
+fun TrackActionGrid(
+    rows: List<List<String>>,
+    hiddenIds: Set<String> = emptySet(),
+    isInPlaylist: Boolean = false,
+    onActionClick: (String) -> Unit,
+    onActionDoubleClick: ((String) -> Unit)? = null,
+    selectedActionId: String? = null,
+    modifier: Modifier = Modifier
+) {
     val normalizedHidden = remember(hiddenIds) { hiddenIds.map { it.lowercase(Locale.ROOT) }.toSet() }
     val normalizedSelected = selectedActionId?.lowercase(Locale.ROOT)
-
-    val visibleActions = actionIds
-        .map { it.lowercase(Locale.ROOT) }
-        .distinct()
-        .filter { id ->
-            id !in normalizedHidden &&
-                ((id != "remove_from_playlist" && id != "delete") || isInPlaylist)
-        }
-        .mapNotNull { id -> resolveTrackActionSpec(id) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        visibleActions.chunked(2).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                rowItems.forEach { spec ->
-                    ExpressiveActionTile(
-                        icon = spec.icon,
-                        label = spec.label,
-                        containerColor = spec.containerColor,
-                        contentColor = spec.contentColor,
-                        selected = normalizedSelected == spec.id,
-                        onClick = { onActionClick(spec.id) },
-                        onDoubleClick = onActionDoubleClick?.let { cb -> { cb(spec.id) } },
-                        modifier = Modifier.weight(1f)
-                    )
+        rows.forEach { rawRow ->
+            val seen = mutableSetOf<String>()
+            val rowSpecs = rawRow
+                .map { it.lowercase(Locale.ROOT) }
+                .filter { seen.add(it) }
+                .filter { id ->
+                    id !in normalizedHidden &&
+                        ((id != "remove_from_playlist" && id != "delete") || isInPlaylist)
                 }
-                if (rowItems.size == 1) {
-                    Spacer(Modifier.weight(1f))
+                .take(4)
+                .mapNotNull { id -> resolveTrackActionSpec(id) }
+
+            if (rowSpecs.isNotEmpty()) {
+                val isCompact = rowSpecs.size >= 3
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp)
+                ) {
+                    rowSpecs.forEach { spec ->
+                        ExpressiveActionTile(
+                            icon = spec.icon,
+                            label = if (isCompact) spec.shortLabel else spec.label,
+                            containerColor = spec.containerColor,
+                            contentColor = spec.contentColor,
+                            selected = normalizedSelected == spec.id,
+                            compact = isCompact,
+                            onClick = { onActionClick(spec.id) },
+                            onDoubleClick = onActionDoubleClick?.let { cb -> { cb(spec.id) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -453,6 +499,7 @@ fun TrackActionGrid(
 private fun TrackOptionsTab(
     isInPlaylist: Boolean,
     visibleActionIds: List<String>,
+    actionRows: List<List<String>>?,
     hiddenActionIds: Set<String>,
     onPlayNow: (() -> Unit)?,
     onPlayNext: () -> Unit,
@@ -464,19 +511,24 @@ private fun TrackOptionsTab(
     onGoToArtist: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val effectiveActionIds = remember(visibleActionIds, isInPlaylist, onRemoveFromPlaylist) {
-        val base = if (visibleActionIds.isNotEmpty()) visibleActionIds else DefaultTrackActionsOrder
-        if (isInPlaylist && onRemoveFromPlaylist != null &&
-            base.none { it.equals("remove_from_playlist", ignoreCase = true) || it.equals("delete", ignoreCase = true) }
-        ) {
-            base + "remove_from_playlist"
+    val effectiveRows = remember(actionRows, visibleActionIds, isInPlaylist, onRemoveFromPlaylist) {
+        val baseRows = when {
+            !actionRows.isNullOrEmpty() -> actionRows
+            visibleActionIds.isNotEmpty() -> visibleActionIds.chunked(2)
+            else -> DefaultTrackActionRows
+        }
+        val hasRemove = baseRows.flatten().any {
+            it.equals("remove_from_playlist", ignoreCase = true) || it.equals("delete", ignoreCase = true)
+        }
+        if (isInPlaylist && onRemoveFromPlaylist != null && !hasRemove) {
+            baseRows + listOf(listOf("remove_from_playlist"))
         } else {
-            base
+            baseRows
         }
     }
 
     TrackActionGrid(
-        actionIds = effectiveActionIds,
+        rows = effectiveRows,
         hiddenIds = hiddenActionIds,
         isInPlaylist = isInPlaylist && onRemoveFromPlaylist != null,
         onActionClick = { actionId ->
@@ -515,7 +567,9 @@ private fun TrackOptionsTab(
                 }
             }
         },
-        modifier = Modifier.padding(horizontal = 24.dp)
+        modifier = Modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
     )
 }
 
@@ -527,16 +581,17 @@ private fun ExpressiveActionTile(
     containerColor: Color,
     contentColor: Color,
     selected: Boolean = false,
+    compact: Boolean = false,
     onClick: () -> Unit,
     onDoubleClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(if (compact) 16.dp else 20.dp)
     Surface(
         shape = shape,
         color = containerColor,
         modifier = modifier
-            .height(84.dp)
+            .height(if (compact) 76.dp else 84.dp)
             .clip(shape)
             .then(
                 if (selected) {
@@ -551,7 +606,7 @@ private fun ExpressiveActionTile(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = if (compact) 6.dp else 12.dp, vertical = if (compact) 8.dp else 10.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -559,14 +614,15 @@ private fun ExpressiveActionTile(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(if (compact) 22.dp else 24.dp)
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = contentColor,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -690,28 +746,45 @@ private fun TrackInfoTab(
                     )
                 }
 
-                FlowRow(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    SpecMiniTile(label = "Format", value = track.format.uppercase())
-                    SpecMiniTile(
-                        label = "Sample Rate",
-                        value = if (track.sampleRate % 1000 == 0) "${track.sampleRate / 1000} kHz" else "${track.sampleRate} Hz"
-                    )
-                    SpecMiniTile(
-                        label = "Bit Depth",
-                        value = if (track.bitDepth > 0) "${track.bitDepth}-bit" else "Standard"
-                    )
-                    SpecMiniTile(
-                        label = "Bitrate",
-                        value = if (track.bitRateKbps != null && track.bitRateKbps > 0) "${track.bitRateKbps} kbps" else "Lossless / VBR"
-                    )
-                    SpecMiniTile(
-                        label = "Channels",
-                        value = if (track.channels == 2) "Stereo" else "${track.channels} ch"
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpecMiniTile(
+                            label = "Format",
+                            value = track.format.uppercase(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        SpecMiniTile(
+                            label = "Sample Rate",
+                            value = if (track.sampleRate % 1000 == 0) "${track.sampleRate / 1000} kHz" else "${track.sampleRate} Hz",
+                            modifier = Modifier.weight(1f)
+                        )
+                        SpecMiniTile(
+                            label = "Bit Depth",
+                            value = if (track.bitDepth > 0) "${track.bitDepth}-bit" else "Standard",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpecMiniTile(
+                            label = "Bitrate",
+                            value = if (track.bitRateKbps != null && track.bitRateKbps > 0) "${track.bitRateKbps} kbps" else "Lossless / VBR",
+                            modifier = Modifier.weight(1f)
+                        )
+                        SpecMiniTile(
+                            label = "Channels",
+                            value = if (track.channels == 2) "Stereo" else "${track.channels} ch",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -908,10 +981,11 @@ private fun TrackInfoTab(
 }
 
 @Composable
-private fun SpecMiniTile(label: String, value: String) {
+private fun SpecMiniTile(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(

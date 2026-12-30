@@ -77,7 +77,11 @@ fun SettingsScreen(
     var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
 
     BackHandler(enabled = activeCategory != null) {
-        activeCategory = null
+        activeCategory = if (activeCategory == SettingsCategory.TRACK_ACTIONS_EDITOR) {
+            SettingsCategory.APPEARANCE
+        } else {
+            null
+        }
     }
 
     AnimatedContent(
@@ -233,7 +237,14 @@ fun SettingsScreen(
             SettingsCategory.APPEARANCE -> AppearanceAndUiSettingsPage(
                 prefs = prefs,
                 preferencesRepository = preferencesRepository,
+                onOpenTrackActionsEditor = { activeCategory = SettingsCategory.TRACK_ACTIONS_EDITOR },
                 onBack = { activeCategory = null }
+            )
+
+            SettingsCategory.TRACK_ACTIONS_EDITOR -> TrackActionsEditorScreen(
+                initialRows = prefs.trackActionRows,
+                preferencesRepository = preferencesRepository,
+                onBack = { activeCategory = SettingsCategory.APPEARANCE }
             )
 
             SettingsCategory.PLAYBACK -> PlaybackAndAudioSettingsPage(

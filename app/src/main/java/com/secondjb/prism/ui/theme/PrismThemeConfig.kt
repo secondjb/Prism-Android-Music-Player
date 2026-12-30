@@ -141,9 +141,25 @@ val PrismSeedPresets: List<PrismSeedPreset> = listOf(
     PrismSeedPreset("indigo", "Indigo", 0xFF6366F1.toInt())
 )
 
-val DefaultTrackActionsOrder: List<String> = listOf(
-    "play_now",
-    "play_next",
-    "add_to_playlist",
-    "add_to_queue"
+data class TrackActionSpec(
+    val id: String,
+    val label: String,
+    val shortLabel: String
 )
+
+val AllTrackActions: List<TrackActionSpec> = listOf(
+    TrackActionSpec("play_now", "Play Now", "Play"),
+    TrackActionSpec("play_next", "Play Next", "Next"),
+    TrackActionSpec("add_to_playlist", "Add to Playlist", "Playlist"),
+    TrackActionSpec("add_to_queue", "Add to Queue", "Queue"),
+    TrackActionSpec("go_to_queue", "Go to Queue", "Go Queue"),
+    TrackActionSpec("go_to_album", "Go to Album", "Album"),
+    TrackActionSpec("go_to_artist", "Go to Artist", "Artist")
+)
+
+val DefaultTrackActionRows: List<List<String>> = listOf(
+    listOf("play_now", "play_next"),
+    listOf("add_to_playlist", "add_to_queue")
+)
+
+val DefaultTrackActionsOrder: List<String> = DefaultTrackActionRows.flatten()

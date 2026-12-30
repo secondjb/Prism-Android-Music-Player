@@ -1,6 +1,8 @@
 package com.secondjb.prism.core.stats
 
 import android.content.Context
+import android.net.Uri
+import com.secondjb.prism.core.sync.protocol.SyncListeningEventItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -85,6 +87,65 @@ object StatsBackupManager {
             }
 
             targetFile
+        }
+    }
+
+    suspend fun restoreStatsFromJson(
+        jsonText: String,
+        repository: ListeningStatsRepository
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val root = JSONObject(jsonText)
+            val eventsArray = root.optJSONArray("events")
+                ?: throw IllegalArgumentException("Invalid backup file: missing 'events' array")
+            val parsed = ArrayList<SyncListeningEventItem>(eventsArray.length())
+            for (i in 0 until eventsArray.length()) {
+                val obj = eventsArray.optJSONObject(i) ?: continue
+                val songTitle = obj.optString("song_title").trim()
+                val artistName = obj.optString("artist_name").trim()
+                val playedAt = obj.optString("played_at").trim()
+                if (songTitle.isEmpty() || artistName.isEmpty() || playedAt.isEmpty()) continue
+                val albumName = if (obj.isNull("album_name")) null else obj.optString("album_name").takeIf { it.isNotBlank() }
+                val genre = if (obj.isNull("genre")) null else obj.optString("genre").takeIf { it.isNotBlank() }
+                val durationMs = obj.optLong("duration_ms", 0L)
+                parsed.add(
+                    SyncListeningEventItem(
+                        songTitle = songTitle,
+                        artistName = artistName,
+                        albumName = albumName,
+                        genre = genre,
+                        durationMs = durationMs,
+                        playedAt = playedAt
+                    )
+                )
+            }
+            repository.insertSyncedEvents(parsed)
+        }
+    }
+
+    suspend fun restoreStatsFromUri(
+        context: Context,
+        uri: Uri,
+        repository: ListeningStatsRepository
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = context.applicationContext.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.bufferedReader(Charsets.UTF_8).readText()
+            } ?: throw IllegalStateException("Unable to read selected backup file")
+            restoreStatsFromJson(raw, repository).getOrThrow()
+        }
+    }
+
+    suspend fun restoreLatestBackup(
+        context: Context,
+        repository: ListeningStatsRepository
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = backupFile(context)
+            if (!file.exists() || file.length() == 0L) {
+                throw IllegalStateException("No local backup found")
+            }
+            restoreStatsFromJson(file.readText(Charsets.UTF_8), repository).getOrThrow()
         }
     }
 
