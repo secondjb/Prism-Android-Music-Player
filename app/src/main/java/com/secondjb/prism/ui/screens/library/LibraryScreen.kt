@@ -94,6 +94,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
@@ -186,6 +187,8 @@ fun LibraryScreen(
     onSetArtistSort: (ArtistSortOption) -> Unit = {},
     onSetPlaylistSort: (PlaylistSortOption) -> Unit = {},
     onDeletePlaylist: (String) -> Unit = {},
+    onDeletePlaylists: (Set<String>) -> Unit = { ids -> ids.forEach(onDeletePlaylist) },
+    onClearPlaylist: (String) -> Unit = {},
     onAddTrackToPlaylist: (String, String) -> Unit = { _, _ -> },
     onRemoveTrackFromPlaylist: (String, String) -> Unit = { _, _ -> },
     onToggleLikeTrack: (String) -> Unit = {},
@@ -759,11 +762,13 @@ fun LibraryScreen(
                             playlists = uiState.filteredPlaylists,
                             playlistSortOption = uiState.playlistSortOption,
                             viewStyle = currentPlaylistsViewStyle,
+                            searchQuery = uiState.searchQuery,
                             allTracks = uiState.tracks,
                             trackArtMap = trackArtMap,
                             pinnedIds = uiState.pinnedIds,
                             onTogglePin = onTogglePin,
                             onSelectPlaylist = onOpenPlaylist,
+                            onDeletePlaylists = onDeletePlaylists,
                             onPlayPlaylist = { pl ->
                                 val plTracks = uiState.tracks.filter { pl.trackIds.contains(it.id) }
                                 if (plTracks.isNotEmpty()) {
@@ -777,6 +782,7 @@ fun LibraryScreen(
                             albums = uiState.filteredAlbums,
                             albumSortOption = uiState.albumSortOption,
                             viewStyle = currentAlbumsViewStyle,
+                            searchQuery = uiState.searchQuery,
                             pinnedIds = uiState.pinnedIds,
                             onTogglePin = onTogglePin,
                             onSelectAlbum = onOpenAlbum
@@ -787,6 +793,7 @@ fun LibraryScreen(
                             artists = uiState.filteredArtists,
                             artistSortOption = uiState.artistSortOption,
                             viewStyle = currentArtistsViewStyle,
+                            searchQuery = uiState.searchQuery,
                             pinnedIds = uiState.pinnedIds,
                             onTogglePin = onTogglePin,
                             onSelectArtist = onOpenArtist
@@ -828,6 +835,9 @@ fun LibraryScreen(
                     },
                     onDeletePlaylist = {
                         onDeletePlaylist(uiState.activePlaylist.id)
+                    },
+                    onClearPlaylist = {
+                        onClearPlaylist(uiState.activePlaylist.id)
                     },
                     onUpdateCover = { uri ->
                         onUpdatePlaylistCover(uiState.activePlaylist.id, uri)
@@ -983,7 +993,7 @@ fun LibraryScreen(
             }
             LibraryFilterChip.ARTISTS -> {
                 val previewArtists = remember(uiState.filteredArtists) {
-                    uiState.filteredArtists.take(2).map {
+                    uiState.filteredArtists.take(3).map {
                         CollectionPreviewItem(
                             title = it.name,
                             subtitle = "${it.trackCount} tracks • ${it.albumCount} albums",
@@ -1003,7 +1013,7 @@ fun LibraryScreen(
             }
             LibraryFilterChip.ALBUMS -> {
                 val previewAlbums = remember(uiState.filteredAlbums) {
-                    uiState.filteredAlbums.take(2).map {
+                    uiState.filteredAlbums.take(3).map {
                         CollectionPreviewItem(
                             title = it.title,
                             subtitle = "${it.artist} • ${it.trackCount} tracks",
@@ -1023,7 +1033,7 @@ fun LibraryScreen(
             }
             LibraryFilterChip.PLAYLISTS -> {
                 val previewPlaylists = remember(uiState.filteredPlaylists, trackArtMap) {
-                    uiState.filteredPlaylists.take(2).map { pl ->
+                    uiState.filteredPlaylists.take(3).map { pl ->
                         val art = pl.customCoverUri?.takeUnless { it.startsWith("color:") }
                             ?: pl.trackIds.firstNotNullOfOrNull { trackArtMap[it] }
                         CollectionPreviewItem(
@@ -1075,6 +1085,10 @@ fun LibraryScreen(
 
     // Add Playlist Dialog (compact with artwork picker)
     if (showCreatePlaylistDialog) {
+        val focusRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            focusRequester.requestFocus()
+        }
         val createCoverPicker = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.GetContent()
         ) { uri: Uri? ->
@@ -1129,7 +1143,9 @@ fun LibraryScreen(
                         label = { Text("Playlist name") },
                         singleLine = true,
                         shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(focusRequester)
                     )
                 }
             },
@@ -1163,18 +1179,25 @@ fun LibraryScreen(
         )
     }
 
-    // Add Track to Playlist Dialog
+    // Add Track to Playlist Bottom Sheet
     trackForPlaylistDialog?.let { track ->
-        AddToPlaylistDialog(
-            track = track,
+        val preselected = remember(uiState.playlists, track.id) {
+            uiState.playlists.filter { track.id in it.trackIds }.map { it.id }.toSet()
+        }
+        AddToPlaylistBottomSheet(
+            title = "Add to playlist",
             playlists = uiState.playlists,
+            allTracks = uiState.tracks,
+            preselectedPlaylistIds = preselected,
             onDismiss = { trackForPlaylistDialog = null },
-            onSelectPlaylist = { pl ->
-                handleAddTrackToPlaylistWithUndo(pl.id, track.id)
-                trackForPlaylistDialog = null
+            onConfirmPlaylists = { selected ->
+                selected.forEach { pl ->
+                    handleAddTrackToPlaylistWithUndo(pl.id, track.id)
+                }
             },
-            onCreateNewPlaylist = { name ->
-                onCreatePlaylist(name)
+            onCreateNewPlaylistClick = {
+                trackForPlaylistDialog = null
+                showCreatePlaylistDialog = true
             }
         )
     }
@@ -1189,6 +1212,7 @@ fun LibraryScreen(
             resolvedArtists = uiState.resolvedArtistsFor(currTrack),
             hasManualSplitOverride = hasManualOverride,
             onDismiss = { actionTrack = null },
+            onPlayNow = { onTrackClick(currTrack, uiState.filteredTracks) },
             onPlayNext = { onPlayNext(currTrack) },
             onAddToQueue = { onAddToQueue(currTrack) },
             onAddToPlaylist = { trackForPlaylistDialog = currTrack },
@@ -1199,27 +1223,35 @@ fun LibraryScreen(
             onGoToAlbum = onGoToAlbum,
             onGoToArtist = onGoToArtist,
             onSaveArtistSplit = onSaveArtistSplit,
-            onClearArtistSplit = onClearArtistSplit
+            onClearArtistSplit = onClearArtistSplit,
+            visibleActionIds = prefs.trackActionsOrder,
+            hiddenActionIds = prefs.trackActionsHidden
         )
     }
 
     if (showBatchAddToPlaylistDialog) {
         val selectedTracks = uiState.filteredTracks.filter { selectedTrackIds.contains(it.id) }
         val selectedIds = selectedTracks.map { it.id }
-        BatchAddToPlaylistDialog(
-            tracksCount = selectedTracks.size,
+        AddToPlaylistBottomSheet(
+            title = "Add ${selectedTracks.size} songs to playlist",
             playlists = uiState.playlists,
+            allTracks = uiState.tracks,
             onDismiss = { showBatchAddToPlaylistDialog = false },
-            onSelectPlaylist = { pl ->
-                onAddTracksToPlaylist(pl.id, selectedIds)
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Added ${selectedTracks.size} tracks to ${pl.name}", duration = SnackbarDuration.Short)
+            onConfirmPlaylists = { selected ->
+                selected.forEach { pl ->
+                    onAddTracksToPlaylist(pl.id, selectedIds)
                 }
-                showBatchAddToPlaylistDialog = false
+                if (selected.isNotEmpty()) {
+                    val label = if (selected.size == 1) selected.first().name else "${selected.size} playlists"
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Added ${selectedTracks.size} tracks to $label", duration = SnackbarDuration.Short)
+                    }
+                }
                 selectedTrackIds = emptySet()
             },
-            onCreateNewPlaylist = { name ->
-                onCreatePlaylist(name)
+            onCreateNewPlaylistClick = {
+                showBatchAddToPlaylistDialog = false
+                showCreatePlaylistDialog = true
             }
         )
     }
@@ -1406,6 +1438,7 @@ private fun PlaylistDetailScreen(
     onAddTrackToPlaylist: (String) -> Unit = {},
     onRemoveTrack: (String) -> Unit,
     onDeletePlaylist: () -> Unit,
+    onClearPlaylist: () -> Unit = {},
     onUpdateCover: (String?) -> Unit = {},
     resolveArtists: (Track) -> List<String> = { ArtistNameParser.resolveTrackArtists(it) },
     onArtistClick: (String) -> Unit = {},
@@ -1413,11 +1446,15 @@ private fun PlaylistDetailScreen(
     modifier: Modifier = Modifier
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
     var showCoverOptionsDialog by remember { mutableStateOf(false) }
     var showAddSongsPanel by remember { mutableStateOf(false) }
     var addSongsQuery by remember { mutableStateOf("") }
     var addSongsFilter by remember { mutableStateOf("ALL") } // "ALL" or "RECENT"
-    val existingTrackIds = remember(tracks) { tracks.map { it.id }.toSet() }
+    var optimisticAddedIds by remember(playlist.id) { mutableStateOf(emptySet<String>()) }
+    val existingTrackIds = remember(tracks, playlist.trackIds, optimisticAddedIds) {
+        tracks.map { it.id }.toSet() + playlist.trackIds + optimisticAddedIds
+    }
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -1525,42 +1562,61 @@ private fun PlaylistDetailScreen(
                             Spacer(Modifier.height(10.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Button(
-                                    onClick = { onPlayAll(tracks) },
-                                    modifier = Modifier.weight(1f),
-                                    shape = PillShape,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    enabled = tracks.isNotEmpty()
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (tracks.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = tracks.isNotEmpty()) { onPlayAll(tracks) }
                                 ) {
-                                    Icon(PrismIcons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Play", maxLines = 1)
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            PrismIcons.Default.PlayArrow,
+                                            contentDescription = "Play all",
+                                            tint = if (tracks.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
                                 }
-                                FilledTonalButton(
-                                    onClick = { onShuffleAll(tracks) },
-                                    modifier = Modifier.weight(1f),
-                                    shape = PillShape,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    enabled = tracks.isNotEmpty()
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = tracks.isNotEmpty()) { onShuffleAll(tracks) }
                                 ) {
-                                    Icon(PrismIcons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Shuffle", maxLines = 1)
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            PrismIcons.Default.Shuffle,
+                                            contentDescription = "Shuffle all",
+                                            tint = if (tracks.isNotEmpty()) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
-                            }
-                            if (allLibraryTracks.isNotEmpty()) {
-                                Spacer(Modifier.height(8.dp))
-                                FilledTonalButton(
-                                    onClick = { showAddSongsPanel = true },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = PillShape,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(PrismIcons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Add songs", maxLines = 1)
+                                if (allLibraryTracks.isNotEmpty()) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (showAddSongsPanel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable { showAddSongsPanel = !showAddSongsPanel }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                PrismIcons.Default.Add,
+                                                contentDescription = if (showAddSongsPanel) "Close add songs" else "Add songs",
+                                                tint = if (showAddSongsPanel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1623,15 +1679,30 @@ private fun PlaylistDetailScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Button(
-                                    onClick = {
-                                        showAddSongsPanel = false
-                                        addSongsQuery = ""
-                                    },
-                                    shape = PillShape,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text("Done")
+                                    IconButton(
+                                        onClick = { showClearConfirm = true },
+                                        enabled = existingTrackIds.isNotEmpty()
+                                    ) {
+                                        Icon(
+                                            imageVector = PrismIcons.Default.Delete,
+                                            contentDescription = "Clear all songs",
+                                            tint = if (existingTrackIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            showAddSongsPanel = false
+                                            addSongsQuery = ""
+                                        },
+                                        shape = PillShape,
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Done")
+                                    }
                                 }
                             }
 
@@ -1689,7 +1760,12 @@ private fun PlaylistDetailScreen(
                                     )
                                 }
                             } else {
+                                val addSongsListState = rememberLazyListState()
+                                LaunchedEffect(addSongsQuery, addSongsFilter) {
+                                    addSongsListState.scrollToItem(0)
+                                }
                                 LazyColumn(
+                                    state = addSongsListState,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(380.dp),
@@ -1749,8 +1825,14 @@ private fun PlaylistDetailScreen(
                                                     modifier = Modifier
                                                         .size(34.dp)
                                                         .clip(CircleShape)
-                                                        .clickable(enabled = !isAdded) {
-                                                            onAddTrackToPlaylist(candidate.id)
+                                                        .clickable {
+                                                            if (isAdded) {
+                                                                optimisticAddedIds = optimisticAddedIds - candidate.id
+                                                                onRemoveTrack(candidate.id)
+                                                            } else {
+                                                                optimisticAddedIds = optimisticAddedIds + candidate.id
+                                                                onAddTrackToPlaylist(candidate.id)
+                                                            }
                                                         }
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
@@ -1843,6 +1925,32 @@ private fun PlaylistDetailScreen(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(bottom = 120.dp)
+        )
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Clear Playlist") },
+            text = { Text("Clear all songs from '${playlist.name}'?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        optimisticAddedIds = emptySet()
+                        onClearPlaylist()
+                        showClearConfirm = false
+                    }
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 
@@ -2077,9 +2185,7 @@ private fun TrackListView(
     }
 
     LaunchedEffect(searchQuery) {
-        if (searchQuery.isEmpty()) {
-            listState.scrollToItem(0)
-        }
+        listState.scrollToItem(0)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -2113,9 +2219,28 @@ private fun TrackListView(
                     else -> 8.dp
                 }
 
+                if (isEditorial) {
+                    EditorialSongCard(
+                        track = track,
+                        showFormatBadge = showFormatBadge,
+                        onPlayNext = { onPlayNext(track) },
+                        onMoreClick = { onMoreClick(track) },
+                        onClick = {
+                            if (isMultiSelectMode) {
+                                onToggleSelectTrack(track.id)
+                            } else {
+                                onTrackClick(track, tracks)
+                            }
+                        },
+                        isSelected = isSelected,
+                        isPlaying = false,
+                        onLongClick = { onToggleSelectTrack(track.id) }
+                    )
+                } else {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
                         .then(
                             if (isSelected) {
                                 Modifier.border(
@@ -2338,6 +2463,7 @@ private fun TrackListView(
                         }
                     }
                 }
+                }
             }
         }
 
@@ -2376,9 +2502,7 @@ private fun TrackGridView(
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
 
     LaunchedEffect(searchQuery) {
-        if (searchQuery.isEmpty()) {
-            gridState.scrollToItem(0)
-        }
+        gridState.scrollToItem(0)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -2398,6 +2522,7 @@ private fun TrackGridView(
                 ElevatedCard(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.large)
                         .then(
                             if (isSelected) {
                                 Modifier.border(
@@ -2516,58 +2641,309 @@ private fun TrackGridView(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistView(
     playlists: List<Playlist>,
     playlistSortOption: PlaylistSortOption = PlaylistSortOption.NAME_ASC,
     viewStyle: CollectionViewStyle = CollectionViewStyle.GRID_2COL,
+    searchQuery: String = "",
     allTracks: List<Track>,
     trackArtMap: Map<String, String?>,
     pinnedIds: Set<String>,
     onTogglePin: (String) -> Unit,
     onSelectPlaylist: (Playlist) -> Unit = {},
+    onDeletePlaylists: (Set<String>) -> Unit = {},
     onPlayPlaylist: (Playlist) -> Unit = {}
 ) {
+    var selectedPlaylistIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showDeleteSelectedPlaylistsConfirm by remember { mutableStateOf(false) }
+    val selectablePlaylists = remember(playlists) {
+        playlists.filterNot { it.name.equals("Favorites", ignoreCase = true) }
+    }
+    val isMultiSelectMode = selectedPlaylistIds.isNotEmpty()
+
+    BackHandler(enabled = isMultiSelectMode) {
+        selectedPlaylistIds = emptySet()
+    }
+
+    if (showDeleteSelectedPlaylistsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectedPlaylistsConfirm = false },
+            title = { Text("Delete ${selectedPlaylistIds.size} playlist(s)?") },
+            text = { Text("This action cannot be undone. Songs in your library will not be deleted.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeletePlaylists(selectedPlaylistIds)
+                        selectedPlaylistIds = emptySet()
+                        showDeleteSelectedPlaylistsConfirm = false
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelectedPlaylistsConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     val isGrid = viewStyle == CollectionViewStyle.GRID_2COL || viewStyle == CollectionViewStyle.GRID_3COL
     val gridColumns = if (viewStyle == CollectionViewStyle.GRID_3COL) 3 else 2
     val isCompact = viewStyle == CollectionViewStyle.COMPACT_LIST
-    if (isGrid) {
-        val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Fixed(gridColumns),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (gridColumns == 3) 10.dp else 14.dp),
-                verticalArrangement = Arrangement.spacedBy(if (gridColumns == 3) 10.dp else 14.dp)
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isMultiSelectMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                items(playlists, key = { it.id }) { playlist ->
-                    ElevatedCard(
-                        shape = MaterialTheme.shapes.large,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectPlaylist(playlist) }
+                Text(
+                    text = "${selectedPlaylistIds.size} selected",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TextButton(
+                        onClick = {
+                            selectedPlaylistIds = selectablePlaylists.map { it.id }.toSet()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Column(modifier = Modifier.padding(if (gridColumns == 3) 8.dp else 10.dp)) {
-                            Box(
+                        Text("Select all", style = MaterialTheme.typography.labelMedium)
+                    }
+                    IconButton(
+                        onClick = { showDeleteSelectedPlaylistsConfirm = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = PrismIcons.Default.Delete,
+                            contentDescription = "Delete selected playlists",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    IconButton(
+                        onClick = { selectedPlaylistIds = emptySet() },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = PrismIcons.Default.Close,
+                            contentDescription = "Close selection",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isGrid) {
+            val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+            LaunchedEffect(searchQuery) {
+                gridState.scrollToItem(0)
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(gridColumns),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (gridColumns == 3) 10.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (gridColumns == 3) 10.dp else 14.dp)
+                ) {
+                    items(playlists, key = { it.id }) { playlist ->
+                        val isFavorites = playlist.name.equals("Favorites", ignoreCase = true)
+                        val isSelected = selectedPlaylistIds.contains(playlist.id)
+                        ElevatedCard(
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.elevatedCardColors(
+                                containerColor = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.large)
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(
+                                            width = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = MaterialTheme.shapes.large
+                                        )
+                                    } else Modifier
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isMultiSelectMode) {
+                                            if (!isFavorites) {
+                                                selectedPlaylistIds = if (isSelected) {
+                                                    selectedPlaylistIds - playlist.id
+                                                } else {
+                                                    selectedPlaylistIds + playlist.id
+                                                }
+                                            }
+                                        } else {
+                                            onSelectPlaylist(playlist)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (!isFavorites) {
+                                            selectedPlaylistIds = if (isSelected) {
+                                                selectedPlaylistIds - playlist.id
+                                            } else {
+                                                selectedPlaylistIds + playlist.id
+                                            }
+                                        }
+                                    }
+                                )
+                        ) {
+                            Column(modifier = Modifier.padding(if (gridColumns == 3) 8.dp else 10.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(if (gridColumns == 3) 96.dp else 130.dp)
+                                ) {
+                                    PlaylistCover(
+                                        playlist = playlist,
+                                        tracks = allTracks,
+                                        trackArtMap = trackArtMap,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = playlist.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${playlist.trackIds.size} songs",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onPlayPlaylist(playlist) },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = PrismIcons.Default.PlayArrow,
+                                            contentDescription = "Play Playlist",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val showScrollBubble = isPlaylistScrollBubbleEnabled(playlistSortOption)
+                FastScrollbar(
+                    state = gridState,
+                    itemCount = playlists.size,
+                    sectionLabel = if (showScrollBubble) {
+                        { index -> getPlaylistScrollBubbleLabel(playlists.getOrNull(index), playlistSortOption) }
+                    } else null,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, bottom = 120.dp)
+                )
+            }
+        } else {
+            val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+            LaunchedEffect(searchQuery) {
+                listState.scrollToItem(0)
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(playlists, key = { it.id }) { playlist ->
+                        val isFavorites = playlist.name.equals("Favorites", ignoreCase = true)
+                        val isSelected = selectedPlaylistIds.contains(playlist.id)
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(
+                                            width = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = MaterialTheme.shapes.medium
+                                        )
+                                    } else Modifier
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isMultiSelectMode) {
+                                            if (!isFavorites) {
+                                                selectedPlaylistIds = if (isSelected) {
+                                                    selectedPlaylistIds - playlist.id
+                                                } else {
+                                                    selectedPlaylistIds + playlist.id
+                                                }
+                                            }
+                                        } else {
+                                            onSelectPlaylist(playlist)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (!isFavorites) {
+                                            selectedPlaylistIds = if (isSelected) {
+                                                selectedPlaylistIds - playlist.id
+                                            } else {
+                                                selectedPlaylistIds + playlist.id
+                                            }
+                                        }
+                                    }
+                                )
+                        ) {
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(if (gridColumns == 3) 96.dp else 130.dp)
-                            ) {
-                                PlaylistCover(
-                                    playlist = playlist,
-                                    tracks = allTracks,
-                                    trackArtMap = trackArtMap,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .padding(if (isCompact) 6.dp else 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Box(modifier = Modifier.size(if (isCompact) 42.dp else 50.dp)) {
+                                    PlaylistCover(
+                                        playlist = playlist,
+                                        tracks = allTracks,
+                                        trackArtMap = trackArtMap,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = playlist.name,
@@ -2596,92 +2972,19 @@ private fun PlaylistView(
                         }
                     }
                 }
-            }
 
-            val showScrollBubble = isPlaylistScrollBubbleEnabled(playlistSortOption)
-            FastScrollbar(
-                state = gridState,
-                itemCount = playlists.size,
-                sectionLabel = if (showScrollBubble) {
-                    { index -> getPlaylistScrollBubbleLabel(playlists.getOrNull(index), playlistSortOption) }
-                } else null,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 8.dp, bottom = 120.dp)
-            )
-        }
-    } else {
-        val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(playlists, key = { it.id }) { playlist ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectPlaylist(playlist) }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(if (isCompact) 6.dp else 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(modifier = Modifier.size(if (isCompact) 42.dp else 50.dp)) {
-                                PlaylistCover(
-                                    playlist = playlist,
-                                    tracks = allTracks,
-                                    trackArtMap = trackArtMap,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = playlist.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${playlist.trackIds.size} songs",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(
-                                onClick = { onPlayPlaylist(playlist) },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = PrismIcons.Default.PlayArrow,
-                                    contentDescription = "Play Playlist",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-                }
+                val showScrollBubble = isPlaylistScrollBubbleEnabled(playlistSortOption)
+                FastScrollbar(
+                    state = listState,
+                    itemCount = playlists.size,
+                    sectionLabel = if (showScrollBubble) {
+                        { index -> getPlaylistScrollBubbleLabel(playlists.getOrNull(index), playlistSortOption) }
+                    } else null,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, bottom = 120.dp)
+                )
             }
-
-            val showScrollBubble = isPlaylistScrollBubbleEnabled(playlistSortOption)
-            FastScrollbar(
-                state = listState,
-                itemCount = playlists.size,
-                sectionLabel = if (showScrollBubble) {
-                    { index -> getPlaylistScrollBubbleLabel(playlists.getOrNull(index), playlistSortOption) }
-                } else null,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 8.dp, bottom = 120.dp)
-            )
         }
     }
 }
@@ -2691,6 +2994,7 @@ private fun AlbumGridView(
     albums: List<Album>,
     albumSortOption: AlbumSortOption = AlbumSortOption.TITLE_ASC,
     viewStyle: CollectionViewStyle = CollectionViewStyle.GRID_2COL,
+    searchQuery: String = "",
     pinnedIds: Set<String>,
     onTogglePin: (String) -> Unit,
     onSelectAlbum: (Album) -> Unit = {}
@@ -2700,6 +3004,9 @@ private fun AlbumGridView(
     val isCompact = viewStyle == CollectionViewStyle.COMPACT_LIST
     if (!isGrid) {
         val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+        LaunchedEffect(searchQuery) {
+            listState.scrollToItem(0)
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listState,
@@ -2713,6 +3020,7 @@ private fun AlbumGridView(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
                             .clickable { onSelectAlbum(album) }
                     ) {
                         Row(
@@ -2770,6 +3078,9 @@ private fun AlbumGridView(
         return
     }
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+    LaunchedEffect(searchQuery) {
+        gridState.scrollToItem(0)
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             state = gridState,
@@ -2784,6 +3095,7 @@ private fun AlbumGridView(
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.large)
                         .clickable { onSelectAlbum(album) }
                 ) {
                     Column(modifier = Modifier.padding(if (gridColumns == 3) 8.dp else 10.dp)) {
@@ -2840,6 +3152,7 @@ private fun ArtistListView(
     artists: List<Artist>,
     artistSortOption: ArtistSortOption = ArtistSortOption.NAME_ASC,
     viewStyle: CollectionViewStyle = CollectionViewStyle.COMFORTABLE_LIST,
+    searchQuery: String = "",
     pinnedIds: Set<String>,
     onTogglePin: (String) -> Unit,
     onSelectArtist: (Artist) -> Unit = {}
@@ -2849,6 +3162,9 @@ private fun ArtistListView(
     val isCompact = viewStyle == CollectionViewStyle.COMPACT_LIST
     if (isGrid) {
         val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+        LaunchedEffect(searchQuery) {
+            gridState.scrollToItem(0)
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 state = gridState,
@@ -2863,6 +3179,7 @@ private fun ArtistListView(
                         shape = MaterialTheme.shapes.large,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.large)
                             .clickable { onSelectArtist(artist) }
                     ) {
                         Column(
@@ -2928,6 +3245,9 @@ private fun ArtistListView(
         return
     }
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    LaunchedEffect(searchQuery) {
+        listState.scrollToItem(0)
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
@@ -2941,6 +3261,7 @@ private fun ArtistListView(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
                         .clickable { onSelectArtist(artist) }
                 ) {
                     Row(

@@ -6,9 +6,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,11 +65,18 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.secondjb.prism.core.metadata.ArtistNameParser
 import com.secondjb.prism.core.stats.EntityListeningStats
+import com.secondjb.prism.core.stats.ListeningStatsRepository
 import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.components.ClickableArtistLinks
 import com.secondjb.prism.ui.icons.PrismIcons
 import com.secondjb.prism.ui.theme.DefaultTrackActionsOrder
 import com.secondjb.prism.ui.theme.PillShape
+import java.text.NumberFormat
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -90,10 +102,20 @@ fun TrackActionsBottomSheet(
     hiddenActionIds: Set<String> = emptySet()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Options, 1 = Info
     var showEditSplitDialog by remember { mutableStateOf(false) }
+    var loadedStats by remember(track.id) { mutableStateOf(trackStats) }
     val effectiveArtists = remember(track, resolvedArtists) {
         if (resolvedArtists.isNotEmpty()) resolvedArtists else ArtistNameParser.resolveTrackArtists(track)
+    }
+
+    LaunchedEffect(track.id, trackStats) {
+        if (trackStats != null) {
+            loadedStats = trackStats
+        } else {
+            loadedStats = ListeningStatsRepository(context).getTrackStats(track.title, track.artist)
+        }
     }
 
     ModalBottomSheet(
@@ -179,26 +201,29 @@ fun TrackActionsBottomSheet(
             ) { tab ->
                 if (tab == 0) {
                     TrackOptionsTab(
-                        track = track,
-                        effectiveArtists = effectiveArtists,
                         isInPlaylist = isInPlaylist,
+                        visibleActionIds = visibleActionIds,
+                        hiddenActionIds = hiddenActionIds,
+                        onPlayNow = onPlayNow,
                         onPlayNext = onPlayNext,
                         onAddToQueue = onAddToQueue,
                         onAddToPlaylist = onAddToPlaylist,
                         onRemoveFromPlaylist = onRemoveFromPlaylist,
                         onGoToQueue = onGoToQueue,
-                        onGoToAlbum = onGoToAlbum,
-                        onGoToArtist = onGoToArtist,
-                        onDismiss = onDismiss,
-                        hiddenActionIds = hiddenActionIds
+                        onGoToAlbum = { onGoToAlbum(track.album) },
+                        onGoToArtist = {
+                            effectiveArtists.firstOrNull()?.let(onGoToArtist)
+                        },
+                        onDismiss = onDismiss
                     )
                 } else {
                     TrackInfoTab(
                         track = track,
-                        trackStats = trackStats,
+                        trackStats = loadedStats,
                         hasManualSplitOverride = hasManualSplitOverride,
                         effectiveArtists = effectiveArtists,
                         onOpenTrackStats = onOpenTrackStats,
+                        onGoToAlbum = onGoToAlbum,
                         onEditArtistSplit = if (onSaveArtistSplit != null && track.artist.isNotBlank()) {
                             { showEditSplitDialog = true }
                         } else null,
@@ -301,145 +326,123 @@ private fun SheetSegmentButton(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private data class TrackActionSpec(
+    val id: String,
+    val icon: ImageVector,
+    val label: String,
+    val containerColor: Color,
+    val contentColor: Color
+)
+
 @Composable
-private fun TrackOptionsTab(
-    track: Track,
-    effectiveArtists: List<String>,
-    isInPlaylist: Boolean,
-    onPlayNext: () -> Unit,
-    onAddToQueue: () -> Unit,
-    onAddToPlaylist: () -> Unit,
-    onRemoveFromPlaylist: (() -> Unit)?,
-    onGoToQueue: () -> Unit,
-    onGoToAlbum: (String) -> Unit,
-    onGoToArtist: (String) -> Unit,
-    onDismiss: () -> Unit,
-    hiddenActionIds: Set<String>
+private fun resolveTrackActionSpec(rawId: String): TrackActionSpec? {
+    val id = rawId.lowercase(Locale.ROOT)
+    return when (id) {
+        "play_now" -> TrackActionSpec(
+            id = "play_now",
+            icon = PrismIcons.Default.PlayArrow,
+            label = "Play Now",
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        )
+        "play_next" -> TrackActionSpec(
+            id = "play_next",
+            icon = PrismIcons.Default.SkipNext,
+            label = "Play Next",
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        "add_to_playlist" -> TrackActionSpec(
+            id = "add_to_playlist",
+            icon = PrismIcons.Default.PlaylistAdd,
+            label = "Add to Playlist",
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+        )
+        "add_to_queue" -> TrackActionSpec(
+            id = "add_to_queue",
+            icon = PrismIcons.AutoMirrored.QueueMusic,
+            label = "Add to Queue",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        )
+        "remove_from_playlist", "delete" -> TrackActionSpec(
+            id = id,
+            icon = PrismIcons.Default.Delete,
+            label = "Remove",
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer
+        )
+        "go_to_queue" -> TrackActionSpec(
+            id = "go_to_queue",
+            icon = PrismIcons.AutoMirrored.List,
+            label = "Go to Queue",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        )
+        "go_to_album" -> TrackActionSpec(
+            id = "go_to_album",
+            icon = PrismIcons.Default.Album,
+            label = "Go to Album",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        )
+        "go_to_artist" -> TrackActionSpec(
+            id = "go_to_artist",
+            icon = PrismIcons.Default.Person,
+            label = "Go to Artist",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        )
+        else -> null
+    }
+}
+
+@Composable
+fun TrackActionGrid(
+    actionIds: List<String>,
+    hiddenIds: Set<String> = emptySet(),
+    isInPlaylist: Boolean = false,
+    onActionClick: (String) -> Unit,
+    onActionDoubleClick: ((String) -> Unit)? = null,
+    selectedActionId: String? = null,
+    modifier: Modifier = Modifier
 ) {
-    val showPlayNext = "PLAY_NEXT" !in hiddenActionIds
-    val showAddToQueue = "ADD_TO_QUEUE" !in hiddenActionIds
-    val showAddToPlaylist = "ADD_TO_PLAYLIST" !in hiddenActionIds
-    val showRemove = isInPlaylist && onRemoveFromPlaylist != null && "DELETE" !in hiddenActionIds
-    val showAlbum = track.album.isNotBlank() && "GO_TO_ALBUM" !in hiddenActionIds
-    val showArtist = effectiveArtists.isNotEmpty() && track.artist.isNotBlank() && "GO_TO_ARTIST" !in hiddenActionIds
+    val normalizedHidden = remember(hiddenIds) { hiddenIds.map { it.lowercase(Locale.ROOT) }.toSet() }
+    val normalizedSelected = selectedActionId?.lowercase(Locale.ROOT)
+
+    val visibleActions = actionIds
+        .map { it.lowercase(Locale.ROOT) }
+        .distinct()
+        .filter { id ->
+            id !in normalizedHidden &&
+                ((id != "remove_from_playlist" && id != "delete") || isInPlaylist)
+        }
+        .mapNotNull { id -> resolveTrackActionSpec(id) }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Row 1 (Primary): Play Next + Add to Queue
-        if (showPlayNext || showAddToQueue) {
+        visibleActions.chunked(2).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (showPlayNext) {
+                rowItems.forEach { spec ->
                     ExpressiveActionTile(
-                        icon = PrismIcons.Default.SkipNext,
-                        label = "Play Next",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        onClick = {
-                            onPlayNext()
-                            onDismiss()
-                        },
+                        icon = spec.icon,
+                        label = spec.label,
+                        containerColor = spec.containerColor,
+                        contentColor = spec.contentColor,
+                        selected = normalizedSelected == spec.id,
+                        onClick = { onActionClick(spec.id) },
+                        onDoubleClick = onActionDoubleClick?.let { cb -> { cb(spec.id) } },
                         modifier = Modifier.weight(1f)
                     )
                 }
-                if (showAddToQueue) {
-                    ExpressiveActionTile(
-                        icon = PrismIcons.AutoMirrored.QueueMusic,
-                        label = "Add to Queue",
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        onClick = {
-                            onAddToQueue()
-                            onDismiss()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // Row 2 (Library): Add to Playlist + Go to Queue / Remove from Playlist
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (showAddToPlaylist) {
-                ExpressiveActionTile(
-                    icon = PrismIcons.Default.PlaylistAdd,
-                    label = "Add to Playlist",
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    onClick = {
-                        onDismiss()
-                        onAddToPlaylist()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            if (showRemove) {
-                ExpressiveActionTile(
-                    icon = PrismIcons.Default.Delete,
-                    label = "Remove",
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    onClick = {
-                        onDismiss()
-                        onRemoveFromPlaylist?.invoke()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                ExpressiveActionTile(
-                    icon = PrismIcons.AutoMirrored.List,
-                    label = "Go to Queue",
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    onClick = {
-                        onDismiss()
-                        onGoToQueue()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Row 3 (Navigation Pills): Album + Artist(s)
-        if (showAlbum || showArtist) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (showAlbum) {
-                    NavPillButton(
-                        icon = PrismIcons.Default.Album,
-                        label = track.album,
-                        onClick = {
-                            onDismiss()
-                            onGoToAlbum(track.album)
-                        }
-                    )
-                }
-                if (showArtist) {
-                    effectiveArtists.forEach { artistName ->
-                        NavPillButton(
-                            icon = PrismIcons.Default.Person,
-                            label = artistName,
-                            onClick = {
-                                onDismiss()
-                                onGoToArtist(artistName)
-                            }
-                        )
-                    }
+                if (rowItems.size == 1) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -447,21 +450,103 @@ private fun TrackOptionsTab(
 }
 
 @Composable
+private fun TrackOptionsTab(
+    isInPlaylist: Boolean,
+    visibleActionIds: List<String>,
+    hiddenActionIds: Set<String>,
+    onPlayNow: (() -> Unit)?,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onRemoveFromPlaylist: (() -> Unit)?,
+    onGoToQueue: () -> Unit,
+    onGoToAlbum: () -> Unit,
+    onGoToArtist: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val effectiveActionIds = remember(visibleActionIds, isInPlaylist, onRemoveFromPlaylist) {
+        val base = if (visibleActionIds.isNotEmpty()) visibleActionIds else DefaultTrackActionsOrder
+        if (isInPlaylist && onRemoveFromPlaylist != null &&
+            base.none { it.equals("remove_from_playlist", ignoreCase = true) || it.equals("delete", ignoreCase = true) }
+        ) {
+            base + "remove_from_playlist"
+        } else {
+            base
+        }
+    }
+
+    TrackActionGrid(
+        actionIds = effectiveActionIds,
+        hiddenIds = hiddenActionIds,
+        isInPlaylist = isInPlaylist && onRemoveFromPlaylist != null,
+        onActionClick = { actionId ->
+            when (actionId.lowercase(Locale.ROOT)) {
+                "play_now" -> {
+                    onPlayNow?.invoke() ?: onPlayNext()
+                    onDismiss()
+                }
+                "play_next" -> {
+                    onPlayNext()
+                    onDismiss()
+                }
+                "add_to_playlist" -> {
+                    onDismiss()
+                    onAddToPlaylist()
+                }
+                "add_to_queue" -> {
+                    onAddToQueue()
+                    onDismiss()
+                }
+                "remove_from_playlist", "delete" -> {
+                    onDismiss()
+                    onRemoveFromPlaylist?.invoke()
+                }
+                "go_to_queue" -> {
+                    onDismiss()
+                    onGoToQueue()
+                }
+                "go_to_album" -> {
+                    onDismiss()
+                    onGoToAlbum()
+                }
+                "go_to_artist" -> {
+                    onDismiss()
+                    onGoToArtist()
+                }
+            }
+        },
+        modifier = Modifier.padding(horizontal = 24.dp)
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun ExpressiveActionTile(
     icon: ImageVector,
     label: String,
     containerColor: Color,
     contentColor: Color,
+    selected: Boolean = false,
     onClick: () -> Unit,
+    onDoubleClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val shape = RoundedCornerShape(20.dp)
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = shape,
         color = containerColor,
         modifier = modifier
             .height(84.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
+            .clip(shape)
+            .then(
+                if (selected) {
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
+                } else Modifier
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onDoubleClick = onDoubleClick
+            )
     ) {
         Column(
             modifier = Modifier
@@ -489,34 +574,61 @@ private fun ExpressiveActionTile(
     }
 }
 
+private val statsShortDateParser: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+private val statsShortDateOutput: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+
+private fun formatShortStatDate(raw: String?): String {
+    if (raw.isNullOrBlank()) return "—"
+    return try {
+        LocalDateTime.parse(raw, statsShortDateParser)
+            .atZone(ZoneOffset.UTC)
+            .withZoneSameInstant(ZoneId.systemDefault())
+            .format(statsShortDateOutput)
+    } catch (_: Exception) {
+        raw.take(10)
+    }
+}
+
+private fun formatListenedDuration(totalSeconds: Long): String {
+    if (totalSeconds <= 0L) return "0m"
+    val totalMinutes = totalSeconds / 60L
+    return when {
+        totalMinutes >= 60L -> {
+            val hours = totalMinutes / 60L
+            val mins = totalMinutes % 60L
+            "${hours}h ${mins}m"
+        }
+        totalMinutes > 0L -> "${totalMinutes}m"
+        else -> "${totalSeconds}s"
+    }
+}
+
 @Composable
-private fun NavPillButton(
-    icon: ImageVector,
+private fun StatMetricCell(
     label: String,
-    onClick: () -> Unit
+    value: String,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = PillShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier
-            .clip(PillShape)
-            .clickable(onClick = onClick)
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -533,10 +645,17 @@ private fun TrackInfoTab(
     hasManualSplitOverride: Boolean,
     effectiveArtists: List<String>,
     onOpenTrackStats: ((Track) -> Unit)?,
+    onGoToAlbum: (String) -> Unit,
     onEditArtistSplit: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     val scrollState = rememberScrollState()
+    val numberFormatter = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val playsText = numberFormatter.format(trackStats?.totalPlays ?: 0)
+    val timeText = formatListenedDuration(trackStats?.totalSeconds ?: 0L)
+    val firstPlayedText = formatShortStatDate(trackStats?.firstPlayedAt)
+    val lastPlayedText = formatShortStatDate(trackStats?.lastPlayedAt)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -573,7 +692,7 @@ private fun TrackInfoTab(
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SpecMiniTile(label = "Format", value = track.format.uppercase())
@@ -597,7 +716,7 @@ private fun TrackInfoTab(
             }
         }
 
-        // Card 2: Listening Stats (clickable when onOpenTrackStats != null)
+        // Card 2: Listening Stats (2x2 real stats grid, clickable when onOpenTrackStats != null)
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -613,58 +732,67 @@ private fun TrackInfoTab(
                     } else Modifier
                 )
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.size(40.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = PrismIcons.Default.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Listening Stats",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (onOpenTrackStats != null) {
                         Icon(
-                            imageVector = PrismIcons.Default.Schedule,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            imageVector = PrismIcons.Default.ChevronRight,
+                            contentDescription = "Open track stats",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Listening Stats",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatMetricCell(
+                        label = "Streams",
+                        value = playsText,
+                        modifier = Modifier.weight(1f)
                     )
-                    if (trackStats != null && trackStats.totalPlays > 0) {
-                        val totalMins = trackStats.totalSeconds / 60L
-                        val timeText = if (totalMins >= 60) "${totalMins / 60}h ${totalMins % 60}m" else "${totalMins}m"
-                        val lastText = trackStats.lastPlayedAt?.let { " • Last: $it" } ?: ""
-                        Text(
-                            text = "${trackStats.totalPlays} play${if (trackStats.totalPlays != 1) "s" else ""} • $timeText$lastText",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
-                        Text(
-                            text = "No plays logged yet",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    StatMetricCell(
+                        label = "Time listened",
+                        value = timeText,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                if (onOpenTrackStats != null) {
-                    Icon(
-                        imageVector = PrismIcons.Default.ChevronRight,
-                        contentDescription = "Open track stats",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatMetricCell(
+                        label = "First played",
+                        value = firstPlayedText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatMetricCell(
+                        label = "Last played",
+                        value = lastPlayedText,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -698,7 +826,38 @@ private fun TrackInfoTab(
                 }
 
                 if (track.album.isNotBlank()) {
-                    InfoField(label = "Album", value = track.album)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onDismiss()
+                                onGoToAlbum(track.album)
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Album",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = track.album,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = PrismIcons.Default.ChevronRight,
+                            contentDescription = "Open album",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 InfoField(
                     label = "Duration",

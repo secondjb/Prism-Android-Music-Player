@@ -110,8 +110,8 @@ enum class SongsViewStyle(val key: String, val label: String) {
 enum class CollectionViewStyle(val key: String, val label: String) {
     COMPACT_LIST("COMPACT_LIST", "Compact List"),
     COMFORTABLE_LIST("COMFORTABLE_LIST", "Comfortable List"),
-    GRID_2COL("GRID_2COL", "2-Col Grid"),
-    GRID_3COL("GRID_3COL", "3-Col Grid");
+    GRID_2COL("GRID_2COL", "2-Column Grid"),
+    GRID_3COL("GRID_3COL", "3-Column Grid");
 
     companion object {
         fun fromKey(value: String?, fallback: CollectionViewStyle = COMFORTABLE_LIST): CollectionViewStyle {
@@ -142,13 +142,8 @@ val PrismSeedPresets: List<PrismSeedPreset> = listOf(
 )
 
 val DefaultTrackActionsOrder: List<String> = listOf(
-    "PLAY_NEXT",
-    "ADD_TO_QUEUE",
-    "TOGGLE_FAVORITE",
-    "ADD_TO_PLAYLIST",
-    "GO_TO_ALBUM",
-    "GO_TO_ARTIST",
-    "SONG_INFO",
-    "SHARE",
-    "DELETE"
+    "play_now",
+    "play_next",
+    "add_to_playlist",
+    "add_to_queue"
 )

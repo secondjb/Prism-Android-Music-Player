@@ -357,8 +357,8 @@ data class LibraryUiState(
             AlbumSortOption.ARTIST_DESC -> compareByDescending<Album> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
             AlbumSortOption.YEAR_DESC -> compareByDescending<Album> { it.year ?: 0 }.thenBy { it.title.lowercase() }
             AlbumSortOption.YEAR_ASC -> compareBy<Album> { it.year ?: 9999 }.thenBy { it.title.lowercase() }
-            AlbumSortOption.TRACK_COUNT_DESC -> compareByDescending { it.trackCount }
-            AlbumSortOption.TRACK_COUNT_ASC -> compareBy { it.trackCount }
+            AlbumSortOption.TRACK_COUNT_DESC -> compareByDescending<Album> { it.trackCount }.thenBy { it.title.lowercase() }
+            AlbumSortOption.TRACK_COUNT_ASC -> compareBy<Album> { it.trackCount }.thenBy { it.title.lowercase() }
         }
     }
 
@@ -807,25 +807,25 @@ class LibraryViewModel(
     }
 
     fun setSongSort(sort: SongSortOption) {
-        _uiState.update { it.copy(songSortOption = sort) }
+        _uiState.update { it.copy(songSortOption = sort, precomputedFilteredTracks = null) }
         preferencesRepository?.setSongSortOption(sort.name)
         scheduleFilterRecompute()
     }
 
     fun setAlbumSort(sort: AlbumSortOption) {
-        _uiState.update { it.copy(albumSortOption = sort) }
+        _uiState.update { it.copy(albumSortOption = sort, precomputedFilteredAlbums = null) }
         preferencesRepository?.setAlbumSortOption(sort.name)
         scheduleFilterRecompute()
     }
 
     fun setArtistSort(sort: ArtistSortOption) {
-        _uiState.update { it.copy(artistSortOption = sort) }
+        _uiState.update { it.copy(artistSortOption = sort, precomputedFilteredArtists = null) }
         preferencesRepository?.setArtistSortOption(sort.name)
         scheduleFilterRecompute()
     }
 
     fun setPlaylistSort(sort: PlaylistSortOption) {
-        _uiState.update { it.copy(playlistSortOption = sort) }
+        _uiState.update { it.copy(playlistSortOption = sort, precomputedFilteredPlaylists = null) }
         preferencesRepository?.setPlaylistSortOption(sort.name)
         scheduleFilterRecompute()
     }
@@ -859,14 +859,60 @@ class LibraryViewModel(
     }
 
     fun deletePlaylist(playlistId: String) {
+        if (playlistId == PlaylistRepository.FAVORITES_ID) return
+        _uiState.update { s ->
+            s.copy(
+                playlists = s.playlists.filterNot { it.id == playlistId },
+                activePlaylist = if (s.activePlaylist?.id == playlistId) null else s.activePlaylist,
+                precomputedFilteredPlaylists = null
+            )
+        }
         playlistRepository?.let {
             viewModelScope.launch {
                 it.deletePlaylist(playlistId)
-                if (_uiState.value.activePlaylist?.id == playlistId) {
-                    _uiState.update { s -> s.copy(activePlaylist = null) }
-                }
                 onPlaylistsChanged?.invoke()
             }
+        } ?: run {
+            onPlaylistsChanged?.invoke()
+        }
+    }
+
+    fun deletePlaylists(playlistIds: Set<String>) {
+        val toDelete = playlistIds - PlaylistRepository.FAVORITES_ID
+        if (toDelete.isEmpty()) return
+        _uiState.update { s ->
+            s.copy(
+                playlists = s.playlists.filterNot { it.id in toDelete },
+                activePlaylist = if (s.activePlaylist?.id in toDelete) null else s.activePlaylist,
+                precomputedFilteredPlaylists = null
+            )
+        }
+        playlistRepository?.let {
+            viewModelScope.launch {
+                it.deletePlaylists(toDelete)
+                onPlaylistsChanged?.invoke()
+            }
+        } ?: run {
+            onPlaylistsChanged?.invoke()
+        }
+    }
+
+    fun clearPlaylistTracks(playlistId: String) {
+        _uiState.update { s ->
+            s.copy(
+                playlists = s.playlists.map { if (it.id == playlistId) it.copy(trackIds = emptyList()) else it },
+                activePlaylist = if (s.activePlaylist?.id == playlistId) s.activePlaylist.copy(trackIds = emptyList()) else s.activePlaylist,
+                likedTrackIds = if (playlistId == PlaylistRepository.FAVORITES_ID) emptySet() else s.likedTrackIds,
+                precomputedFilteredPlaylists = null
+            )
+        }
+        playlistRepository?.let {
+            viewModelScope.launch {
+                it.clearPlaylistTracks(playlistId)
+                onPlaylistsChanged?.invoke()
+            }
+        } ?: run {
+            onPlaylistsChanged?.invoke()
         }
     }
 

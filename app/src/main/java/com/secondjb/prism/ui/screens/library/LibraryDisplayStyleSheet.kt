@@ -5,8 +5,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -67,33 +70,52 @@ fun LibraryDisplayStyleSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val previewItems = remember(previewTracks) {
+    val previewTrackObjects = remember(previewTracks) {
         val real = previewTracks.take(2)
         when (real.size) {
-            2 -> real.map {
-                PreviewTrackData(
-                    title = it.title.ifBlank { "Untitled" },
-                    artist = it.artist.ifBlank { "Unknown Artist" },
-                    album = it.album.ifBlank { "Single" },
-                    format = it.format.ifBlank { "FLAC" }.uppercase(),
-                    artworkUri = it.artworkUri
-                )
-            }
+            2 -> real
             1 -> listOf(
-                real[0].let {
-                    PreviewTrackData(
-                        title = it.title.ifBlank { "Untitled" },
-                        artist = it.artist.ifBlank { "Unknown Artist" },
-                        album = it.album.ifBlank { "Single" },
-                        format = it.format.ifBlank { "FLAC" }.uppercase(),
-                        artworkUri = it.artworkUri
-                    )
-                },
-                PreviewTrackData("Glass Horizon", "Kenji Sato", "Still Water", "WAV", null)
+                real[0],
+                Track(
+                    id = "preview_2",
+                    title = "Glass Horizon",
+                    artist = "Kenji Sato",
+                    album = "Still Water",
+                    durationMs = 215000L,
+                    uri = "",
+                    format = "WAV"
+                )
             )
             else -> listOf(
-                PreviewTrackData("Midnight Echoes", "Luna Vance", "Velvet Transit", "FLAC", null),
-                PreviewTrackData("Glass Horizon", "Kenji Sato", "Still Water", "WAV", null)
+                Track(
+                    id = "preview_1",
+                    title = "Midnight Echoes",
+                    artist = "Luna Vance",
+                    album = "Velvet Transit",
+                    durationMs = 242000L,
+                    uri = "",
+                    format = "FLAC"
+                ),
+                Track(
+                    id = "preview_2",
+                    title = "Glass Horizon",
+                    artist = "Kenji Sato",
+                    album = "Still Water",
+                    durationMs = 215000L,
+                    uri = "",
+                    format = "WAV"
+                )
+            )
+        }
+    }
+    val previewItems = remember(previewTrackObjects) {
+        previewTrackObjects.map {
+            PreviewTrackData(
+                title = it.title.ifBlank { "Untitled" },
+                artist = it.artist.ifBlank { "Unknown Artist" },
+                album = it.album.ifBlank { "Single" },
+                format = it.format.ifBlank { "FLAC" }.uppercase(),
+                artworkUri = it.artworkUri
             )
         }
     }
@@ -169,14 +191,13 @@ fun LibraryDisplayStyleSheet(
                             }
                             SongsViewStyle.EDITORIAL_CARD -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    previewItems.forEach { item ->
-                                        PreviewEditorialCard(
-                                            title = item.title,
-                                            artist = item.artist,
-                                            album = item.album,
-                                            format = item.format,
-                                            artworkUri = item.artworkUri,
-                                            showFormatBadge = showBadge
+                                    previewTrackObjects.forEach { track ->
+                                        EditorialSongCard(
+                                            track = track,
+                                            showFormatBadge = showBadge,
+                                            onPlayNext = {},
+                                            onMoreClick = {},
+                                            onClick = {}
                                         )
                                     }
                                 }
@@ -223,12 +244,14 @@ fun LibraryDisplayStyleSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             Spacer(Modifier.height(8.dp))
 
-            // Show format badge toggle
+            // Show format badge toggle (only active for Editorial Card)
+            val formatBadgeEnabled = currentStyle == SongsViewStyle.EDITORIAL_CARD
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .alpha(if (formatBadgeEnabled) 1f else 0.4f)
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable { onToggleShowFormatBadge(!showFormatBadge) }
+                    .clickable(enabled = formatBadgeEnabled) { onToggleShowFormatBadge(!showFormatBadge) }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -240,7 +263,8 @@ fun LibraryDisplayStyleSheet(
                 )
                 Switch(
                     checked = showFormatBadge,
-                    onCheckedChange = onToggleShowFormatBadge
+                    onCheckedChange = onToggleShowFormatBadge,
+                    enabled = formatBadgeEnabled
                 )
             }
         }
@@ -259,16 +283,17 @@ fun LibraryCollectionDisplayStyleSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val resolvedItems = remember(previewItems) {
+        val isCirc = previewItems.firstOrNull()?.isCircular ?: false
+        val placeholders = listOf(
+            CollectionPreviewItem("Midnight Mix", "18 tracks", null, isCirc),
+            CollectionPreviewItem("Still Water", "9 tracks", null, isCirc),
+            CollectionPreviewItem("Favorites", "12 tracks", null, isCirc)
+        )
         when {
-            previewItems.size >= 2 -> previewItems.take(2)
-            previewItems.size == 1 -> listOf(
-                previewItems[0],
-                CollectionPreviewItem("Favorites", "12 tracks", null, previewItems[0].isCircular)
-            )
-            else -> listOf(
-                CollectionPreviewItem("Midnight Mix", "18 tracks", null, false),
-                CollectionPreviewItem("Still Water", "9 tracks", null, false)
-            )
+            previewItems.size >= 3 -> previewItems.take(3)
+            previewItems.size == 2 -> listOf(previewItems[0], previewItems[1], placeholders[2])
+            previewItems.size == 1 -> listOf(previewItems[0], placeholders[1], placeholders[2])
+            else -> placeholders
         }
     }
 
@@ -317,7 +342,7 @@ fun LibraryCollectionDisplayStyleSheet(
                         when (style) {
                             CollectionViewStyle.COMPACT_LIST -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    resolvedItems.forEach { item ->
+                                    resolvedItems.take(2).forEach { item ->
                                         PreviewListRow(
                                             title = item.title,
                                             subtitle = item.subtitle,
@@ -332,7 +357,7 @@ fun LibraryCollectionDisplayStyleSheet(
                             }
                             CollectionViewStyle.COMFORTABLE_LIST -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    resolvedItems.forEach { item ->
+                                    resolvedItems.take(2).forEach { item ->
                                         PreviewListRow(
                                             title = item.title,
                                             subtitle = item.subtitle,
@@ -347,7 +372,7 @@ fun LibraryCollectionDisplayStyleSheet(
                             }
                             CollectionViewStyle.GRID_2COL -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    resolvedItems.forEach { item ->
+                                    resolvedItems.take(2).forEach { item ->
                                         PreviewGridCard(
                                             title = item.title,
                                             subtitle = item.subtitle,
@@ -361,7 +386,7 @@ fun LibraryCollectionDisplayStyleSheet(
                             }
                             CollectionViewStyle.GRID_3COL -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    resolvedItems.forEach { item ->
+                                    resolvedItems.take(3).forEach { item ->
                                         PreviewGridCard(
                                             title = item.title,
                                             subtitle = item.subtitle,
@@ -371,7 +396,6 @@ fun LibraryCollectionDisplayStyleSheet(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -563,19 +587,35 @@ private fun PreviewListRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PreviewEditorialCard(
-    title: String,
-    artist: String,
-    album: String,
-    format: String,
-    artworkUri: String?,
-    showFormatBadge: Boolean
+fun EditorialSongCard(
+    track: Track,
+    showFormatBadge: Boolean,
+    onPlayNext: () -> Unit,
+    onMoreClick: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isSelected: Boolean = false,
+    isPlaying: Boolean = false,
+    onLongClick: (() -> Unit)? = null
 ) {
+    val cardShape = RoundedCornerShape(18.dp)
+    val bgColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        isPlaying -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth()
+        shape = cardShape,
+        color = bgColor,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         Row(
             modifier = Modifier
@@ -584,74 +624,81 @@ private fun PreviewEditorialCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             PreviewArtwork(
-                artworkUri = artworkUri,
+                artworkUri = track.artworkUri,
                 fallbackIcon = PrismIcons.Default.MusicNote,
-                iconSize = 28.dp,
-                modifier = Modifier.size(64.dp)
+                iconSize = 32.dp,
+                modifier = Modifier.size(80.dp)
             )
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.Start
+            ) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = track.title.ifBlank { "Untitled" },
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "$artist • $album",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = track.artist.ifBlank { "Unknown Artist" },
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                if (showFormatBadge) {
+                    val fmt = track.format.ifBlank { "FLAC" }.uppercase()
+                    Spacer(Modifier.height(4.dp))
+                    Surface(
+                        shape = PillShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = fmt,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onPlayNext),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (showFormatBadge) {
-                        Surface(
-                            shape = PillShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = format,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
+                    Icon(
+                        imageVector = PrismIcons.AutoMirrored.QueueMusic,
+                        contentDescription = "Play next",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(24.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = PrismIcons.Default.PlayArrow,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onMoreClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = PrismIcons.Default.MoreVert,
+                        contentDescription = "More options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(24.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = PrismIcons.AutoMirrored.QueueMusic,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
+                    )
                 }
             }
         }

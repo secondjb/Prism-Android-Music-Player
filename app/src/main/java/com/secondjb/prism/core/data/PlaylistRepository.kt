@@ -161,6 +161,32 @@ class PlaylistRepository(
         }
     }
 
+    suspend fun deletePlaylists(playlistIds: Set<String>) = withContext(Dispatchers.IO) {
+        if (playlistIds.isEmpty()) return@withContext
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val toDelete = playlistIds - FAVORITES_ID
+            if (toDelete.isEmpty()) return@withLock
+            val updated = _playlists.value.filterNot { it.id in toDelete }
+            _playlists.value = updated
+            persistToDisk(updated)
+        }
+    }
+
+    suspend fun clearPlaylistTracks(playlistId: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoadedFromDiskLocked()
+            val updated = _playlists.value.map { pl ->
+                if (pl.id == playlistId) pl.copy(trackIds = emptyList()) else pl
+            }
+            _playlists.value = updated
+            if (playlistId == FAVORITES_ID) {
+                _likedTrackIds.value = emptySet()
+            }
+            persistToDisk(updated)
+        }
+    }
+
     suspend fun addTrackToPlaylist(playlistId: String, trackId: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureLoadedFromDiskLocked()
