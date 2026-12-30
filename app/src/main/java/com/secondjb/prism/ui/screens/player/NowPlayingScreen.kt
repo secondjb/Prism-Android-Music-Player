@@ -772,11 +772,9 @@ fun NowPlayingScreen(
             currentIndex = playbackState.queueIndex,
             onSelectIndex = {
                 onSelectQueueIndex(it)
-                showQueueSheet = false
             },
             onSelectUserQueueIndex = {
                 onSelectUserQueueIndex(it)
-                showQueueSheet = false
             },
             onRemoveUserQueueIndex = onRemoveUserQueueIndex,
             onRemoveIndex = onRemoveQueueIndex,

@@ -1189,16 +1189,21 @@ private fun PeriodScrubberBar(
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ranges.forEach { (range, label) ->
                     val isSelected = selectedRange == range
-                    Surface(
-                        onClick = { onSelectRange(range) },
-                        shape = PillShape,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        modifier = Modifier.weight(1f)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(PillShape)
+                            .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                            .clickable { onSelectRange(range) }
+                            .padding(vertical = 5.dp, horizontal = 2.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
@@ -1207,8 +1212,7 @@ private fun PeriodScrubberBar(
                             color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
