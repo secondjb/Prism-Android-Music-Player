@@ -12,7 +12,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -45,6 +47,7 @@ data class StatTopItem(
 
 enum class StatsFilterRange {
     ALL_TIME,
+    YEAR,
     THIRTY_DAYS,
     SEVEN_DAYS,
     TODAY
@@ -55,6 +58,23 @@ enum class StatsMetric {
     PLAYS
 }
 
+data class DailyStatPoint(
+    val dateLabel: String,
+    val streams: Int,
+    val minutes: Long
+)
+
+data class EntityListeningStats(
+    val title: String,
+    val subtitle: String? = null,
+    val totalPlays: Int = 0,
+    val totalSeconds: Long = 0L,
+    val firstPlayedAt: String? = null,
+    val lastPlayedAt: String? = null,
+    val hourlyStreams: List<Int> = List(24) { 0 },
+    val hourlyMinutes: List<Long> = List(24) { 0L }
+)
+
 data class AggregatedStats(
     val totalTracksPlayed: Int = 0,
     val totalListeningSeconds: Long = 0L,
@@ -64,8 +84,263 @@ data class AggregatedStats(
     val topArtistsList: List<StatTopItem> = emptyList(),
     val topSongsList: List<StatTopItem> = emptyList(),
     val topAlbumsList: List<StatTopItem> = emptyList(),
-    val listeningHabitsHours: List<Int> = List(24) { 0 }
+    val listeningHabitsHours: List<Int> = List(24) { 0 },
+    val listeningMinutesByHour: List<Long> = List(24) { 0L },
+    val uniqueDaysStreamed: Int = 0,
+    val uniqueTracksCount: Int = 0,
+    val uniqueAlbumsCount: Int = 0,
+    val uniqueArtistsCount: Int = 0,
+    val avgStreamsPerDay: Double = 0.0,
+    val avgMinutesPerDay: Double = 0.0,
+    val dailySeries: List<DailyStatPoint> = emptyList()
 )
+
+private val statsIsoFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+private val statsMonthYearFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
+private val statsMonthDayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+
+/**
+ * Formats a human-readable label for a stats filter range and period offset.
+ * `periodOffset == 0` is the current period, `-1` is the previous period, etc.
+ */
+fun formatPeriodLabel(
+    range: StatsFilterRange,
+    periodOffset: Int = 0,
+    now: LocalDate = LocalDate.now()
+): String {
+    return when (range) {
+        StatsFilterRange.ALL_TIME -> "Lifetime"
+        StatsFilterRange.TODAY -> when (periodOffset) {
+            0 -> "Today"
+            -1 -> "Yesterday"
+            else -> now.plusDays(periodOffset.toLong()).format(statsMonthDayFormatter)
+        }
+        StatsFilterRange.SEVEN_DAYS -> when (periodOffset) {
+            0 -> "This Week"
+            -1 -> "Last Week"
+            else -> {
+                val end = now.plusDays(periodOffset.toLong() * 7L)
+                val start = end.minusDays(6L)
+                "${start.format(statsMonthDayFormatter)} – ${end.format(statsMonthDayFormatter)}"
+            }
+        }
+        StatsFilterRange.THIRTY_DAYS -> {
+            val target = YearMonth.from(now).plusMonths(periodOffset.toLong())
+            target.format(statsMonthYearFormatter)
+        }
+        StatsFilterRange.YEAR -> {
+            (now.year + periodOffset).toString()
+        }
+    }
+}
+
+private class MutableStatAccumulator(
+    val name: String,
+    val subtitle: String? = null,
+    val album: String? = null,
+    var count: Int = 0,
+    var listenedMs: Long = 0L,
+    var artworkUri: String? = null
+) {
+    fun toStatTopItem() = StatTopItem(
+        name = name,
+        count = count,
+        listenedMs = listenedMs,
+        subtitle = subtitle,
+        artworkUri = artworkUri,
+        album = album
+    )
+}
+
+/**
+ * Pure-Kotlin aggregation engine for computing rich [AggregatedStats] from raw [ListeningEventRecord]s.
+ */
+fun computeAggregatedStatsFromEvents(
+    events: List<ListeningEventRecord>,
+    metric: StatsMetric = StatsMetric.TIME,
+    libraryTracks: List<Track> = emptyList(),
+    zoneId: ZoneId = ZoneId.systemDefault()
+): AggregatedStats {
+    if (events.isEmpty()) {
+        return AggregatedStats()
+    }
+
+    val totalPlays = events.size
+    var totalMs = 0L
+
+    val artBySong = HashMap<String, String?>(libraryTracks.size)
+    val artByAlbum = HashMap<String, String?>(libraryTracks.size)
+    val artByArtist = HashMap<String, String?>(libraryTracks.size)
+    for (track in libraryTracks) {
+        val artistLower = track.artist.lowercase()
+        artBySong.putIfAbsent("${track.title.lowercase()}::$artistLower", track.artworkUri)
+        if (track.album.isNotBlank()) {
+            artByAlbum.putIfAbsent("${track.album.lowercase()}::$artistLower", track.artworkUri)
+        }
+        if (track.artist.isNotBlank()) {
+            artByArtist.putIfAbsent(artistLower, track.artworkUri)
+        }
+    }
+
+    val artistMap = HashMap<String, MutableStatAccumulator>()
+    val songMap = HashMap<String, MutableStatAccumulator>()
+    val albumMap = HashMap<String, MutableStatAccumulator>()
+    val habits = IntArray(24) { 0 }
+    val hourDurationMs = LongArray(24) { 0L }
+    val dailyStreams = HashMap<LocalDate, Int>()
+    val dailyDurationMs = HashMap<LocalDate, Long>()
+
+    for (e in events) {
+        totalMs += e.durationMs
+        val artistLower = e.artistName.lowercase()
+
+        val artistAcc = artistMap.getOrPut(e.artistName) {
+            MutableStatAccumulator(
+                name = e.artistName,
+                subtitle = "Artist",
+                artworkUri = artByArtist[artistLower]
+            )
+        }
+        artistAcc.count++
+        artistAcc.listenedMs += e.durationMs
+        if (artistAcc.artworkUri == null) {
+            artistAcc.artworkUri = artByArtist[artistLower]
+        }
+
+        val songKey = "${e.songTitle} - ${e.artistName}"
+        val songLookupKey = "${e.songTitle.lowercase()}::$artistLower"
+        val songAcc = songMap.getOrPut(songKey) {
+            MutableStatAccumulator(
+                name = e.songTitle,
+                subtitle = e.artistName,
+                album = e.albumName,
+                artworkUri = artBySong[songLookupKey]
+            )
+        }
+        songAcc.count++
+        songAcc.listenedMs += e.durationMs
+        if (songAcc.artworkUri == null) {
+            songAcc.artworkUri = artBySong[songLookupKey]
+        }
+
+        if (!e.albumName.isNullOrBlank()) {
+            val albumKey = "${e.albumName} - ${e.artistName}"
+            val albumLookupKey = "${e.albumName.lowercase()}::$artistLower"
+            val albumAcc = albumMap.getOrPut(albumKey) {
+                MutableStatAccumulator(
+                    name = e.albumName,
+                    subtitle = e.artistName,
+                    artworkUri = artByAlbum[albumLookupKey]
+                )
+            }
+            albumAcc.count++
+            albumAcc.listenedMs += e.durationMs
+            if (albumAcc.artworkUri == null) {
+                albumAcc.artworkUri = artByAlbum[albumLookupKey]
+            }
+        }
+
+        try {
+            val localZoned = LocalDateTime.parse(e.playedAt, statsIsoFormatter)
+                .atZone(ZoneOffset.UTC)
+                .withZoneSameInstant(zoneId)
+            val hour = localZoned.hour
+            if (hour in 0..23) {
+                habits[hour]++
+                hourDurationMs[hour] += e.durationMs
+            }
+            val date = localZoned.toLocalDate()
+            dailyStreams[date] = (dailyStreams[date] ?: 0) + 1
+            dailyDurationMs[date] = (dailyDurationMs[date] ?: 0L) + e.durationMs
+        } catch (_: Exception) {}
+    }
+
+    val comparator = if (metric == StatsMetric.TIME) {
+        compareByDescending<StatTopItem> { it.listenedMs }.thenByDescending { it.count }
+    } else {
+        compareByDescending<StatTopItem> { it.count }.thenByDescending { it.listenedMs }
+    }
+
+    val topArtists = artistMap.values.map { it.toStatTopItem() }.sortedWith(comparator)
+    val topSongs = songMap.values.map { it.toStatTopItem() }.sortedWith(comparator)
+    val topAlbums = albumMap.values.map { it.toStatTopItem() }.sortedWith(comparator)
+
+    val uniqueDays = dailyStreams.size
+    val totalMinutes = totalMs / 60_000.0
+    val dailySeries = dailyStreams.keys.sorted().map { date ->
+        DailyStatPoint(
+            dateLabel = date.toString(),
+            streams = dailyStreams[date] ?: 0,
+            minutes = (dailyDurationMs[date] ?: 0L) / 60_000L
+        )
+    }
+
+    return AggregatedStats(
+        totalTracksPlayed = totalPlays,
+        totalListeningSeconds = totalMs / 1000L,
+        topArtist = topArtists.firstOrNull()?.name,
+        topAlbum = topAlbums.firstOrNull()?.name,
+        topSong = topSongs.firstOrNull()?.name,
+        topArtistsList = topArtists,
+        topSongsList = topSongs,
+        topAlbumsList = topAlbums,
+        listeningHabitsHours = habits.toList(),
+        listeningMinutesByHour = hourDurationMs.map { it / 60_000L },
+        uniqueDaysStreamed = uniqueDays,
+        uniqueTracksCount = songMap.size,
+        uniqueAlbumsCount = albumMap.size,
+        uniqueArtistsCount = artistMap.size,
+        avgStreamsPerDay = if (uniqueDays > 0) totalPlays.toDouble() / uniqueDays else 0.0,
+        avgMinutesPerDay = if (uniqueDays > 0) totalMinutes / uniqueDays else 0.0,
+        dailySeries = dailySeries
+    )
+}
+
+/**
+ * Pure-Kotlin helper to compute [EntityListeningStats] for a filtered list of events.
+ */
+fun computeEntityStatsFromEvents(
+    title: String,
+    subtitle: String? = null,
+    events: List<ListeningEventRecord>,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): EntityListeningStats {
+    if (events.isEmpty()) {
+        return EntityListeningStats(title = title, subtitle = subtitle)
+    }
+    var totalMs = 0L
+    var firstPlayed: String? = null
+    var lastPlayed: String? = null
+    val hourlyStreams = IntArray(24) { 0 }
+    val hourlyMs = LongArray(24) { 0L }
+
+    for (e in events) {
+        totalMs += e.durationMs
+        if (firstPlayed == null || e.playedAt < firstPlayed) firstPlayed = e.playedAt
+        if (lastPlayed == null || e.playedAt > lastPlayed) lastPlayed = e.playedAt
+        try {
+            val hour = LocalDateTime.parse(e.playedAt, statsIsoFormatter)
+                .atZone(ZoneOffset.UTC)
+                .withZoneSameInstant(zoneId)
+                .hour
+            if (hour in 0..23) {
+                hourlyStreams[hour]++
+                hourlyMs[hour] += e.durationMs
+            }
+        } catch (_: Exception) {}
+    }
+
+    return EntityListeningStats(
+        title = title,
+        subtitle = subtitle,
+        totalPlays = events.size,
+        totalSeconds = totalMs / 1000L,
+        firstPlayedAt = firstPlayed,
+        lastPlayedAt = lastPlayed,
+        hourlyStreams = hourlyStreams.toList(),
+        hourlyMinutes = hourlyMs.map { it / 60_000L }
+    )
+}
 
 class ListeningStatsDatabaseHelper(context: Context) :
     SQLiteOpenHelper(context, "listening_stats.db", null, 3) {
@@ -148,12 +423,15 @@ class ListeningStatsRepository(context: Context) {
         }
     }
 
-    suspend fun fetchListeningEvents(range: StatsFilterRange = StatsFilterRange.ALL_TIME): List<ListeningEventRecord> =
+    suspend fun fetchListeningEvents(
+        range: StatsFilterRange = StatsFilterRange.ALL_TIME,
+        periodOffset: Int = 0
+    ): List<ListeningEventRecord> =
         withContext(Dispatchers.IO) {
             val list = mutableListOf<ListeningEventRecord>()
             try {
                 val db = dbHelper.readableDatabase
-                val (whereClause, whereArgs) = getWhereClauseForRange(range)
+                val (whereClause, whereArgs) = getWhereClauseForRange(range, periodOffset)
 
                 val cursor = db.query(
                     "listening_events",
@@ -272,140 +550,111 @@ class ListeningStatsRepository(context: Context) {
         }
     }
 
-    private class MutableStatAccumulator(
-        val name: String,
-        val subtitle: String? = null,
-        val album: String? = null,
-        var count: Int = 0,
-        var listenedMs: Long = 0L,
-        var artworkUri: String? = null
-    ) {
-        fun toStatTopItem() = StatTopItem(
-            name = name,
-            count = count,
-            listenedMs = listenedMs,
-            subtitle = subtitle,
-            artworkUri = artworkUri,
-            album = album
-        )
-    }
-
     suspend fun getAggregatedStats(
         range: StatsFilterRange = StatsFilterRange.ALL_TIME,
         metric: StatsMetric = StatsMetric.TIME,
-        libraryTracks: List<Track> = emptyList()
+        libraryTracks: List<Track> = emptyList(),
+        periodOffset: Int = 0
     ): AggregatedStats = withContext(Dispatchers.IO) {
-        val events = fetchListeningEvents(range)
+        val events = fetchListeningEvents(range, periodOffset)
+        computeAggregatedStatsFromEvents(
+            events = events,
+            metric = metric,
+            libraryTracks = libraryTracks,
+            zoneId = localZone
+        )
+    }
 
-        if (events.isEmpty()) {
-            return@withContext AggregatedStats()
+    suspend fun getTrackStats(title: String, artist: String): EntityListeningStats =
+        withContext(Dispatchers.IO) {
+            val events = queryEvents(
+                selection = "LOWER(song_title) = LOWER(?) AND LOWER(artist_name) = LOWER(?)",
+                selectionArgs = arrayOf(title, artist)
+            )
+            computeEntityStatsFromEvents(title = title, subtitle = artist, events = events, zoneId = localZone)
         }
 
-        val totalPlays = events.size
-        var totalMs = 0L
-
-        // Track Artwork & Album maps for matching
-        val artBySong = HashMap<String, String?>(libraryTracks.size)
-        val artByAlbum = HashMap<String, String?>(libraryTracks.size)
-        val artByArtist = HashMap<String, String?>(libraryTracks.size)
-        for (track in libraryTracks) {
-            val artistLower = track.artist.lowercase()
-            artBySong.putIfAbsent("${track.title.lowercase()}::$artistLower", track.artworkUri)
-            if (track.album.isNotBlank()) {
-                artByAlbum.putIfAbsent("${track.album.lowercase()}::$artistLower", track.artworkUri)
-            }
-            if (track.artist.isNotBlank()) {
-                artByArtist.putIfAbsent(artistLower, track.artworkUri)
-            }
+    suspend fun getArtistStats(artist: String): EntityListeningStats =
+        withContext(Dispatchers.IO) {
+            val events = queryEvents(
+                selection = "LOWER(artist_name) = LOWER(?)",
+                selectionArgs = arrayOf(artist)
+            )
+            computeEntityStatsFromEvents(title = artist, subtitle = "Artist", events = events, zoneId = localZone)
         }
 
-        val artistMap = HashMap<String, MutableStatAccumulator>()
-        val songMap = HashMap<String, MutableStatAccumulator>()
-        val albumMap = HashMap<String, MutableStatAccumulator>()
-        val habits = IntArray(24) { 0 }
+    suspend fun getAlbumStats(album: String): EntityListeningStats =
+        withContext(Dispatchers.IO) {
+            val events = queryEvents(
+                selection = "LOWER(album_name) = LOWER(?)",
+                selectionArgs = arrayOf(album)
+            )
+            val subtitle = events.firstOrNull()?.artistName ?: "Album"
+            computeEntityStatsFromEvents(title = album, subtitle = subtitle, events = events, zoneId = localZone)
+        }
 
-        for (e in events) {
-            totalMs += e.durationMs
-            val artistLower = e.artistName.lowercase()
+    suspend fun getPlaylistStats(
+        trackKeys: List<Pair<String, String>>,
+        playlistName: String
+    ): EntityListeningStats = withContext(Dispatchers.IO) {
+        if (trackKeys.isEmpty()) {
+            return@withContext EntityListeningStats(title = playlistName, subtitle = "Playlist")
+        }
+        val keySet = trackKeys.map { "${it.first.lowercase()}::${it.second.lowercase()}" }.toSet()
+        val filtered = fetchListeningEvents(StatsFilterRange.ALL_TIME).filter {
+            "${it.songTitle.lowercase()}::${it.artistName.lowercase()}" in keySet
+        }
+        computeEntityStatsFromEvents(
+            title = playlistName,
+            subtitle = "Playlist",
+            events = filtered,
+            zoneId = localZone
+        )
+    }
 
-            val artistAcc = artistMap.getOrPut(e.artistName) {
-                MutableStatAccumulator(
-                    name = e.artistName,
-                    subtitle = "Artist",
-                    artworkUri = artByArtist[artistLower]
-                )
-            }
-            artistAcc.count++
-            artistAcc.listenedMs += e.durationMs
-            if (artistAcc.artworkUri == null) {
-                artistAcc.artworkUri = artByArtist[artistLower]
-            }
+    private fun queryEvents(
+        selection: String?,
+        selectionArgs: Array<String>?
+    ): List<ListeningEventRecord> {
+        val list = mutableListOf<ListeningEventRecord>()
+        try {
+            val db = dbHelper.readableDatabase
+            val cursor = db.query(
+                "listening_events",
+                arrayOf("id", "song_title", "artist_name", "album_name", "genre", "duration_ms", "played_at"),
+                selection,
+                selectionArgs,
+                null,
+                null,
+                "id DESC"
+            )
+            cursor.use { c ->
+                val idCol = c.getColumnIndexOrThrow("id")
+                val titleCol = c.getColumnIndexOrThrow("song_title")
+                val artistCol = c.getColumnIndexOrThrow("artist_name")
+                val albumCol = c.getColumnIndexOrThrow("album_name")
+                val genreCol = c.getColumnIndexOrThrow("genre")
+                val durCol = c.getColumnIndexOrThrow("duration_ms")
+                val dateCol = c.getColumnIndexOrThrow("played_at")
 
-            val songKey = "${e.songTitle} - ${e.artistName}"
-            val songLookupKey = "${e.songTitle.lowercase()}::$artistLower"
-            val songAcc = songMap.getOrPut(songKey) {
-                MutableStatAccumulator(
-                    name = e.songTitle,
-                    subtitle = e.artistName,
-                    album = e.albumName,
-                    artworkUri = artBySong[songLookupKey]
-                )
-            }
-            songAcc.count++
-            songAcc.listenedMs += e.durationMs
-            if (songAcc.artworkUri == null) {
-                songAcc.artworkUri = artBySong[songLookupKey]
-            }
-
-            if (!e.albumName.isNullOrBlank()) {
-                val albumKey = "${e.albumName} - ${e.artistName}"
-                val albumLookupKey = "${e.albumName.lowercase()}::$artistLower"
-                val albumAcc = albumMap.getOrPut(albumKey) {
-                    MutableStatAccumulator(
-                        name = e.albumName,
-                        subtitle = e.artistName,
-                        artworkUri = artByAlbum[albumLookupKey]
+                while (c.moveToNext()) {
+                    list.add(
+                        ListeningEventRecord(
+                            id = c.getLong(idCol),
+                            songTitle = c.getString(titleCol),
+                            artistName = c.getString(artistCol),
+                            albumName = if (c.isNull(albumCol)) null else c.getString(albumCol),
+                            genre = if (c.isNull(genreCol)) null else c.getString(genreCol),
+                            durationMs = c.getLong(durCol),
+                            playedAt = c.getString(dateCol)
+                        )
                     )
                 }
-                albumAcc.count++
-                albumAcc.listenedMs += e.durationMs
-                if (albumAcc.artworkUri == null) {
-                    albumAcc.artworkUri = artByAlbum[albumLookupKey]
-                }
             }
-
-            try {
-                val hour = LocalDateTime.parse(e.playedAt, isoFormatter)
-                    .atZone(ZoneOffset.UTC)
-                    .withZoneSameInstant(localZone)
-                    .hour
-                if (hour in 0..23) {
-                    habits[hour]++
-                }
-            } catch (_: Exception) {}
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
-
-        val comparator = if (metric == StatsMetric.TIME) {
-            compareByDescending<StatTopItem> { it.listenedMs }.thenByDescending { it.count }
-        } else {
-            compareByDescending<StatTopItem> { it.count }.thenByDescending { it.listenedMs }
-        }
-
-        val topArtists = artistMap.values.map { it.toStatTopItem() }.sortedWith(comparator)
-        val topSongs = songMap.values.map { it.toStatTopItem() }.sortedWith(comparator)
-        val topAlbums = albumMap.values.map { it.toStatTopItem() }.sortedWith(comparator)
-
-        AggregatedStats(
-            totalTracksPlayed = totalPlays,
-            totalListeningSeconds = totalMs / 1000L,
-            topArtist = topArtists.firstOrNull()?.name,
-            topAlbum = topAlbums.firstOrNull()?.name,
-            topSong = topSongs.firstOrNull()?.name,
-            topArtistsList = topArtists,
-            topSongsList = topSongs,
-            topAlbumsList = topAlbums,
-            listeningHabitsHours = habits.toList()
-        )
+        return list
     }
 
     /**
@@ -505,18 +754,49 @@ class ListeningStatsRepository(context: Context) {
         }
     }
 
-    private fun getWhereClauseForRange(range: StatsFilterRange): Pair<String?, Array<String>?> {
-        return when (range) {
-            StatsFilterRange.ALL_TIME -> null to null
-            StatsFilterRange.TODAY -> {
-                "played_at >= datetime('now', 'start of day')" to null
-            }
-            StatsFilterRange.SEVEN_DAYS -> {
-                "played_at >= datetime('now', '-7 days')" to null
-            }
-            StatsFilterRange.THIRTY_DAYS -> {
-                "played_at >= datetime('now', '-30 days')" to null
+    private fun getWhereClauseForRange(
+        range: StatsFilterRange,
+        periodOffset: Int = 0
+    ): Pair<String?, Array<String>?> {
+        if (range == StatsFilterRange.ALL_TIME) return null to null
+
+        if (periodOffset == 0) {
+            return when (range) {
+                StatsFilterRange.TODAY -> "played_at >= datetime('now', 'start of day')" to null
+                StatsFilterRange.SEVEN_DAYS -> "played_at >= datetime('now', '-7 days')" to null
+                StatsFilterRange.THIRTY_DAYS -> "played_at >= datetime('now', '-30 days')" to null
+                StatsFilterRange.YEAR -> {
+                    val startOfYear = LocalDate.now(ZoneOffset.UTC).withDayOfYear(1).atStartOfDay()
+                    "played_at >= ?" to arrayOf(isoFormatter.format(startOfYear))
+                }
+                StatsFilterRange.ALL_TIME -> null to null
             }
         }
+
+        val todayUtc = LocalDate.now(ZoneOffset.UTC)
+        val (startDateTime, endDateTime) = when (range) {
+            StatsFilterRange.TODAY -> {
+                val day = todayUtc.plusDays(periodOffset.toLong())
+                day.atStartOfDay() to day.plusDays(1L).atStartOfDay()
+            }
+            StatsFilterRange.SEVEN_DAYS -> {
+                val endDay = todayUtc.plusDays(periodOffset.toLong() * 7L).plusDays(1L)
+                endDay.minusDays(7L).atStartOfDay() to endDay.atStartOfDay()
+            }
+            StatsFilterRange.THIRTY_DAYS -> {
+                val ym = YearMonth.from(todayUtc).plusMonths(periodOffset.toLong())
+                ym.atDay(1).atStartOfDay() to ym.plusMonths(1L).atDay(1).atStartOfDay()
+            }
+            StatsFilterRange.YEAR -> {
+                val year = todayUtc.year + periodOffset
+                LocalDate.of(year, 1, 1).atStartOfDay() to LocalDate.of(year + 1, 1, 1).atStartOfDay()
+            }
+            StatsFilterRange.ALL_TIME -> return null to null
+        }
+
+        return "played_at >= ? AND played_at < ?" to arrayOf(
+            isoFormatter.format(startDateTime),
+            isoFormatter.format(endDateTime)
+        )
     }
 }

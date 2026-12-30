@@ -91,8 +91,9 @@ class ListeningStatsTest {
     @Test
     fun testStatsFilterRangeEnum() {
         val ranges = StatsFilterRange.values()
-        assertEquals(4, ranges.size)
+        assertEquals(5, ranges.size)
         assertTrue(ranges.contains(StatsFilterRange.ALL_TIME))
+        assertTrue(ranges.contains(StatsFilterRange.YEAR))
         assertTrue(ranges.contains(StatsFilterRange.THIRTY_DAYS))
         assertTrue(ranges.contains(StatsFilterRange.SEVEN_DAYS))
         assertTrue(ranges.contains(StatsFilterRange.TODAY))

@@ -202,12 +202,20 @@ private fun animateDynamicAccentColorScheme(target: ColorScheme): ColorScheme {
 fun PrismDynamicThemeProvider(
     artworkData: Any? = null,
     darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    oledBlack: Boolean = false,
+    colorSource: ColorSource = ColorSource.CURRENT_SONG,
+    customSeedColorArgb: Int = 0xFF4D8BFF.toInt(),
     content: @Composable () -> Unit
 ) {
     PrismTheme(
         artworkData = artworkData,
         darkTheme = darkTheme,
         dynamicColor = true,
+        themeMode = themeMode,
+        oledBlack = oledBlack,
+        colorSource = colorSource,
+        customSeedColorArgb = customSeedColorArgb,
         content = content
     )
 }

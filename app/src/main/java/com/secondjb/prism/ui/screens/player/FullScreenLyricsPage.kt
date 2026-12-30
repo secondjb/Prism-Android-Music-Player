@@ -115,6 +115,7 @@ fun FullScreenLyricsPage(
     resolvedArtists: List<String> = emptyList(),
     onGoToArtist: (String) -> Unit = {},
     positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
+    onSwitchToImmersiveMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = true) {
@@ -419,6 +420,23 @@ fun FullScreenLyricsPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        if (onSwitchToImmersiveMode != null) {
+                            IconButton(
+                                onClick = {
+                                    resetControlsTimer()
+                                    onSwitchToImmersiveMode()
+                                },
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = PrismIcons.Default.AutoAwesome,
+                                    contentDescription = "Switch to Immersive Lyrics",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
                         // Font Size Cycle Toggle
                         IconButton(
                             onClick = {

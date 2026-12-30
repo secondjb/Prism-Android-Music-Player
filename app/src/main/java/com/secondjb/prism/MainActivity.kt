@@ -53,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Devices
@@ -800,15 +801,18 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
+			var isAppForeground by remember { mutableStateOf(true) }
 			val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
 			DisposableEffect(lifecycleOwner, syncViewModel, playbackEngine) {
 				val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
 					when (event) {
 						androidx.lifecycle.Lifecycle.Event.ON_START -> {
+							isAppForeground = true
 							syncViewModel.setAppForeground(true)
 							playbackEngine.setAppForeground(true)
 						}
 						androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+							isAppForeground = false
 							syncViewModel.setAppForeground(false)
 							playbackEngine.setAppForeground(false)
 						}
@@ -864,7 +868,11 @@ class MainActivity : ComponentActivity() {
 
 			// Dynamic Palette Provider adapts all screens to active album art!
 			PrismDynamicThemeProvider(
-				artworkData = activeArtworkData
+				artworkData = activeArtworkData,
+				themeMode = com.secondjb.prism.ui.theme.ThemeMode.fromKey(userPreferences.themeMode),
+				oledBlack = userPreferences.oledBlack,
+				colorSource = com.secondjb.prism.ui.theme.ColorSource.fromKey(userPreferences.colorSource),
+				customSeedColorArgb = userPreferences.customSeedColorArgb
 			) {
 				Box(modifier = Modifier.fillMaxSize()) {
 					PrismAppRoot(
@@ -875,6 +883,12 @@ class MainActivity : ComponentActivity() {
 						playbackEngine = playbackEngine,
 						positionMsFlow = activePositionMsFlow,
 						navigateToLibraryNonce = libraryNavNonce,
+						isAppForeground = isAppForeground,
+						miniPlayerSeekbarStyle = com.secondjb.prism.ui.theme.SeekbarStyle.fromKey(userPreferences.miniPlayerSeekbarStyle),
+						showStatsNavTab = userPreferences.showStatsNavTab,
+						homeDoubleTapAction = com.secondjb.prism.ui.theme.NavShortcutAction.fromKey(userPreferences.homeDoubleTapAction),
+						libraryDoubleTapAction = com.secondjb.prism.ui.theme.NavShortcutAction.fromKey(userPreferences.libraryDoubleTapAction),
+						settingsDoubleTapAction = com.secondjb.prism.ui.theme.NavShortcutAction.fromKey(userPreferences.settingsDoubleTapAction),
 						onPlayTrack = handlePlayTrack,
 						onPlayNext = handlePlayNext,
 						onAddToQueue = handleAddToQueue,
@@ -1407,7 +1421,13 @@ fun PrismAppRoot(
 	onSyncStatsNow: () -> Unit = {},
 	onClearStatsHistory: () -> Unit = {},
 	navigateToLibraryNonce: Int = 0,
-	defaultStartupScreen: String = "Home"
+	defaultStartupScreen: String = "Home",
+	isAppForeground: Boolean = true,
+	miniPlayerSeekbarStyle: com.secondjb.prism.ui.theme.SeekbarStyle = com.secondjb.prism.ui.theme.SeekbarStyle.COMET,
+	showStatsNavTab: Boolean = false,
+	homeDoubleTapAction: com.secondjb.prism.ui.theme.NavShortcutAction = com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_STATS,
+	libraryDoubleTapAction: com.secondjb.prism.ui.theme.NavShortcutAction = com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_NOW_PLAYING,
+	settingsDoubleTapAction: com.secondjb.prism.ui.theme.NavShortcutAction = com.secondjb.prism.ui.theme.NavShortcutAction.NONE
 ) {
 	val navController = rememberNavController()
 	val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -1439,32 +1459,135 @@ fun PrismAppRoot(
 		}
 	}
 
+	val navItems = remember(showStatsNavTab) {
+		if (showStatsNavTab) {
+			listOf(Screen.Main, Screen.Library, Screen.Stats, Screen.Settings)
+		} else {
+			Screen.bottomNavItems
+		}
+	}
+
+	val handleNavShortcut: (com.secondjb.prism.ui.theme.NavShortcutAction) -> Unit = { action ->
+		when (action) {
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_NOW_PLAYING,
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_LYRICS,
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_QUEUE,
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_SLEEP_TIMER,
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_DEVICE_SWITCHER -> {
+				onExpandNowPlaying()
+			}
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_STATS -> {
+				navController.navigate(Screen.Stats.route) {
+					popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+					launchSingleTop = true
+					restoreState = true
+				}
+			}
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_RECENT_PLAYLIST -> {
+				libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.PLAYLISTS)
+				libraryViewModel.uiState.value.playlists.firstOrNull()?.let { recent ->
+					libraryViewModel.openPlaylist(recent)
+				}
+				navController.navigate(Screen.Library.route) {
+					popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+					launchSingleTop = true
+					restoreState = true
+				}
+			}
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_ARTISTS -> {
+				libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ARTISTS)
+				navController.navigate(Screen.Library.route) {
+					popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+					launchSingleTop = true
+					restoreState = true
+				}
+			}
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_ALBUMS -> {
+				libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ALBUMS)
+				navController.navigate(Screen.Library.route) {
+					popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+					launchSingleTop = true
+					restoreState = true
+				}
+			}
+			com.secondjb.prism.ui.theme.NavShortcutAction.OPEN_SEARCH -> {
+				libraryViewModel.setFilterChip(com.secondjb.prism.ui.screens.library.LibraryFilterChip.ALL_SONGS)
+				libraryViewModel.toggleSearchActive(true)
+				navController.navigate(Screen.Library.route) {
+					popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+					launchSingleTop = true
+					restoreState = true
+				}
+			}
+			com.secondjb.prism.ui.theme.NavShortcutAction.NONE -> Unit
+		}
+	}
+
 	Scaffold(
 		modifier = Modifier.fillMaxSize(),
 		bottomBar = {
-			NavigationBar {
-				Screen.bottomNavItems.filterNotNull().forEach { screen ->
+			NavigationBar(
+				containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+			) {
+				navItems.forEach { screen ->
 					val isSelected = currentDestination?.route == screen.route
+					val iconScale by androidx.compose.animation.core.animateFloatAsState(
+						targetValue = if (isSelected) 1.12f else 1f,
+						animationSpec = androidx.compose.animation.core.spring(
+							dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+							stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+						),
+						label = "navIconScale_${screen.route}"
+					)
+					val iconLiftDp by androidx.compose.animation.core.animateFloatAsState(
+						targetValue = if (isSelected) -2f else 0f,
+						animationSpec = androidx.compose.animation.core.spring(
+							dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+							stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+						),
+						label = "navIconLift_${screen.route}"
+					)
 					NavigationBarItem(
 						selected = isSelected,
 						onClick = {
-							navController.navigate(screen.route) {
-								popUpTo(navController.graph.findStartDestination().id) {
-									saveState = true
+							if (isSelected) {
+								val shortcut = when (screen) {
+									Screen.Main -> homeDoubleTapAction
+									Screen.Library -> libraryDoubleTapAction
+									Screen.Settings -> settingsDoubleTapAction
+									Screen.Stats -> com.secondjb.prism.ui.theme.NavShortcutAction.NONE
 								}
-								launchSingleTop = true
-								restoreState = true
+								handleNavShortcut(shortcut)
+							} else {
+								navController.navigate(screen.route) {
+									popUpTo(navController.graph.findStartDestination().id) {
+										saveState = true
+									}
+									launchSingleTop = true
+									restoreState = true
+								}
 							}
 						},
 						icon = {
-							Icon(
-								imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
-								contentDescription = screen.title
-							)
+							androidx.compose.animation.Crossfade(
+								targetState = isSelected,
+								animationSpec = androidx.compose.animation.core.tween(180),
+								label = "navIconCrossfade_${screen.route}",
+								modifier = Modifier.graphicsLayer {
+									scaleX = iconScale
+									scaleY = iconScale
+									translationY = iconLiftDp * density
+								}
+							) { selected ->
+								Icon(
+									imageVector = if (selected) screen.selectedIcon else screen.unselectedIcon,
+									contentDescription = screen.title
+								)
+							}
 						},
 						label = {
 							Text(
-								text = screen.title,
+								text = if (screen == Screen.Stats) "Stats" else screen.title,
 								fontWeight = if (isSelected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal
 							)
 						},
@@ -1632,6 +1755,8 @@ fun PrismAppRoot(
 				isBluetoothActive = isBluetoothActive,
 				bluetoothDeviceName = bluetoothDeviceName,
 				positionMsFlow = positionMsFlow,
+				seekbarStyle = miniPlayerSeekbarStyle,
+				isAppForeground = isAppForeground,
 				modifier = Modifier
 					.align(Alignment.BottomCenter)
 					.padding(bottom = 6.dp)

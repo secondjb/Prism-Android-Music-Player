@@ -77,9 +77,13 @@ import com.secondjb.prism.domain.model.PlaybackState
 import com.secondjb.prism.domain.model.RepeatMode
 import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.components.FluidArtworkBackground
-import com.secondjb.prism.ui.components.WavySeekBar
+import com.secondjb.prism.ui.components.InteractivePrismSeekBar
+import com.secondjb.prism.ui.components.PondReflectionBackdrop
 import com.secondjb.prism.ui.components.lyrics.ModernLyricsView
+import com.secondjb.prism.ui.theme.ArtworkDisplayMode
+import com.secondjb.prism.ui.theme.LyricsPresentationMode
 import com.secondjb.prism.ui.theme.PillShape
+import com.secondjb.prism.ui.theme.SeekbarStyle
 
 /**
  * Full-Screen Now Playing view modeled after PixelPlayer and LastWave.
@@ -141,6 +145,7 @@ fun NowPlayingScreen(
     onGoToArtist: (String) -> Unit = {},
     preferencesRepository: PrismPreferencesRepository? = null,
     positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
+    isAppForeground: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var cachedTrack by remember { mutableStateOf(playbackState.currentTrack) }
@@ -158,10 +163,20 @@ fun NowPlayingScreen(
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
     var isLyricsFullscreen by remember { mutableStateOf(false) }
+    var isImmersiveLyricsOpen by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val prefsRepo = preferencesRepository ?: remember { PrismPreferencesRepository(context) }
     val userPreferences by prefsRepo.preferences.collectAsState()
+    val artworkDisplayMode = remember(userPreferences.nowPlayingArtworkMode) {
+        ArtworkDisplayMode.fromKey(userPreferences.nowPlayingArtworkMode)
+    }
+    val seekbarStyle = remember(userPreferences.nowPlayingSeekbarStyle) {
+        SeekbarStyle.fromKey(userPreferences.nowPlayingSeekbarStyle)
+    }
+    val lyricsPresentationMode = remember(userPreferences.lyricsPresentationMode) {
+        LyricsPresentationMode.fromKey(userPreferences.lyricsPresentationMode)
+    }
     val lyricsRomanizationMode = remember(userPreferences.lyricsRomanizationMode) {
         LyricDisplayMode.fromString(userPreferences.lyricsRomanizationMode)
     }
@@ -183,10 +198,10 @@ fun NowPlayingScreen(
     }
 
     BackHandler(enabled = true) {
-        if (isLyricsFullscreen) {
-            isLyricsFullscreen = false
-        } else {
-            onDismiss()
+        when {
+            isLyricsFullscreen -> isLyricsFullscreen = false
+            isImmersiveLyricsOpen -> isImmersiveLyricsOpen = false
+            else -> onDismiss()
         }
     }
 
@@ -225,6 +240,11 @@ fun NowPlayingScreen(
             onGoToArtist = { artistName ->
                 isLyricsFullscreen = false
                 onGoToArtist(artistName)
+            },
+            onSwitchToImmersiveMode = {
+                prefsRepo.setLyricsPresentationMode(LyricsPresentationMode.IMMERSIVE_OVER_ART)
+                isLyricsFullscreen = false
+                isImmersiveLyricsOpen = true
             }
         )
         return
@@ -252,8 +272,15 @@ fun NowPlayingScreen(
                 )
             }
     ) {
-        // Fluid Ambient Artwork Backdrop
-        FluidArtworkBackground(artworkUri = track.artworkUri)
+        // Artwork Backdrop (Pond Reflection or Classic blurred canvas)
+        if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
+            PondReflectionBackdrop(
+                artworkUri = track.artworkUri,
+                isImmersiveLyricsActive = isImmersiveLyricsOpen
+            )
+        } else {
+            FluidArtworkBackground(artworkUri = track.artworkUri)
+        }
 
         Column(
             modifier = Modifier
@@ -296,7 +323,7 @@ fun NowPlayingScreen(
                         style = MaterialTheme.typography.bodySmall,
                         slotHeightSp = 18.sp,
                         color = Color.White,
-                        enableMarquee = false
+                        enableMarquee = true
                     )
                 }
 
@@ -304,27 +331,33 @@ fun NowPlayingScreen(
                 Spacer(Modifier.size(48.dp))
             }
 
-            Spacer(Modifier.height(16.dp))
+            if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
+                // Leave crisp vertical room for the edge-to-edge 1:1 artwork in PondReflectionBackdrop
+                Spacer(Modifier.fillMaxWidth().aspectRatio(1f))
+                Spacer(Modifier.height(16.dp))
+            } else {
+                Spacer(Modifier.height(16.dp))
 
-            // Large Album Art taking as much space as it can with a little bit of padding
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-                    .aspectRatio(1f)
-                    .shadow(24.dp, RoundedCornerShape(24.dp))
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                AsyncImage(
-                    model = track.artworkUri,
-                    contentDescription = "Album Art",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
+                // Large Album Art taking as much space as it can with a little bit of padding
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .aspectRatio(1f)
+                        .shadow(24.dp, RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    AsyncImage(
+                        model = track.artworkUri,
+                        contentDescription = "Album Art",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
             }
-
-            Spacer(Modifier.height(16.dp))
 
             // Track Title & Artist in fixed-height slots so CJK/non-Latin font metrics
             // never shift downstream elements vertically across track transitions.
@@ -366,12 +399,14 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // LastWave Animated Sine-Wave WavySeekBar (isolated from NowPlayingScreen recompositions)
+            // Selectable Seekbar (isolated from NowPlayingScreen recompositions)
             NowPlayingSeekBarSection(
+                seekbarStyle = seekbarStyle,
                 positionMsFlow = positionMsFlow,
                 fallbackPositionMs = playbackState.positionMs,
                 durationMs = playbackState.durationMs,
                 isPlaying = playbackState.isPlaying,
+                isAppForeground = isAppForeground,
                 onSeek = onSeek,
                 trackKey = track.id
             )
@@ -456,105 +491,77 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Bottom Actions (Swap Device & Queue)
+            // Reordered Icon-Only Bottom Action Row: Lyrics, Queue, Devices, Sleep Timer
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Swap Playback Device Button
-                FilledIconButton(
+                // Lyrics Button (opens Standalone or Immersive based on preference)
+                IconButton(
+                    onClick = {
+                        if (lyricsPresentationMode == LyricsPresentationMode.IMMERSIVE_OVER_ART) {
+                            isImmersiveLyricsOpen = true
+                        } else {
+                            isLyricsFullscreen = true
+                        }
+                    },
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_karaoke_mic),
+                        contentDescription = "Lyrics",
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                // Queue Drawer Button
+                IconButton(
+                    onClick = { showQueueSheet = true },
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = PrismIcons.AutoMirrored.QueueMusic,
+                        contentDescription = "Queue",
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                // Devices / Bluetooth Indicator Button
+                IconButton(
                     onClick = { showDeviceSheet = true },
-                    shape = PillShape,
-                    modifier = Modifier.height(40.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
+                    modifier = Modifier.size(44.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val isLocal = isStatsOnlyMode || playbackState.activeDeviceId == "local"
-                        val icon = when {
-                            isLocal && isBluetoothConnected -> PrismIcons.Default.BluetoothAudio
-                            isLocal -> PrismIcons.Default.PhoneAndroid
-                            else -> PrismIcons.Default.Computer
-                        }
-                        val label = when {
-                            isLocal && isBluetoothConnected -> bluetoothDeviceName ?: "Bluetooth"
-                            isLocal -> "This Phone"
-                            else -> connectedDeviceName?.let { formatDeviceDisplayName(it, 0) } ?: "Desktop"
-                        }
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = "Swap Device",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    val isLocal = isStatsOnlyMode || playbackState.activeDeviceId == "local"
+                    val deviceIcon = when {
+                        isLocal && isBluetoothConnected -> PrismIcons.Default.BluetoothAudio
+                        isLocal -> PrismIcons.Default.Devices
+                        else -> PrismIcons.Default.Computer
                     }
+                    Icon(
+                        imageVector = deviceIcon,
+                        contentDescription = "Devices",
+                        tint = if (!isLocal || isBluetoothConnected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
 
-                Spacer(Modifier.weight(1f))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Sleep Timer Button with isolated live countdown text
-                    NowPlayingSleepTimerSection(
-                        sleepTimerState = sleepTimerState,
-                        positionMsFlow = positionMsFlow,
-                        fallbackPositionMs = playbackState.positionMs,
-                        durationMs = playbackState.durationMs,
-                        userQueue = playbackState.userQueue,
-                        queue = playbackState.queue,
-                        queueIndex = playbackState.queueIndex,
-                        repeatMode = playbackState.repeatMode,
-                        onClick = { showSleepTimer = true }
-                    )
-
-                    // Full Screen Lyrics Button (between Sleep Timer & Queue)
-                    FilledIconButton(
-                        onClick = { isLyricsFullscreen = true },
-                        shape = CircleShape,
-                        modifier = Modifier.size(40.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_karaoke_mic),
-                            contentDescription = "Full Screen Lyrics",
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    // Queue Modal/Drawer Button
-                    FilledIconButton(
-                        onClick = { showQueueSheet = true },
-                        shape = CircleShape,
-                        modifier = Modifier.size(40.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = PrismIcons.AutoMirrored.QueueMusic,
-                            contentDescription = "Queue Drawer",
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                // Sleep Timer Button with compact plain countdown text ONLY when active
+                NowPlayingSleepTimerSection(
+                    sleepTimerState = sleepTimerState,
+                    positionMsFlow = positionMsFlow,
+                    fallbackPositionMs = playbackState.positionMs,
+                    durationMs = playbackState.durationMs,
+                    userQueue = playbackState.userQueue,
+                    queue = playbackState.queue,
+                    queueIndex = playbackState.queueIndex,
+                    repeatMode = playbackState.repeatMode,
+                    onClick = { showSleepTimer = true }
+                )
             }
 
             Spacer(Modifier.height(24.dp))
@@ -573,6 +580,164 @@ fun NowPlayingScreen(
             )
 
             Spacer(Modifier.height(36.dp))
+        }
+
+        // Immersive Lyrics Overlay floating cleanly over the darkened pond-reflected canvas
+        AnimatedVisibility(
+            visible = isImmersiveLyricsOpen,
+            enter = fadeIn() + slideInVertically(initialOffsetY = { it / 6 }),
+            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 6 }),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
+            ) {
+                Spacer(Modifier.height(38.dp))
+
+                // Compact top bar: mini art + title + mode switch + dismiss
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AsyncImage(
+                        model = track.artworkUri,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                        Text(
+                            text = track.artist,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                    }
+                    // Switch to Standalone Lyrics Page
+                    IconButton(
+                        onClick = {
+                            prefsRepo.setLyricsPresentationMode(LyricsPresentationMode.STANDALONE_PAGE)
+                            isImmersiveLyricsOpen = false
+                            isLyricsFullscreen = true
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = PrismIcons.Default.AutoAwesome,
+                            contentDescription = "Switch to Standalone Lyrics Page",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { isImmersiveLyricsOpen = false },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = PrismIcons.Default.Close,
+                            contentDescription = "Dismiss Immersive Lyrics",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                // Crisp white floating lyrics stream
+                ModernLyricsView(
+                    lyricsText = resolvedLyrics,
+                    currentPositionMs = playbackState.positionMs,
+                    onSeek = onSeek,
+                    isFullScreen = false,
+                    onToggleFullScreen = {
+                        prefsRepo.setLyricsPresentationMode(LyricsPresentationMode.STANDALONE_PAGE)
+                        isImmersiveLyricsOpen = false
+                        isLyricsFullscreen = true
+                    },
+                    fontScale = lyricsFontScale,
+                    romanizationMode = lyricsRomanizationMode,
+                    translationMode = lyricsTranslationMode,
+                    isPlaying = playbackState.isPlaying,
+                    positionMsFlow = positionMsFlow,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                // Compact bottom seekbar & transport
+                NowPlayingSeekBarSection(
+                    seekbarStyle = seekbarStyle,
+                    positionMsFlow = positionMsFlow,
+                    fallbackPositionMs = playbackState.positionMs,
+                    durationMs = playbackState.durationMs,
+                    isPlaying = playbackState.isPlaying,
+                    isAppForeground = isAppForeground,
+                    onSeek = onSeek,
+                    trackKey = track.id
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onSkipPrevious, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            imageVector = PrismIcons.Default.SkipPrevious,
+                            contentDescription = "Previous",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                    FilledIconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.size(56.dp),
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = if (playbackState.isPlaying) PrismIcons.Default.Pause else PrismIcons.Default.PlayArrow,
+                            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                    IconButton(onClick = onSkipNext, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            imageVector = PrismIcons.Default.SkipNext,
+                            contentDescription = "Next",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -655,18 +820,22 @@ fun NowPlayingScreen(
 
 @Composable
 private fun NowPlayingSeekBarSection(
+    seekbarStyle: SeekbarStyle,
     positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>?,
     fallbackPositionMs: Long,
     durationMs: Long,
     isPlaying: Boolean,
+    isAppForeground: Boolean,
     onSeek: (Long) -> Unit,
     trackKey: String
 ) {
     val liveSeekPosMs by (positionMsFlow?.collectAsState() ?: androidx.compose.runtime.rememberUpdatedState(fallbackPositionMs))
-    WavySeekBar(
+    InteractivePrismSeekBar(
+        style = seekbarStyle,
         positionMs = liveSeekPosMs,
         durationMs = durationMs,
         isPlaying = isPlaying,
+        isAppForeground = isAppForeground,
         onSeek = onSeek,
         isTranslucent = true,
         trackKey = trackKey,
@@ -792,19 +961,15 @@ private fun NowPlayingSleepTimerSection(
             )
         }
 
-        FilledIconButton(
+        IconButton(
             onClick = onClick,
-            shape = CircleShape,
-            modifier = Modifier.size(40.dp),
-            colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            )
+            modifier = Modifier.size(44.dp)
         ) {
             Icon(
                 imageVector = PrismIcons.Outlined.Timer,
                 contentDescription = "Sleep Timer",
-                modifier = Modifier.size(20.dp)
+                tint = if (sleepTimerText != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -917,7 +1082,9 @@ private fun StableSingleLineArtistSlot(
             color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .basicMarquee(iterations = Int.MAX_VALUE)
         )
     }
 }

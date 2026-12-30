@@ -34,7 +34,6 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,6 +53,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.secondjb.prism.domain.model.PlaybackState
+import com.secondjb.prism.ui.theme.SeekbarStyle
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -75,7 +75,9 @@ fun FloatingNowPlayingBar(
     remoteDeviceName: String = "Prism Desktop",
     isBluetoothActive: Boolean = false,
     bluetoothDeviceName: String? = null,
-    positionMsFlow: StateFlow<Long>? = null
+    positionMsFlow: StateFlow<Long>? = null,
+    seekbarStyle: SeekbarStyle = SeekbarStyle.COMET,
+    isAppForeground: Boolean = true
 ) {
     val track = playbackState.currentTrack
     val isVisible = track != null
@@ -95,8 +97,8 @@ fun FloatingNowPlayingBar(
         ElevatedCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), MaterialTheme.shapes.large),
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), MaterialTheme.shapes.large),
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.elevatedCardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -158,7 +160,7 @@ fun FloatingNowPlayingBar(
                         Box(
                             modifier = Modifier
                                 .size(46.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                         ) {
                             AsyncImage(
@@ -265,7 +267,10 @@ fun FloatingNowPlayingBar(
                 FloatingNowPlayingProgressBar(
                     positionMsFlow = positionMsFlow,
                     durationMs = playbackState.durationMs,
-                    fallbackProgressFraction = playbackState.progressFraction
+                    fallbackProgressFraction = playbackState.progressFraction,
+                    seekbarStyle = seekbarStyle,
+                    isPlaying = playbackState.isPlaying,
+                    isAppForeground = isAppForeground
                 )
             }
         }
@@ -276,7 +281,10 @@ fun FloatingNowPlayingBar(
 private fun FloatingNowPlayingProgressBar(
     positionMsFlow: StateFlow<Long>?,
     durationMs: Long,
-    fallbackProgressFraction: Float
+    fallbackProgressFraction: Float,
+    seekbarStyle: SeekbarStyle,
+    isPlaying: Boolean,
+    isAppForeground: Boolean
 ) {
     val progress = if (positionMsFlow != null) {
         val livePositionMs by positionMsFlow.collectAsState()
@@ -288,12 +296,15 @@ private fun FloatingNowPlayingProgressBar(
     } else {
         fallbackProgressFraction
     }
-    LinearProgressIndicator(
-        progress = { progress },
+    CompactProgressIndicator(
+        style = seekbarStyle,
+        progress = progress,
+        isPlaying = isPlaying,
+        isAppForeground = isAppForeground,
+        accentColor = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
         modifier = Modifier
             .fillMaxWidth()
-            .height(2.5.dp),
-        color = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.surfaceVariant
+            .padding(horizontal = 12.dp)
     )
 }

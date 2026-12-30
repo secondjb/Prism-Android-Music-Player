@@ -234,6 +234,7 @@ fun MainScreen(
                         items(StatsFilterRange.values()) { range ->
                             val label = when (range) {
                                 StatsFilterRange.ALL_TIME -> "All Time"
+                                StatsFilterRange.YEAR -> "Year"
                                 StatsFilterRange.THIRTY_DAYS -> "30 Days"
                                 StatsFilterRange.SEVEN_DAYS -> "7 Days"
                                 StatsFilterRange.TODAY -> "Today"
