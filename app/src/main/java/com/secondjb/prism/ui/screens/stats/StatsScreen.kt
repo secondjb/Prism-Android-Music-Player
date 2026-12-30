@@ -1074,7 +1074,7 @@ private fun PeriodScrubberBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.96f),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
         tonalElevation = 6.dp,
         shadowElevation = 8.dp
     ) {

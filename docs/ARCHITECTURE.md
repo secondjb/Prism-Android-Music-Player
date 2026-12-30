@@ -15,21 +15,21 @@ Prism Android is a modern, high-fidelity music player and companion controller b
 |                                                                                   |
 |  [MainActivity.kt] App Scaffolding, Navigation Coordinator, Audio Engine Binding  |
 |     ├── [DashboardScreen.kt] Overview & Quick Actions                             |
-|     ├── [LibraryScreen.kt] Swipeable Library Tabs (Pager Sync Guard, Quick-Action Check) |
+|     ├── [LibraryScreen.kt] 4-Icon Swipeable Library Tabs, Inline Add Songs & [LibraryDisplayStyleSheet.kt] |
 |     │     └── [FastScrollbar.kt] Dynamic-Themed Fast Scroller (10s-Rounded Duration Pill) |
-|     ├── [NowPlayingScreen.kt] Fullscreen Player (Fluid Art, WavySeekBar, Lyrics)   |
+|     ├── [NowPlayingScreen.kt] Fullscreen Player ([PondReflectionBackdrop.kt], [PrismSeekBars.kt], Immersive Lyrics) |
 |     │     ├── [SleepTimerModal.kt] M3 Expandable Sheet Timer (PrismIcons.Outlined.Timer) |
 |     │     ├── [DeviceSwitcherSheet.kt] Local vs Desktop Output Routing & Disconnect |
 |     │     └── [QueueBottomSheet.kt] Queue Inspector, Drag Handles & Reorder Menu   |
-|     ├── [FullScreenLyricsPage.kt] Syllable/Line Synced Lyrics + Romanization      |
+|     ├── [FullScreenLyricsPage.kt] Syllable/Line Synced Lyrics + Immersive Toggle |
 |     │     ├── [WordSyncedLyricsHelper.kt] Shared Word/Syllable Romanized Sync     |
 |     │     └── [InstrumentalDotsIndicator.kt] Material 3 Instrumental 3-Dot Animation |
-|     ├── [StatsScreen.kt] Listening Analytics (Time vs Plays Leaderboards)         |
-|     ├── [SettingsScreen.kt] Companion Pairing, Double-Counting, Storage Clears    |
+|     ├── [StatsScreen.kt] Mobile-First stats.fm Analytics & [ListeningClockCanvas.kt] (24h Clocks) |
+|     ├── [SettingsScreen.kt] + [SettingsSubPages.kt] 2-Tier Hub, Grit Custom Seed, Seekbar Previews |
 |     └── [PrismScreenPreviews.kt] Standalone @Preview Fixtures (Compose Preview)   |
 |  Icons: [ui/icons/PrismIcons.kt] (Local 24x24 ImageVectors, zero icon artifact)   |
 |                                                                                   |
-|  Theming: [Theme.kt] & [PaletteHelper.kt] (Material Color Utilities Celebi+Score HCT) |
+|  Theming: [Theme.kt], [Type.kt] (Rubik + Plus Jakarta Sans), [PrismThemeConfig.kt] & [PaletteHelper.kt] |
 |  State Holders: [LibraryViewModel], [SyncViewModel], [StatsViewModel]             |
 +-----------------------------------------▲-----------------------------------------+
                                           │ StateFlow / Coroutines
@@ -171,5 +171,12 @@ The client exchange frames serialized via `kotlinx.serialization.json`:
    - Text elements must specify high-contrast colors (e.g. `Color.White`, `Color.White.copy(alpha = 0.8f)`) to remain fully legible regardless of artwork palette extraction.
    - `NowPlayingScreen` single-line metadata fields (album, title, artist) use `StableSingleLineTextSlot` with fixed font-scaled heights and `PlatformTextStyle(includeFontPadding = false)` / `LineHeightStyle.Trim.Both` so CJK / non-Latin fallback fonts never shift downstream elements vertically.
    - **Invariant Lyrics Layout & Compositor Scaling (`FullScreenLyricsPage.kt`, `ModernLyricsView.kt`, `WordSyncedLyricsHelper.kt`)**: Lyric rows always measure and lay out main lines, romanization sublines, and translation sublines at their active font size, line height, and constant weight (`FontWeight.Bold` for main lines, `FontWeight.Normal` for sublines; `WordSyncedLyricsHelper` defaults `fontWeightCurrent = fontWeightNormal` and highlights active syllables via color/alpha contrast only). Word-synced lines always render through `WordSyncedLyricsHelper` for both active and inactive states. Active/inactive size transitions animate strictly on the GPU compositor via `Modifier.graphicsLayer { scaleX = ...; scaleY = ...; transformOrigin = TransformOrigin(0f, 0.5f) }` so line wrapping and `LazyColumn` vertical layout never jump.
-3. **Regression Testing**:
-   - All code changes must pass the regression suite (`PrismRegressionTestSuite` covering domain, playback, ReplayGain, queue/shuffle, metadata extraction, lyrics, stats, and sync) via `.\Run-Regression-Tests.bat` / `.\gradlew.bat testDebugUnitTest`.
+3. **Material 3 Expressive Redesign & Typography (`Type.kt`, `Theme.kt`, `PrismThemeConfig.kt`, `PrismSeekBars.kt`, `PondReflectionBackdrop.kt`)**:
+   - Bundled `Rubik` (display/headlines) + `Plus Jakarta Sans` (titles/body/labels) variable fonts with tabular numerals (`tnum`) and clean system CJK fallback.
+   - `PaletteHelper.buildSeedColorScheme` generates deeply tinted M3 Expressive surface hierarchies for both `ColorSource.CURRENT_SONG` (dynamic album art) and `ColorSource.CUSTOM` (Grit-style custom seed color chooser), plus `ThemeMode` (`SYSTEM`/`DARK`/`LIGHT`) and `oledBlack` pure-black base mode.
+   - `PrismSeekBars.kt` provides battery-gated (`isPlaying && isAppForeground`) `Wavy`, `Comet` (OnePlus luminous star-trail), `Expressive`, and `Standard` progress/seekbars selectable independently for `NowPlayingScreen` and `FloatingNowPlayingBar`.
+   - `PondReflectionBackdrop.kt` renders seamless full-bleed vertically mirrored (`scaleY = -1f`) blurred artwork reflections above and below the active cover art, with smooth scrim dimming for `LyricsPresentationMode.IMMERSIVE_OVER_ART`.
+   - `SettingsScreen.kt` + `SettingsSubPages.kt` provide a 2-tier M3 Expressive hub with an attached Companion Sync status row, `(i)` info popovers, live seekbar previews, configurable bottom-nav double-tap shortcuts, and an interactive `TrackActionsBottomSheet` layout editor.
+   - `StatsScreen.kt` + `ListeningClockCanvas.kt` deliver a mobile-first `stats.fm`-inspired experience with dual 24-hour radial Listening Clocks, period stepping (`Day`/`Week`/`Month`/`Year`/`Lifetime`), daily activity charts, and per-entity stats drill-downs.
+4. **Regression Testing**:
+   - All code changes must pass the regression suite (`PrismRegressionTestSuite` covering domain, playback, ReplayGain, queue/shuffle, metadata extraction, lyrics, stats, and sync) plus `PrismThemeEngineTest` and `StatsAnalyticsEngineTest` via `.\Run-Regression-Tests.bat` / `.\gradlew.bat testDebugUnitTest`.
