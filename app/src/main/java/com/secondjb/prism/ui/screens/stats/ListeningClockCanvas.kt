@@ -1,6 +1,7 @@
 package com.secondjb.prism.ui.screens.stats
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,10 +26,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -44,24 +50,70 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private fun formatHourLabel(hour: Int): String {
-    val h = ((hour % 24) + 24) % 24
-    return when (h) {
-        0 -> "12 AM"
-        in 1..11 -> "$h AM"
-        12 -> "12 PM"
-        else -> "${h - 12} PM"
+private fun formatHourRange(hour: Int): String {
+    val h1 = ((hour % 24) + 24) % 24
+    val h2 = (h1 + 1) % 24
+    return "${h1.toString().padStart(2, '0')}:00–${h2.toString().padStart(2, '0')}:00"
+}
+
+private fun formatClockValue(value: Float, isMinutes: Boolean): String {
+    return if (isMinutes) {
+        val totalMin = value.roundToInt()
+        if (totalMin >= 60) {
+            val h = totalMin / 60
+            val m = totalMin % 60
+            if (m > 0) "${h}h ${m}m" else "${h}h"
+        } else {
+            "${totalMin}m"
+        }
+    } else {
+        value.roundToInt().toString()
     }
 }
 
 private fun formatShortHour(hour: Int): String = hour.toString()
 
+private fun hourFromOffset(
+    offset: Offset,
+    cx: Float,
+    cy: Float,
+    innerRadius: Float,
+    maxRadius: Float
+): Int? {
+    val dx = offset.x - cx
+    val dy = offset.y - cy
+    val dist = hypot(dx, dy)
+    if (dist < innerRadius || dist > maxRadius + 16f) return null
+    var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 90.0
+    if (deg < 0.0) deg += 360.0
+    return (deg / 15.0).toInt().coerceIn(0, 23)
+}
+
+private fun buildWedgePath(
+    cx: Float,
+    cy: Float,
+    innerR: Float,
+    outerR: Float,
+    startAngleDeg: Float,
+    sweepAngleDeg: Float
+): Path {
+    val outerRect = Rect(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
+    val innerRect = Rect(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
+    return Path().apply {
+        arcTo(outerRect, startAngleDeg, sweepAngleDeg, forceMoveTo = true)
+        arcTo(innerRect, startAngleDeg + sweepAngleDeg, -sweepAngleDeg, forceMoveTo = false)
+        close()
+    }
+}
+
 /**
- * `stats.fm`-inspired 24-hour radial listening clock rendered with Jetpack Compose [Canvas].
+ * Refined 24-hour radial listening clock rendered with Jetpack Compose [Canvas].
+ * Inspired by Prism Windows' `ListeningClockSvg`, adapted for mobile touch (tap + drag-scrub).
  * 0h is placed at 12 o'clock, 6h at 3 o'clock, 12h at 6 o'clock, 18h at 9 o'clock.
  */
 @Composable
@@ -72,10 +124,12 @@ fun ListeningClockCanvas(
     unitLabel: String,
     modifier: Modifier = Modifier
 ) {
+    val isMinutes = remember(unitLabel) { unitLabel.trim().lowercase().startsWith("min") }
     val normalized = remember(values) {
         List(24) { idx -> values.getOrElse(idx) { 0f }.coerceAtLeast(0f) }
     }
     val maxVal = remember(normalized) { normalized.maxOrNull()?.coerceAtLeast(0f) ?: 0f }
+    val totalVal = remember(normalized) { normalized.sum() }
     val peakHour = remember(normalized) {
         if (maxVal <= 0f) null else normalized.indices.maxByOrNull { normalized[it] }
     }
@@ -83,10 +137,29 @@ fun ListeningClockCanvas(
     val textMeasurer = rememberTextMeasurer()
 
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    val trackRingColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val ringColor = onSurfaceColor.copy(alpha = 0.08f)
     val innerFaceColor = MaterialTheme.colorScheme.surfaceContainerLowest
-    val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    val innerBorderColor = onSurfaceColor.copy(alpha = 0.10f)
+    val tickColor = onSurfaceColor.copy(alpha = 0.16f)
+    val cardinalTickColor = onSurfaceColor.copy(alpha = 0.42f)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val subtleLabelColor = onSurfaceColor.copy(alpha = 0.50f)
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(4f, 8f), 0f) }
+
+    val rangePillText = when {
+        selectedHour != null -> formatHourRange(selectedHour!!)
+        peakHour != null && maxVal > 0f -> "Peak ${peakHour.toString().padStart(2, '0')}:00"
+        else -> "—"
+    }
+    val footerText = if (selectedHour != null) {
+        val v = normalized[selectedHour!!]
+        val formattedVal = formatClockValue(v, isMinutes)
+        if (isMinutes) "${formatHourRange(selectedHour!!)} · $formattedVal"
+        else "${formatHourRange(selectedHour!!)} · $formattedVal $unitLabel"
+    } else {
+        "Tap or drag clock"
+    }
 
     Surface(
         modifier = modifier,
@@ -97,14 +170,37 @@ fun ListeningClockCanvas(
             modifier = Modifier.padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Compact Mobile Card Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = onSurfaceColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Surface(
+                    shape = PillShape,
+                    color = if (selectedHour != null) accentColor.copy(alpha = 0.18f)
+                    else MaterialTheme.colorScheme.surfaceContainerHighest
+                ) {
+                    Text(
+                        text = rangePillText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selectedHour != null) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selectedHour != null) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
 
             Spacer(Modifier.height(8.dp))
 
@@ -113,158 +209,227 @@ fun ListeningClockCanvas(
                     .fillMaxWidth()
                     .aspectRatio(1f)
                     .pointerInput(Unit) {
+                        val marginPx = 22.dp.toPx()
                         detectTapGestures { offset ->
                             val cx = size.width / 2f
                             val cy = size.height / 2f
-                            val dx = offset.x - cx
-                            val dy = offset.y - cy
-                            val dist = hypot(dx, dy)
-                            val outerR = min(cx, cy) * 0.96f
-                            if (dist <= outerR) {
-                                // Map angle so 12 o'clock (-90°) is hour 0, clockwise
-                                var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 90.0
-                                if (deg < 0.0) deg += 360.0
-                                val hour = ((deg / 15.0).toInt()).coerceIn(0, 23)
-                                selectedHour = if (selectedHour == hour) null else hour
+                            val maxRadius = (min(cx, cy) - marginPx).coerceAtLeast(1f)
+                            val innerRadius = maxRadius * 0.40f
+                            val dist = hypot(offset.x - cx, offset.y - cy)
+                            if (dist < innerRadius) {
+                                // Tapping center clears selection
+                                selectedHour = null
+                            } else {
+                                val hour = hourFromOffset(offset, cx, cy, innerRadius, maxRadius)
+                                if (hour != null) {
+                                    selectedHour = if (selectedHour == hour) null else hour
+                                }
                             }
                         }
+                    }
+                    .pointerInput(Unit) {
+                        val marginPx = 22.dp.toPx()
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                val maxRadius = (min(cx, cy) - marginPx).coerceAtLeast(1f)
+                                val innerRadius = maxRadius * 0.40f
+                                val hour = hourFromOffset(offset, cx, cy, innerRadius * 0.5f, maxRadius)
+                                if (hour != null) selectedHour = hour
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                val maxRadius = (min(cx, cy) - marginPx).coerceAtLeast(1f)
+                                val innerRadius = maxRadius * 0.40f
+                                val hour = hourFromOffset(change.position, cx, cy, innerRadius * 0.5f, maxRadius)
+                                if (hour != null) selectedHour = hour
+                            }
+                        )
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width / 2f
                     val cy = size.height / 2f
-                    val outerRadius = min(cx, cy) * 0.96f
-                    val innerRadius = outerRadius * 0.46f
-                    val maxBarLength = outerRadius - innerRadius
+                    val marginPx = 22.dp.toPx()
+                    val maxRadius = (min(cx, cy) - marginPx).coerceAtLeast(1f)
+                    val innerRadius = maxRadius * 0.40f
+                    val maxBarLength = maxRadius - innerRadius
+                    val minWedgePx = 4.dp.toPx()
                     val sweep = 15f
-                    val gap = 1.2f
+                    val gap = 1.6f
 
-                    // Outer dark ring background
-                    drawCircle(
-                        color = trackRingColor,
-                        radius = outerRadius,
-                        center = Offset(cx, cy)
-                    )
+                    // 1. Concentric guide rings (33% dashed, 66% dashed, 100% solid)
+                    listOf(0.33f, 0.66f, 1.0f).forEachIndexed { idx, frac ->
+                        val r = innerRadius + maxBarLength * frac
+                        drawCircle(
+                            color = ringColor,
+                            radius = r,
+                            center = Offset(cx, cy),
+                            style = Stroke(
+                                width = 1.dp.toPx(),
+                                pathEffect = if (idx < 2) dashEffect else null
+                            )
+                        )
+                    }
 
-                    // 24 radial wedge bars
+                    // 2. 24 radial hour wedges with highlight stroke on selection
+                    val hasSelection = selectedHour != null
                     for (hour in 0 until 24) {
                         val value = normalized[hour]
-                        val fraction = if (maxVal > 0f) (value / maxVal).coerceIn(0f, 1f) else 0f
+                        val ratio = if (maxVal > 0f) (value / maxVal).coerceIn(0f, 1f) else 0f
                         val isSelected = selectedHour == hour
-                        val hasSelection = selectedHour != null
 
-                        val barOuterR = if (value > 0f) {
-                            innerRadius + (maxBarLength * (0.14f + 0.86f * fraction))
+                        val wedgeOuterR = if (value > 0f) {
+                            innerRadius + max(minWedgePx, ratio * maxBarLength)
                         } else {
-                            innerRadius + (maxBarLength * 0.06f)
+                            innerRadius + 2.5.dp.toPx()
                         }
 
                         val startAngle = -90f + hour * sweep + gap / 2f
-                        val barAlpha = when {
-                            value <= 0f -> 0.08f
-                            isSelected -> 1f
-                            hasSelection -> 0.35f
-                            else -> 0.55f + 0.45f * fraction
+                        val wedgeSweep = sweep - gap
+
+                        val baseColor = if (value > 0f) {
+                            lerp(
+                                onSurfaceColor.copy(alpha = 0.08f),
+                                accentColor,
+                                0.28f + 0.72f * ratio
+                            )
+                        } else {
+                            onSurfaceColor.copy(alpha = 0.045f)
+                        }
+                        val fillColor = if (hasSelection && !isSelected) {
+                            baseColor.copy(alpha = baseColor.alpha * 0.35f)
+                        } else {
+                            baseColor
                         }
 
-                        val barRadius = barOuterR - innerRadius
-                        val strokeWidth = barRadius.coerceAtLeast(1f)
-                        val midRadius = innerRadius + strokeWidth / 2f
-
-                        drawArc(
-                            color = accentColor.copy(alpha = barAlpha),
-                            startAngle = startAngle,
-                            sweepAngle = sweep - gap,
-                            useCenter = false,
-                            topLeft = Offset(cx - midRadius, cy - midRadius),
-                            size = Size(midRadius * 2f, midRadius * 2f),
-                            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                        val wedgePath = buildWedgePath(
+                            cx = cx,
+                            cy = cy,
+                            innerR = innerRadius,
+                            outerR = wedgeOuterR,
+                            startAngleDeg = startAngle,
+                            sweepAngleDeg = wedgeSweep
                         )
+
+                        drawPath(path = wedgePath, color = fillColor, style = Fill)
+
+                        if (isSelected) {
+                            drawPath(
+                                path = wedgePath,
+                                color = Color.White,
+                                style = Stroke(width = 1.5.dp.toPx())
+                            )
+                        }
                     }
 
-                    // Subtle dark radial separator lines between hours
-                    for (hour in 0 until 24) {
-                        val rad = (-90f + hour * sweep) * (PI / 180.0)
-                        val startX = cx + innerRadius * cos(rad).toFloat()
-                        val startY = cy + innerRadius * sin(rad).toFloat()
-                        val endX = cx + outerRadius * cos(rad).toFloat()
-                        val endY = cy + outerRadius * sin(rad).toFloat()
-                        drawLine(
-                            color = surfaceColor.copy(alpha = 0.7f),
-                            start = Offset(startX, startY),
-                            end = Offset(endX, endY),
-                            strokeWidth = 1.2f
-                        )
-                    }
-
-                    // Inner clock face circle
+                    // 3. Inner dial circle with crisp border
                     drawCircle(
                         color = innerFaceColor,
                         radius = innerRadius,
                         center = Offset(cx, cy)
                     )
+                    drawCircle(
+                        color = innerBorderColor,
+                        radius = innerRadius,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
 
-                    // 24 tiny tick marks inside clock face
-                    for (hour in 0 until 24) {
-                        val rad = (-90f + hour * sweep) * (PI / 180.0)
-                        val isCardinal = hour % 6 == 0
-                        val tOuter = innerRadius * 0.92f
-                        val tInner = innerRadius * if (isCardinal) 0.78f else 0.85f
+                    // 4. Outer 3-hour tick marks
+                    val tickInner = maxRadius + 2.dp.toPx()
+                    for (h in listOf(0, 3, 6, 9, 12, 15, 18, 21)) {
+                        val isCardinal = h % 6 == 0
+                        val tickOuter = maxRadius + if (isCardinal) 6.5.dp.toPx() else 4.dp.toPx()
+                        val rad = (-90f + h * sweep) * (PI / 180.0)
                         drawLine(
-                            color = if (isCardinal) accentColor.copy(alpha = 0.85f) else tickColor,
-                            start = Offset(cx + tInner * cos(rad).toFloat(), cy + tInner * sin(rad).toFloat()),
-                            end = Offset(cx + tOuter * cos(rad).toFloat(), cy + tOuter * sin(rad).toFloat()),
-                            strokeWidth = if (isCardinal) 2f else 1f
+                            color = if (isCardinal) cardinalTickColor else tickColor,
+                            start = Offset(
+                                cx + tickInner * cos(rad).toFloat(),
+                                cy + tickInner * sin(rad).toFloat()
+                            ),
+                            end = Offset(
+                                cx + tickOuter * cos(rad).toFloat(),
+                                cy + tickOuter * sin(rad).toFloat()
+                            ),
+                            strokeWidth = if (isCardinal) 1.5.dp.toPx() else 1.dp.toPx(),
+                            cap = StrokeCap.Round
                         )
                     }
 
-                    // Cardinal labels: 0, 6, 12, 18
-                    val labelRadius = innerRadius * 0.56f
+                    // 5. Cardinal labels outside outer ring: 0, 6, 12, 18
+                    val labelRadius = maxRadius + 14.dp.toPx()
                     val labelStyle = TextStyle(
                         color = labelColor,
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
                     )
                     listOf(0, 6, 12, 18).forEach { h ->
                         val rad = (-90f + h * sweep) * (PI / 180.0)
                         val measured = textMeasurer.measure(formatShortHour(h), style = labelStyle)
                         val lx = cx + labelRadius * cos(rad).toFloat() - measured.size.width / 2f
                         val ly = cy + labelRadius * sin(rad).toFloat() - measured.size.height / 2f
-                        drawText(
-                            textLayoutResult = measured,
-                            topLeft = Offset(lx, ly)
-                        )
+                        drawText(textLayoutResult = measured, topLeft = Offset(lx, ly))
                     }
+
+                    // 6. Live center readout inside inner dial
+                    val displayValue = if (selectedHour != null) normalized[selectedHour!!] else totalVal
+                    val valueText = formatClockValue(displayValue, isMinutes)
+                    val subText = if (selectedHour != null) {
+                        "${selectedHour.toString().padStart(2, '0')}h"
+                    } else if (isMinutes) {
+                        "total time"
+                    } else {
+                        "total plays"
+                    }
+
+                    val valueStyle = TextStyle(
+                        color = onSurfaceColor,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum"
+                    )
+                    val subStyle = TextStyle(
+                        color = subtleLabelColor,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+
+                    val measuredVal = textMeasurer.measure(valueText, style = valueStyle)
+                    val measuredSub = textMeasurer.measure(subText, style = subStyle)
+                    val totalTextHeight = measuredVal.size.height + measuredSub.size.height - 2.dp.toPx()
+                    val startY = cy - totalTextHeight / 2f
+
+                    drawText(
+                        textLayoutResult = measuredVal,
+                        topLeft = Offset(cx - measuredVal.size.width / 2f, startY)
+                    )
+                    drawText(
+                        textLayoutResult = measuredSub,
+                        topLeft = Offset(
+                            cx - measuredSub.size.width / 2f,
+                            startY + measuredVal.size.height - 2.dp.toPx()
+                        )
+                    )
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
-            val activeHour = selectedHour ?: peakHour
-            val pillText = if (activeHour != null && maxVal > 0f) {
-                val displayVal = normalized[activeHour].roundToInt()
-                "${formatHourLabel(activeHour)} · $displayVal $unitLabel"
-            } else {
-                "No data yet"
-            }
-
-            Surface(
-                shape = PillShape,
-                color = if (selectedHour != null) accentColor.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHighest
-            ) {
-                Text(
-                    text = pillText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (selectedHour != null) FontWeight.Bold else FontWeight.Medium,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (selectedHour != null) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
+            // Subtle Footer Caption
+            Text(
+                text = footerText,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selectedHour != null) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (selectedHour != null) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
