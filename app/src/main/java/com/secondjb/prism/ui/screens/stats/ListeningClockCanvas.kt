@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -74,6 +75,22 @@ private fun formatClockValue(value: Float, isMinutes: Boolean): String {
     } else {
         value.roundToInt().toString()
     }
+}
+
+private fun formatHour12(hour: Int): String {
+    val h = ((hour % 24) + 24) % 24
+    return when (h) {
+        0 -> "12 AM"
+        12 -> "12 PM"
+        in 1..11 -> "$h AM"
+        else -> "${h - 12} PM"
+    }
+}
+
+private fun formatHourRange12(hour: Int): String {
+    val h1 = ((hour % 24) + 24) % 24
+    val h2 = (h1 + 1) % 24
+    return "${formatHour12(h1)} – ${formatHour12(h2)}"
 }
 
 private fun formatShortHour(hour: Int): String = hour.toString()
@@ -147,18 +164,21 @@ fun ListeningClockCanvas(
     val subtleLabelColor = onSurfaceColor.copy(alpha = 0.50f)
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(4f, 8f), 0f) }
 
-    val rangePillText = when {
-        selectedHour != null -> formatHourRange(selectedHour!!)
-        peakHour != null && maxVal > 0f -> "Peak ${peakHour.toString().padStart(2, '0')}:00"
-        else -> "—"
-    }
-    val footerText = if (selectedHour != null) {
+    val readoutText = if (selectedHour != null) {
         val v = normalized[selectedHour!!]
         val formattedVal = formatClockValue(v, isMinutes)
         if (isMinutes) "${formatHourRange(selectedHour!!)} · $formattedVal"
         else "${formatHourRange(selectedHour!!)} · $formattedVal $unitLabel"
     } else {
-        "Tap or drag clock"
+        val formattedTotal = formatClockValue(totalVal, isMinutes)
+        if (isMinutes) formattedTotal else "$formattedTotal $unitLabel"
+    }
+    val peakStripText = if (peakHour != null && maxVal > 0f) {
+        val peakVal = formatClockValue(normalized[peakHour], isMinutes)
+        if (isMinutes) "Peak hour: ${formatHourRange12(peakHour)} · $peakVal"
+        else "Peak hour: ${formatHourRange12(peakHour)} · $peakVal $unitLabel"
+    } else {
+        "No activity recorded"
     }
 
     Surface(
@@ -167,47 +187,47 @@ fun ListeningClockCanvas(
         color = surfaceColor
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Compact Mobile Card Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Clean Card Header (no top peak pill)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = onSurfaceColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            // Readout pill showing default total or tapped hour range
+            Surface(
+                shape = PillShape,
+                color = if (selectedHour != null) accentColor.copy(alpha = 0.16f)
+                else MaterialTheme.colorScheme.surfaceContainerHighest
             ) {
                 Text(
-                    text = title,
+                    text = readoutText,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = onSurfaceColor,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (selectedHour != null) accentColor else onSurfaceColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
-                Surface(
-                    shape = PillShape,
-                    color = if (selectedHour != null) accentColor.copy(alpha = 0.18f)
-                    else MaterialTheme.colorScheme.surfaceContainerHighest
-                ) {
-                    Text(
-                        text = rangePillText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selectedHour != null) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selectedHour != null) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
 
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
+                    .size(248.dp)
                     .pointerInput(Unit) {
                         val marginPx = 22.dp.toPx()
                         detectTapGestures { offset ->
@@ -377,59 +397,28 @@ fun ListeningClockCanvas(
                         drawText(textLayoutResult = measured, topLeft = Offset(lx, ly))
                     }
 
-                    // 6. Live center readout inside inner dial
-                    val displayValue = if (selectedHour != null) normalized[selectedHour!!] else totalVal
-                    val valueText = formatClockValue(displayValue, isMinutes)
-                    val subText = if (selectedHour != null) {
-                        "${selectedHour.toString().padStart(2, '0')}h"
-                    } else if (isMinutes) {
-                        "total time"
-                    } else {
-                        "total plays"
-                    }
-
-                    val valueStyle = TextStyle(
-                        color = onSurfaceColor,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum"
-                    )
-                    val subStyle = TextStyle(
-                        color = subtleLabelColor,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-
-                    val measuredVal = textMeasurer.measure(valueText, style = valueStyle)
-                    val measuredSub = textMeasurer.measure(subText, style = subStyle)
-                    val totalTextHeight = measuredVal.size.height + measuredSub.size.height - 2.dp.toPx()
-                    val startY = cy - totalTextHeight / 2f
-
-                    drawText(
-                        textLayoutResult = measuredVal,
-                        topLeft = Offset(cx - measuredVal.size.width / 2f, startY)
-                    )
-                    drawText(
-                        textLayoutResult = measuredSub,
-                        topLeft = Offset(
-                            cx - measuredSub.size.width / 2f,
-                            startY + measuredVal.size.height - 2.dp.toPx()
-                        )
-                    )
+                    // Center dial is intentionally left clean and empty.
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // Subtle Footer Caption
-            Text(
-                text = footerText,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selectedHour != null) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = if (selectedHour != null) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Clean Peak Time info strip underneath the clock
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+            ) {
+                Text(
+                    text = peakStripText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
         }
     }
 }

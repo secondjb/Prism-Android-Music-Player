@@ -85,6 +85,55 @@ class MainViewModel(
         }
     }
 
+    private suspend fun computeQuickRecommendations(tracks: List<Track>): List<Track> {
+        if (tracks.isEmpty()) return emptyList()
+        val allTime = statsRepository?.getAggregatedStats(
+            range = StatsFilterRange.ALL_TIME,
+            metric = StatsMetric.PLAYS,
+            libraryTracks = tracks,
+            periodOffset = 0
+        ) ?: return tracks.shuffled().take(8)
+
+        val sortedTop = allTime.topSongsList.sortedWith(
+            compareByDescending<com.secondjb.prism.core.stats.StatTopItem> { it.count }
+                .thenByDescending { it.listenedMs }
+        )
+        if (sortedTop.isEmpty()) return tracks.shuffled().take(8)
+
+        val byTitleArtist = HashMap<String, Track>(tracks.size).apply {
+            for (t in tracks) {
+                putIfAbsent("${t.title.trim().lowercase()}\u0000${t.artist.trim().lowercase()}", t)
+            }
+        }
+        val byTitle = HashMap<String, Track>(tracks.size).apply {
+            for (t in tracks) {
+                putIfAbsent(t.title.trim().lowercase(), t)
+            }
+        }
+
+        val matched = LinkedHashSet<Track>(8)
+        for (item in sortedTop) {
+            val normTitle = item.name.trim().lowercase()
+            val normArtist = item.subtitle?.trim()?.lowercase().orEmpty()
+            val track = if (normArtist.isNotEmpty()) {
+                byTitleArtist["$normTitle\u0000$normArtist"] ?: byTitle[normTitle]
+            } else {
+                byTitle[normTitle]
+            }
+            if (track != null) {
+                matched.add(track)
+                if (matched.size >= 8) break
+            }
+        }
+
+        if (matched.size < 8) {
+            for (t in tracks) {
+                if (matched.add(t) && matched.size >= 8) break
+            }
+        }
+        return matched.toList()
+    }
+
     private suspend fun refreshStatsOnly() {
         val range = _uiState.value.selectedRange
         val metric = _uiState.value.leaderboardMetric
@@ -95,9 +144,11 @@ class MainViewModel(
             libraryTracks = cachedTracks,
             periodOffset = offset
         ) ?: AggregatedStats()
+        val recommendations = computeQuickRecommendations(cachedTracks)
         _uiState.update {
             it.copy(
                 aggregatedStats = aggregated,
+                quickRecommendations = if (recommendations.isNotEmpty()) recommendations else it.quickRecommendations,
                 stats = it.stats.copy(
                     totalTracksPlayed = aggregated.totalTracksPlayed,
                     totalListeningSeconds = aggregated.totalListeningSeconds,
@@ -121,15 +172,7 @@ class MainViewModel(
                 periodOffset = _uiState.value.periodOffset
             ) ?: AggregatedStats()
 
-            // Recommended tracks: prioritize top played songs if available, else shuffle
-            val recommendations = if (aggregated.topSongsList.isNotEmpty()) {
-                val topTitles = aggregated.topSongsList.map { it.name.lowercase() }
-                val topMatching = tracks.filter { it.title.lowercase() in topTitles }
-                val remaining = tracks.filterNot { it in topMatching }.shuffled()
-                (topMatching + remaining).take(8)
-            } else {
-                tracks.shuffled().take(6)
-            }
+            val recommendations = computeQuickRecommendations(tracks)
             val recent = tracks.take(5)
 
             val effectiveTotalPlays = if (aggregated.totalTracksPlayed > 0) aggregated.totalTracksPlayed else libraryStats.totalTracksPlayed

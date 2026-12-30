@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -34,8 +35,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +63,8 @@ import com.secondjb.prism.ui.icons.PrismIcons
 import com.secondjb.prism.ui.screens.main.MainUiState
 import com.secondjb.prism.ui.theme.PillShape
 import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private fun formatStatsDuration(ms: Long): String {
     val totalSeconds = (ms / 1000).coerceAtLeast(0L)
@@ -107,6 +112,14 @@ fun StatsScreen(
     val stats = uiState.aggregatedStats
     var selectedTab by remember { mutableStateOf(StatsSectionTab.OVERVIEW) }
     var sheetTarget by remember { mutableStateOf<SelectedEntitySheetTarget?>(null) }
+    var timeFormatIndex by remember { mutableIntStateOf(0) } // 0=Hours, 1=Minutes, 2=Days, 3=% of year
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+
+    val switchTab: (StatsSectionTab) -> Unit = { tab ->
+        selectedTab = tab
+        coroutineScope.launch { listState.scrollToItem(0) }
+    }
 
     val trackByTitleArtist = remember(allTracks) {
         HashMap<String, Track>(allTracks.size).apply {
@@ -149,12 +162,21 @@ fun StatsScreen(
 
     val totalHours = stats.totalListeningSeconds / 3600.0
     val totalMinutes = stats.totalListeningSeconds / 60L
-    val heroDurationValue = if (totalHours >= 1.0) {
-        String.format(Locale.US, "%.1f", totalHours)
-    } else {
-        totalMinutes.toString()
+    val totalDays = stats.totalListeningSeconds / 86400.0
+    val percentOfYear = (stats.totalListeningSeconds / (365.25 * 86400.0)) * 100.0
+    val (heroDurationValue, heroDurationLabel) = when (timeFormatIndex % 4) {
+        0 -> String.format(Locale.US, "%.1f", totalHours) to "Hours streamed"
+        1 -> totalMinutes.toString() to "Minutes streamed"
+        2 -> String.format(Locale.US, "%.1f", totalDays) to "Days of audio"
+        else -> {
+            val formatted = if (percentOfYear < 1.0) {
+                String.format(Locale.US, "%.2f%%", percentOfYear)
+            } else {
+                String.format(Locale.US, "%.1f%%", percentOfYear)
+            }
+            formatted to "Of a year"
+        }
     }
-    val heroDurationLabel = if (totalHours >= 1.0) "Hours streamed" else "Minutes streamed"
 
     val maxTrackValue = remember(stats.topSongsList, isTimeMetric) {
         stats.topSongsList.maxOfOrNull { if (isTimeMetric) it.listenedMs else it.count.toLong() }?.coerceAtLeast(1L) ?: 1L
@@ -168,8 +190,9 @@ fun StatsScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 216.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Top Bar
@@ -206,9 +229,9 @@ fun StatsScreen(
                     ) {
                         Row(modifier = Modifier.padding(3.dp)) {
                             Surface(
+                                onClick = { onMetricChange(StatsMetric.TIME) },
                                 shape = PillShape,
-                                color = if (isTimeMetric) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                modifier = Modifier.clickable { onMetricChange(StatsMetric.TIME) }
+                                color = if (isTimeMetric) MaterialTheme.colorScheme.primary else Color.Transparent
                             ) {
                                 Text(
                                     text = "Time",
@@ -219,9 +242,9 @@ fun StatsScreen(
                                 )
                             }
                             Surface(
+                                onClick = { onMetricChange(StatsMetric.PLAYS) },
                                 shape = PillShape,
-                                color = if (!isTimeMetric) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                modifier = Modifier.clickable { onMetricChange(StatsMetric.PLAYS) }
+                                color = if (!isTimeMetric) MaterialTheme.colorScheme.primary else Color.Transparent
                             ) {
                                 Text(
                                     text = "Plays",
@@ -245,9 +268,9 @@ fun StatsScreen(
                     items(StatsSectionTab.values()) { tab ->
                         val isSelected = selectedTab == tab
                         Surface(
+                            onClick = { switchTab(tab) },
                             shape = PillShape,
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.clickable { selectedTab = tab }
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
                         ) {
                             Text(
                                 text = tab.label,
@@ -259,6 +282,16 @@ fun StatsScreen(
                         }
                     }
                 }
+            }
+
+            // 3. Period Scrubber (scrolls naturally at top of content)
+            item(key = "stats_period_scrubber") {
+                PeriodScrubberBar(
+                    selectedRange = uiState.selectedRange,
+                    periodOffset = uiState.periodOffset,
+                    onSelectRange = onSelectStatsRange,
+                    onStepPeriod = onStepStatsPeriod
+                )
             }
 
             when (selectedTab) {
@@ -273,6 +306,7 @@ fun StatsScreen(
                                 value = heroDurationValue,
                                 label = heroDurationLabel,
                                 accentColor = MaterialTheme.colorScheme.primary,
+                                onClick = { timeFormatIndex = (timeFormatIndex + 1) % 4 },
                                 modifier = Modifier.weight(1f)
                             )
                             HeroBentoTile(
@@ -310,49 +344,17 @@ fun StatsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             HeroBentoTile(
-                                value = String.format(Locale.US, "%.1f", stats.avgStreamsPerDay),
+                                value = stats.avgStreamsPerDay.roundToInt().toString(),
                                 label = "Avg streams / day",
                                 accentColor = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.weight(1f)
                             )
                             HeroBentoTile(
-                                value = String.format(Locale.US, "%.1f", stats.avgMinutesPerDay),
+                                value = stats.avgMinutesPerDay.roundToInt().toString(),
                                 label = "Avg minutes / day",
                                 accentColor = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.weight(1f)
                             )
-                        }
-                    }
-
-                    // Dual 24h Radial Listening Clocks
-                    item(key = "listening_clocks_section") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "Listening clocks",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.padding(top = 4.dp, start = 2.dp)
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ListeningClockCanvas(
-                                    title = "Streams",
-                                    values = hourlyStreamValues,
-                                    accentColor = MaterialTheme.colorScheme.primary,
-                                    unitLabel = "streams",
-                                    modifier = Modifier.weight(1f)
-                                )
-                                ListeningClockCanvas(
-                                    title = "Minutes streamed",
-                                    values = hourlyMinuteValues,
-                                    accentColor = MaterialTheme.colorScheme.tertiary,
-                                    unitLabel = "min",
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
                         }
                     }
 
@@ -385,7 +387,10 @@ fun StatsScreen(
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.clickable { selectedTab = StatsSectionTab.ARTISTS }
+                                        modifier = Modifier
+                                            .clip(PillShape)
+                                            .clickable { switchTab(StatsSectionTab.ARTISTS) }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -470,7 +475,10 @@ fun StatsScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.clickable { selectedTab = StatsSectionTab.TRACKS }
+                                    modifier = Modifier
+                                        .clip(PillShape)
+                                        .clickable { switchTab(StatsSectionTab.TRACKS) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
@@ -505,6 +513,33 @@ fun StatsScreen(
                                         fallbackSeconds = item.listenedMs / 1000L
                                     )
                                 }
+                            )
+                        }
+                    }
+
+                    // 24h Radial Listening Clocks (full width, one per row, at bottom of Overview)
+                    item(key = "listening_clocks_section") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "Listening clocks",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.padding(top = 6.dp, start = 2.dp)
+                            )
+                            ListeningClockCanvas(
+                                title = "Streams",
+                                values = hourlyStreamValues,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                unitLabel = "streams",
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            ListeningClockCanvas(
+                                title = "Minutes streamed",
+                                values = hourlyMinuteValues,
+                                accentColor = MaterialTheme.colorScheme.tertiary,
+                                unitLabel = "min",
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
@@ -625,17 +660,6 @@ fun StatsScreen(
                 }
             }
         }
-
-        // Sticky Bottom Period Scrubber (above floating mini-player clearance)
-        PeriodScrubberBar(
-            selectedRange = uiState.selectedRange,
-            periodOffset = uiState.periodOffset,
-            onSelectRange = onSelectStatsRange,
-            onStepPeriod = onStepStatsPeriod,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 12.dp, end = 12.dp, bottom = 92.dp)
-        )
     }
 
     // Individual Entity Stats Sheet
@@ -879,13 +903,10 @@ private fun HeroBentoTile(
     value: String,
     label: String,
     accentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
-    ) {
+    val content: @Composable () -> Unit = {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -907,6 +928,22 @@ private fun HeroBentoTile(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier,
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            content = content
+        )
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            content = content
+        )
     }
 }
 
@@ -941,7 +978,10 @@ private fun LeaderboardProgressRow(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.09f))
+                        .background(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                            shape = RoundedCornerShape(16.dp)
+                        )
                 )
             }
 
@@ -1141,12 +1181,10 @@ private fun PeriodScrubberBar(
                 ranges.forEach { (range, label) ->
                     val isSelected = selectedRange == range
                     Surface(
+                        onClick = { onSelectRange(range) },
                         shape = PillShape,
                         color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(PillShape)
-                            .clickable { onSelectRange(range) }
+                        modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = label,
