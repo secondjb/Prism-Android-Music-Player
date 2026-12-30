@@ -97,7 +97,7 @@ fun FloatingNowPlayingBar(
         ElevatedCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
                 .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), MaterialTheme.shapes.large),
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.elevatedCardColors(
@@ -108,7 +108,7 @@ fun FloatingNowPlayingBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Tap / Swipe Area: Artwork + Info
@@ -159,7 +159,7 @@ fun FloatingNowPlayingBar(
                         // Artwork Thumbnail
                         Box(
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                         ) {
@@ -303,8 +303,6 @@ private fun FloatingNowPlayingProgressBar(
         isAppForeground = isAppForeground,
         accentColor = MaterialTheme.colorScheme.primary,
         trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+        modifier = Modifier.fillMaxWidth()
     )
 }

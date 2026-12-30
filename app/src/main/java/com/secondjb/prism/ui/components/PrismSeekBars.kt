@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -132,10 +134,11 @@ private fun DrawScope.drawCometTrailAndHead(
 
     if (headX <= 0.5f) return
 
-    // 2. Active luminous comet trail gradient
+    // 2. Active luminous comet bar gradient: tinted accent -> warm lighter accent -> pure white tip
+    val midColor = lerp(accentColor, Color.White, 0.55f)
     val trailColors = listOf(
-        accentColor.copy(alpha = 0.45f),
-        accentColor,
+        accentColor.copy(alpha = 0.85f),
+        midColor,
         Color.White,
     )
     drawRoundRect(
@@ -149,7 +152,7 @@ private fun DrawScope.drawCometTrailAndHead(
         cornerRadius = corner,
     )
 
-    // 3. Deterministic star-trail sparkles drifting behind the comet head (playing + foreground only)
+    // 3. Deterministic star-trail micro-shimmer behind the comet tip (playing + foreground only)
     if (showSparkles && headX > 6f) {
         val effectiveTrail = minOf(trailWindowPx, headX)
         for (sparkle in CometSparkles) {
@@ -168,24 +171,37 @@ private fun DrawScope.drawCometTrailAndHead(
         }
     }
 
-    // 4. Layered soft radial glow at the comet head
+    // 4. Wide horizontally-stretched comet wake / light bloom behind the rounded tip
+    val bloomWidthPx = glowRadiusPx * 2.6f
+    val glowX = (headX - bloomWidthPx * 0.22f).coerceAtLeast(0f)
+    withTransform({
+        scale(scaleX = 2.6f, scaleY = 1.0f, pivot = Offset(glowX, centerY))
+    }) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.42f),
+                    accentColor.copy(alpha = 0.22f),
+                    Color.Transparent,
+                ),
+                center = Offset(glowX, centerY),
+                radius = glowRadiusPx,
+            ),
+            radius = glowRadiusPx,
+            center = Offset(glowX, centerY),
+        )
+    }
+
+    // 5. Tight white core highlight right at the rounded tip (no circular thumb dot)
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.55f),
-                accentColor.copy(alpha = 0.30f),
+                Color.White.copy(alpha = 0.70f),
                 Color.Transparent,
             ),
             center = Offset(headX, centerY),
-            radius = glowRadiusPx,
+            radius = coreRadiusPx,
         ),
-        radius = glowRadiusPx,
-        center = Offset(headX, centerY),
-    )
-
-    // 5. Crisp bright white core pill/circle
-    drawCircle(
-        color = Color.White,
         radius = coreRadiusPx,
         center = Offset(headX, centerY),
     )
@@ -236,11 +252,11 @@ fun CometSeekBar(
             label = "CometDragExpand",
         )
         val density = LocalDensity.current
-        val trackHeightPx = with(density) { 4.5.dp.toPx() }
-        val baseGlowRadiusPx = with(density) { 12.5.dp.toPx() }
-        val dragGlowRadiusPx = with(density) { 16.dp.toPx() }
-        val baseCoreRadiusPx = with(density) { 2.6.dp.toPx() }
-        val dragCoreRadiusPx = with(density) { 4.0.dp.toPx() }
+        val trackHeightPx = with(density) { 5.dp.toPx() }
+        val baseGlowRadiusPx = with(density) { 11.dp.toPx() }
+        val dragGlowRadiusPx = with(density) { 14.dp.toPx() }
+        val baseCoreRadiusPx = with(density) { 6.dp.toPx() }
+        val dragCoreRadiusPx = with(density) { 8.5.dp.toPx() }
         val trailWindowPx = with(density) { 42.dp.toPx() }
         val sparkleSpreadPx = with(density) { 6.5.dp.toPx() }
 
@@ -282,15 +298,15 @@ fun CometSeekBar(
     )
     val density = LocalDensity.current
     val trackHeightPx = with(density) { trackHeight.toPx() }
-    val glowRadiusPx = with(density) { 10.dp.toPx() }
-    val coreRadiusPx = with(density) { 2.1.dp.toPx() }
+    val glowRadiusPx = with(density) { 9.dp.toPx() }
+    val coreRadiusPx = with(density) { 5.dp.toPx() }
     val trailWindowPx = with(density) { 36.dp.toPx() }
     val sparkleSpreadPx = with(density) { 4.8.dp.toPx() }
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(14.dp),
+            .height(5.dp),
     ) {
         drawCometTrailAndHead(
             progress = progress,
