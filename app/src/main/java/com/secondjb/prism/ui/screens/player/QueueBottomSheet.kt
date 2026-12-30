@@ -114,6 +114,10 @@ fun QueueBottomSheet(
     onClearQueue: () -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
     onPlayNext: (Track) -> Unit = {},
+    allLibraryTracks: List<Track> = emptyList(),
+    playlists: List<com.secondjb.prism.domain.model.Playlist> = emptyList(),
+    onPlayAllSongs: (() -> Unit)? = null,
+    onPlayPlaylist: ((com.secondjb.prism.domain.model.Playlist) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -465,6 +469,152 @@ fun QueueBottomSheet(
                         )
                     }
                 }
+
+                // 4. Empty Queue Quick-Start Picker
+                if (localUserQueue.isEmpty() && localContextTracks.isEmpty() && (allLibraryTracks.isNotEmpty() || playlists.isNotEmpty())) {
+                    item(key = "header_empty_queue_picker", contentType = "header") {
+                        Text(
+                            text = "Start listening from...",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 4.dp)
+                        )
+                    }
+
+                    if (allLibraryTracks.isNotEmpty()) {
+                        item(key = "empty_picker_all_songs", contentType = "empty_picker_row") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        onPlayAllSongs?.invoke()
+                                        onDismiss()
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = PrismIcons.Default.MusicNote,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(Modifier.width(14.dp))
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "All Songs",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${allLibraryTracks.size} tracks",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    itemsIndexed(
+                        items = playlists,
+                        key = { _, playlist -> "empty_picker_playlist_${playlist.id}" },
+                        contentType = { _, _ -> "empty_picker_row" }
+                    ) { _, playlist ->
+                        val coverUri = playlist.customCoverUri
+                            ?: playlist.trackIds.firstOrNull()?.let { firstId ->
+                                allLibraryTracks.firstOrNull { it.id == firstId }?.artworkUri
+                            }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    onPlayPlaylist?.invoke(playlist)
+                                    onDismiss()
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (coverUri != null) {
+                                    AsyncImage(
+                                        model = coverUri,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = PrismIcons.AutoMirrored.QueueMusic,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.width(14.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = playlist.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${playlist.trackIds.size} tracks",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -505,6 +655,13 @@ private fun LazyItemScope.QueueTrackRow(
 
     AnimatedVisibility(
         visible = !isDismissed,
+        modifier = Modifier.animateItem(
+            fadeInSpec = tween(180),
+            placementSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        ),
         exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140))
     ) {
         ReorderableItem(reorderableState, key = entry.stableId) { isDragging ->
@@ -587,7 +744,7 @@ private fun LazyItemScope.QueueTrackRow(
                                                 offsetX.animateTo(
                                                     0f,
                                                     spring(
-                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
                                                         stiffness = Spring.StiffnessMediumLow
                                                     )
                                                 )

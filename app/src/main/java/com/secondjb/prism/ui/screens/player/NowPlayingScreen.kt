@@ -118,6 +118,10 @@ fun NowPlayingScreen(
     onClearQueue: () -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
     onPlayNext: (Track) -> Unit = {},
+    allLibraryTracks: List<Track> = emptyList(),
+    playlists: List<com.secondjb.prism.domain.model.Playlist> = emptyList(),
+    onPlayAllSongs: (() -> Unit)? = null,
+    onPlayPlaylist: ((com.secondjb.prism.domain.model.Playlist) -> Unit)? = null,
     onPairQrClick: () -> Unit = {},
     sleepTimerState: SleepTimerState = SleepTimerState(),
     onStartSleepTimerMinutes: (Int, Boolean, Boolean) -> Unit = { _, _, _ -> },
@@ -782,6 +786,10 @@ fun NowPlayingScreen(
             onClearQueue = onClearQueue,
             onAddToQueue = onAddToQueue,
             onPlayNext = onPlayNext,
+            allLibraryTracks = allLibraryTracks,
+            playlists = playlists,
+            onPlayAllSongs = onPlayAllSongs,
+            onPlayPlaylist = onPlayPlaylist,
             onDismiss = { showQueueSheet = false }
         )
     }

@@ -595,6 +595,11 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
+			val handlePlayNowPreservingQueue: (Track) -> Unit = { track ->
+				handlePlayNext(track)
+				handleSkipNext()
+			}
+
 			val handleAddToQueue: (Track) -> Unit = { track ->
 				playbackEngine.addToQueue(track)
 				if (isDesktopConnected) {
@@ -902,6 +907,7 @@ class MainActivity : ComponentActivity() {
 						libraryDoubleTapAction = com.secondjb.prism.ui.theme.NavShortcutAction.fromKey(userPreferences.libraryDoubleTapAction),
 						settingsDoubleTapAction = com.secondjb.prism.ui.theme.NavShortcutAction.fromKey(userPreferences.settingsDoubleTapAction),
 						onPlayTrack = handlePlayTrack,
+						onPlayNow = handlePlayNowPreservingQueue,
 						onPlayNext = handlePlayNext,
 						onAddToQueue = handleAddToQueue,
 						onTogglePlayPause = handleTogglePlayPause,
@@ -978,8 +984,25 @@ class MainActivity : ComponentActivity() {
 							effectivePlaybackState
 						}
 						val artistSplitSnapshot by artistSplitRepository.snapshot.collectAsState()
+						val libraryStateForQueue by libraryViewModel.uiState.collectAsState()
 						NowPlayingScreen(
 							playbackState = stateForNowPlaying,
+							allLibraryTracks = libraryStateForQueue.tracks,
+							playlists = libraryStateForQueue.playlists,
+							onPlayAllSongs = {
+								val tracks = libraryStateForQueue.tracks
+								if (tracks.isNotEmpty()) {
+									handlePlayTrack(tracks.first(), tracks)
+								}
+							},
+							onPlayPlaylist = { playlist ->
+								val playlistTracks = playlist.trackIds.mapNotNull { id ->
+									libraryStateForQueue.tracks.firstOrNull { it.id == id }
+								}
+								if (playlistTracks.isNotEmpty()) {
+									handlePlayTrack(playlistTracks.first(), playlistTracks)
+								}
+							},
 							preferencesRepository = preferencesRepository,
 							artistSplitSnapshot = artistSplitSnapshot,
 							onGoToArtist = navigateToArtistInLibrary,
@@ -1413,6 +1436,7 @@ fun PrismAppRoot(
 	playbackEngine: PlaybackController,
 	positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
 	onPlayTrack: (Track, List<Track>) -> Unit,
+	onPlayNow: ((Track) -> Unit)? = null,
 	onPlayNext: (Track) -> Unit = { playbackEngine.playNext(it) },
 	onAddToQueue: (Track) -> Unit = { playbackEngine.addToQueue(it) },
 	onTogglePlayPause: () -> Unit = { playbackEngine.togglePlayPause() },
@@ -1583,6 +1607,14 @@ fun PrismAppRoot(
 									Screen.Stats -> com.secondjb.prism.ui.theme.NavShortcutAction.NONE
 								}
 								handleNavShortcut(shortcut)
+							} else if (screen == Screen.Main) {
+								val popped = navController.popBackStack(Screen.Main.route, inclusive = false)
+								if (!popped) {
+									navController.navigate(Screen.Main.route) {
+										popUpTo(navController.graph.findStartDestination().id) { inclusive = false }
+										launchSingleTop = true
+									}
+								}
 							} else {
 								navController.navigate(screen.route) {
 									popUpTo(navController.graph.findStartDestination().id) {
@@ -1722,7 +1754,9 @@ fun PrismAppRoot(
 						onRemoveTrackFromPlaylist = libraryViewModel::removeTrackFromPlaylist,
 						onToggleLikeTrack = libraryViewModel::toggleLikeTrack,
 						onPlayNext = onPlayNext,
+						onPlayNow = onPlayNow,
 						onAddToQueue = onAddToQueue,
+						onReorderPlaylistTracks = { id, ids -> libraryViewModel.reorderPlaylistTracks(id, ids) },
 						onGoToQueue = onExpandNowPlaying,
 						onGoToAlbum = { albumName ->
 							val match = libraryState.albums.firstOrNull { it.title.equals(albumName, ignoreCase = true) }
