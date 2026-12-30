@@ -160,6 +160,8 @@ val AllTrackActions: List<TrackActionSpec> = listOf(
     TrackActionSpec("go_to_artist", "Go to Artist", "Artist")
 )
 
+const val EmptyTrackActionSlot = "_EMPTY_"
+
 val DefaultTrackActionRows: List<List<String>> = listOf(
     listOf("play_now", "play_next"),
     listOf("add_to_playlist", "add_to_queue")

@@ -19,6 +19,7 @@ import com.secondjb.prism.ui.theme.ColorSource
 import com.secondjb.prism.ui.theme.DefaultLibraryTabOrder
 import com.secondjb.prism.ui.theme.DefaultTrackActionRows
 import com.secondjb.prism.ui.theme.DefaultTrackActionsOrder
+import com.secondjb.prism.ui.theme.EmptyTrackActionSlot
 import com.secondjb.prism.ui.theme.LyricsPresentationMode
 import com.secondjb.prism.ui.theme.NavShortcutAction
 import com.secondjb.prism.ui.theme.SeekbarStyle
@@ -583,8 +584,13 @@ class PrismPreferencesRepository internal constructor(
         val rawRows = prefs.getString(KEY_TRACK_ACTION_ROWS, null)
         if (!rawRows.isNullOrBlank()) {
             val parsedRows = rawRows.split('|')
-                .map { row -> row.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
-                .filter { it.isNotEmpty() }
+                .map { row ->
+                    row.split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .take(4)
+                }
+                .filter { row -> row.any { it != EmptyTrackActionSlot } }
             if (parsedRows.isNotEmpty()) return parsedRows
         }
         // Auto-migrate legacy order to clean 2x2 DefaultTrackActionRows
@@ -609,11 +615,15 @@ class PrismPreferencesRepository internal constructor(
 
     fun setTrackActionRows(rows: List<List<String>>) {
         val normalized = rows
-            .map { row -> row.map { it.trim() }.filter { it.isNotEmpty() }.take(4) }
-            .filter { it.isNotEmpty() }
+            .map { row ->
+                row.map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .take(4)
+            }
+            .filter { row -> row.any { it != EmptyTrackActionSlot } }
             .ifEmpty { DefaultTrackActionRows }
         saveTrackActionRowsInternal(normalized)
-        val flattened = normalized.flatten()
+        val flattened = normalized.flatten().filter { it != EmptyTrackActionSlot }
         prefs.edit().putString(KEY_TRACK_ACTIONS_ORDER, flattened.joinToString(",")).apply()
         _preferences.value = _preferences.value.copy(
             trackActionRows = normalized,

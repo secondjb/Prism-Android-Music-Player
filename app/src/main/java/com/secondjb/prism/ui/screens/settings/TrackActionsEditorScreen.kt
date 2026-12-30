@@ -66,6 +66,7 @@ import com.secondjb.prism.ui.icons.PrismIcons
 import com.secondjb.prism.ui.screens.library.resolveTrackActionSpec
 import com.secondjb.prism.ui.theme.AllTrackActions
 import com.secondjb.prism.ui.theme.DefaultTrackActionRows
+import com.secondjb.prism.ui.theme.EmptyTrackActionSlot
 import com.secondjb.prism.ui.theme.PillShape
 
 private enum class TrackActionsEditorMode(val label: String) {
@@ -96,11 +97,19 @@ fun TrackActionsEditorScreen(
 
     // Each row has 1..4 slots; null represents an unfilled dotted empty slot.
     var editorRows by remember {
-        val cleaned = initialRows
-            .map { r -> r.filter { it in allIds }.take(4) }
-            .filter { it.isNotEmpty() }
-            .ifEmpty { DefaultTrackActionRows }
-        mutableStateOf<List<List<String?>>>(cleaned.map { it.map { id -> id as String? } })
+        val mapped = initialRows
+            .map { r ->
+                r.take(4).map { id ->
+                    when {
+                        id == EmptyTrackActionSlot -> null
+                        id in allIds -> id
+                        else -> null
+                    }
+                }
+            }
+            .filter { row -> row.any { it != null } }
+            .ifEmpty { DefaultTrackActionRows.map { row -> row.map { it as String? } } }
+        mutableStateOf<List<List<String?>>>(mapped)
     }
 
     var mode by remember { mutableStateOf(TrackActionsEditorMode.LAYOUT) }
@@ -142,10 +151,22 @@ fun TrackActionsEditorScreen(
 
     fun persist(nextRows: List<List<String?>>) {
         editorRows = nextRows
+        val seen = mutableSetOf<String>()
         val serialized = nextRows
-            .map { row -> row.filterNotNull().distinct().take(4) }
-            .filter { it.isNotEmpty() }
-            .ifEmpty { listOf(listOf(allIds.first())) }
+            .filter { row -> row.any { it != null } }
+            .map { row ->
+                row.take(4).mapNotNull { id ->
+                    if (id == null) {
+                        EmptyTrackActionSlot
+                    } else if (seen.add(id)) {
+                        id
+                    } else {
+                        EmptyTrackActionSlot
+                    }
+                }
+            }
+            .filter { row -> row.any { it != EmptyTrackActionSlot } }
+            .ifEmpty { DefaultTrackActionRows }
         preferencesRepository.setTrackActionRows(serialized)
     }
 

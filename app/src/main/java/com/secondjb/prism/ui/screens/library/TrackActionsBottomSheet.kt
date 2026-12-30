@@ -74,6 +74,7 @@ import com.secondjb.prism.ui.components.ClickableArtistLinks
 import com.secondjb.prism.ui.icons.PrismIcons
 import com.secondjb.prism.ui.theme.DefaultTrackActionRows
 import com.secondjb.prism.ui.theme.DefaultTrackActionsOrder
+import com.secondjb.prism.ui.theme.EmptyTrackActionSlot
 import com.secondjb.prism.ui.theme.PillShape
 import java.text.NumberFormat
 import java.time.LocalDateTime
@@ -461,34 +462,42 @@ fun TrackActionGrid(
     ) {
         rows.forEach { rawRow ->
             val seen = mutableSetOf<String>()
-            val rowSpecs = rawRow
-                .map { it.lowercase(Locale.ROOT) }
-                .filter { seen.add(it) }
-                .filter { id ->
+            val rowSlots = rawRow.take(4).map { rawId ->
+                val id = rawId.lowercase(Locale.ROOT)
+                if (rawId.equals(EmptyTrackActionSlot, ignoreCase = true)) {
+                    null
+                } else if (seen.add(id) &&
                     id !in normalizedHidden &&
-                        ((id != "remove_from_playlist" && id != "delete") || isInPlaylist)
+                    ((id != "remove_from_playlist" && id != "delete") || isInPlaylist)
+                ) {
+                    resolveTrackActionSpec(id)
+                } else {
+                    null
                 }
-                .take(4)
-                .mapNotNull { id -> resolveTrackActionSpec(id) }
+            }
 
-            if (rowSpecs.isNotEmpty()) {
-                val isCompact = rowSpecs.size >= 3
+            if (rowSlots.any { it != null }) {
+                val isCompact = rowSlots.size >= 3
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp)
                 ) {
-                    rowSpecs.forEach { spec ->
-                        ExpressiveActionTile(
-                            icon = spec.icon,
-                            label = if (isCompact) spec.shortLabel else spec.label,
-                            containerColor = spec.containerColor,
-                            contentColor = spec.contentColor,
-                            selected = normalizedSelected == spec.id,
-                            compact = isCompact,
-                            onClick = { onActionClick(spec.id) },
-                            onDoubleClick = onActionDoubleClick?.let { cb -> { cb(spec.id) } },
-                            modifier = Modifier.weight(1f)
-                        )
+                    rowSlots.forEach { spec ->
+                        if (spec == null) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        } else {
+                            ExpressiveActionTile(
+                                icon = spec.icon,
+                                label = if (isCompact) spec.shortLabel else spec.label,
+                                containerColor = spec.containerColor,
+                                contentColor = spec.contentColor,
+                                selected = normalizedSelected == spec.id,
+                                compact = isCompact,
+                                onClick = { onActionClick(spec.id) },
+                                onDoubleClick = onActionDoubleClick?.let { cb -> { cb(spec.id) } },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
