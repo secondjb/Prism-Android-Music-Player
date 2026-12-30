@@ -34,7 +34,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -51,6 +55,7 @@ import com.secondjb.prism.ui.icons.PrismIcons
 import com.secondjb.prism.ui.theme.CollectionViewStyle
 import com.secondjb.prism.ui.theme.PillShape
 import com.secondjb.prism.ui.theme.SongsViewStyle
+import kotlinx.coroutines.delay
 
 data class CollectionPreviewItem(
     val title: String,
@@ -370,6 +375,21 @@ fun LibraryCollectionDisplayStyleSheet(
                                     }
                                 }
                             }
+                            CollectionViewStyle.EDITORIAL_CARD -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    resolvedItems.take(2).forEach { item ->
+                                        EditorialCollectionCard(
+                                            title = item.title,
+                                            subtitle = item.subtitle,
+                                            metaText = null,
+                                            artworkUri = item.artworkUri,
+                                            isCircular = item.isCircular,
+                                            fallbackIcon = fallbackIcon,
+                                            onClick = {}
+                                        )
+                                    }
+                                }
+                            }
                             CollectionViewStyle.GRID_2COL -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     resolvedItems.take(2).forEach { item ->
@@ -410,6 +430,7 @@ fun LibraryCollectionDisplayStyleSheet(
                     val icon = when (style) {
                         CollectionViewStyle.COMPACT_LIST -> PrismIcons.AutoMirrored.ViewList
                         CollectionViewStyle.COMFORTABLE_LIST -> PrismIcons.AutoMirrored.ViewList
+                        CollectionViewStyle.EDITORIAL_CARD -> PrismIcons.Default.MusicNote
                         CollectionViewStyle.GRID_2COL -> PrismIcons.Default.GridView
                         CollectionViewStyle.GRID_3COL -> PrismIcons.Default.GridView
                     }
@@ -672,17 +693,29 @@ fun EditorialSongCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                var feedbackNonce by remember { mutableStateOf(0) }
+                var showCheck by remember { mutableStateOf(false) }
+                LaunchedEffect(feedbackNonce) {
+                    if (feedbackNonce > 0) {
+                        showCheck = true
+                        delay(750L)
+                        showCheck = false
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onPlayNext),
+                        .clickable {
+                            feedbackNonce++
+                            onPlayNext()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = PrismIcons.AutoMirrored.QueueMusic,
+                        imageVector = if (showCheck) PrismIcons.Default.Check else PrismIcons.AutoMirrored.QueueMusic,
                         contentDescription = "Play next",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (showCheck) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -699,6 +732,87 @@ fun EditorialSongCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(24.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun EditorialCollectionCard(
+    title: String,
+    subtitle: String,
+    metaText: String? = null,
+    artworkUri: String? = null,
+    isCircular: Boolean = false,
+    fallbackIcon: ImageVector = PrismIcons.Default.MusicNote,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
+) {
+    val cardShape = RoundedCornerShape(18.dp)
+    Surface(
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PreviewArtwork(
+                artworkUri = artworkUri,
+                fallbackIcon = fallbackIcon,
+                isCircular = isCircular,
+                iconSize = 30.dp,
+                modifier = Modifier.size(76.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.Start
+            ) {
+                Text(
+                    text = title.ifBlank { "Untitled" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subtitle.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!metaText.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Surface(
+                        shape = PillShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = metaText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
         }
