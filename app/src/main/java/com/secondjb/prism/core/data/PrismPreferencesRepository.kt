@@ -16,6 +16,7 @@ import com.secondjb.prism.domain.model.Track
 import com.secondjb.prism.ui.theme.ArtworkDisplayMode
 import com.secondjb.prism.ui.theme.CollectionViewStyle
 import com.secondjb.prism.ui.theme.ColorSource
+import com.secondjb.prism.ui.theme.DefaultLibraryTabOrder
 import com.secondjb.prism.ui.theme.DefaultTrackActionRows
 import com.secondjb.prism.ui.theme.DefaultTrackActionsOrder
 import com.secondjb.prism.ui.theme.LyricsPresentationMode
@@ -126,6 +127,8 @@ data class PrismPreferences(
     val albumsViewStyle: String = CollectionViewStyle.GRID_2COL.key,
     val playlistsViewStyle: String = CollectionViewStyle.GRID_2COL.key,
     val showFormatBadgeInLibrary: Boolean = true,
+    val libraryTabOrder: List<String> = DefaultLibraryTabOrder,
+    val hiddenLibraryTabs: Set<String> = emptySet(),
     val trackActionsOrder: List<String> = DefaultTrackActionsOrder,
     val trackActionRows: List<List<String>> = DefaultTrackActionRows,
     val trackActionsHidden: Set<String> = emptySet(),
@@ -201,6 +204,8 @@ class PrismPreferencesRepository internal constructor(
             albumsViewStyle = CollectionViewStyle.fromKey(prefs.getString(KEY_ALBUMS_VIEW_STYLE, CollectionViewStyle.GRID_2COL.key), CollectionViewStyle.GRID_2COL).key,
             playlistsViewStyle = CollectionViewStyle.fromKey(prefs.getString(KEY_PLAYLISTS_VIEW_STYLE, CollectionViewStyle.GRID_2COL.key), CollectionViewStyle.GRID_2COL).key,
             showFormatBadgeInLibrary = prefs.getBoolean(KEY_SHOW_FORMAT_BADGE_IN_LIBRARY, true),
+            libraryTabOrder = loadLibraryTabOrder(),
+            hiddenLibraryTabs = prefs.getStringSet(KEY_HIDDEN_LIBRARY_TABS, emptySet())?.toSet() ?: emptySet(),
             trackActionsOrder = loadTrackActionsOrder(),
             trackActionRows = loadTrackActionRows(),
             trackActionsHidden = prefs.getStringSet(KEY_TRACK_ACTIONS_HIDDEN, emptySet())?.toSet() ?: emptySet(),
@@ -533,6 +538,33 @@ class PrismPreferencesRepository internal constructor(
         _preferences.value = _preferences.value.copy(showFormatBadgeInLibrary = show)
     }
 
+    private fun loadLibraryTabOrder(): List<String> {
+        val raw = prefs.getString(KEY_LIBRARY_TAB_ORDER, null) ?: return DefaultLibraryTabOrder
+        val parsed = raw.split(',').map { it.trim().uppercase() }.filter { it in DefaultLibraryTabOrder }.distinct()
+        val missing = DefaultLibraryTabOrder.filterNot { it in parsed }
+        return (parsed + missing).ifEmpty { DefaultLibraryTabOrder }
+    }
+
+    fun setLibraryTabOrder(order: List<String>) {
+        val cleaned = order.map { it.trim().uppercase() }.filter { it in DefaultLibraryTabOrder }.distinct()
+        val missing = DefaultLibraryTabOrder.filterNot { it in cleaned }
+        val normalized = (cleaned + missing).ifEmpty { DefaultLibraryTabOrder }
+        prefs.edit().putString(KEY_LIBRARY_TAB_ORDER, normalized.joinToString(",")).apply()
+        _preferences.value = _preferences.value.copy(libraryTabOrder = normalized)
+    }
+
+    fun setHiddenLibraryTabs(hidden: Set<String>) {
+        val cleaned = hidden.map { it.trim().uppercase() }.filter { it in DefaultLibraryTabOrder }.toSet()
+        // Never allow hiding all library tabs
+        val normalized = if (cleaned.size >= DefaultLibraryTabOrder.size) {
+            cleaned.take(DefaultLibraryTabOrder.size - 1).toSet()
+        } else {
+            cleaned
+        }
+        prefs.edit().putStringSet(KEY_HIDDEN_LIBRARY_TABS, normalized).apply()
+        _preferences.value = _preferences.value.copy(hiddenLibraryTabs = normalized)
+    }
+
     private fun loadTrackActionsOrder(): List<String> {
         val raw = prefs.getString(KEY_TRACK_ACTIONS_ORDER, null) ?: return DefaultTrackActionsOrder
         val parsed = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -782,6 +814,8 @@ class PrismPreferencesRepository internal constructor(
         private const val KEY_ALBUMS_VIEW_STYLE = "key_albums_view_style"
         private const val KEY_PLAYLISTS_VIEW_STYLE = "key_playlists_view_style"
         private const val KEY_SHOW_FORMAT_BADGE_IN_LIBRARY = "key_show_format_badge_in_library"
+        private const val KEY_LIBRARY_TAB_ORDER = "key_library_tab_order"
+        private const val KEY_HIDDEN_LIBRARY_TABS = "key_hidden_library_tabs"
         private const val KEY_TRACK_ACTIONS_ORDER = "key_track_actions_order"
         private const val KEY_TRACK_ACTION_ROWS = "key_track_action_rows"
         private const val KEY_TRACK_ACTIONS_HIDDEN = "key_track_actions_hidden"

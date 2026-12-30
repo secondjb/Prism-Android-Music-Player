@@ -110,6 +110,7 @@ enum class SongsViewStyle(val key: String, val label: String) {
 enum class CollectionViewStyle(val key: String, val label: String) {
     COMPACT_LIST("COMPACT_LIST", "Compact List"),
     COMFORTABLE_LIST("COMFORTABLE_LIST", "Comfortable List"),
+    EDITORIAL_CARD("EDITORIAL_CARD", "Editorial Card"),
     GRID_2COL("GRID_2COL", "2-Column Grid"),
     GRID_3COL("GRID_3COL", "3-Column Grid");
 
@@ -121,6 +122,8 @@ enum class CollectionViewStyle(val key: String, val label: String) {
         }
     }
 }
+
+val DefaultLibraryTabOrder: List<String> = listOf("PLAYLISTS", "ARTISTS", "SONGS", "ALBUMS")
 
 data class PrismSeedPreset(
     val id: String,

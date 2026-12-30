@@ -1,5 +1,8 @@
 package com.secondjb.prism.ui.screens.settings
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -98,7 +101,9 @@ import com.secondjb.prism.ui.icons.PrismIcons
 import com.secondjb.prism.ui.screens.library.TrackActionGrid
 import com.secondjb.prism.ui.theme.ArtworkDisplayMode
 import com.secondjb.prism.ui.theme.ColorSource
+import com.secondjb.prism.ui.theme.DefaultLibraryTabOrder
 import com.secondjb.prism.ui.theme.DefaultTrackActionsOrder
+import sh.calvin.reorderable.ReorderableColumn
 import com.secondjb.prism.ui.theme.LyricsPresentationMode
 import com.secondjb.prism.ui.theme.NavShortcutAction
 import com.secondjb.prism.ui.theme.PrismSeedPresets
@@ -561,9 +566,20 @@ internal fun AppearanceAndUiSettingsPage(
             )
         }
 
-        // Track Actions Sheet Layout Editor Entry
+        // Library Tabs Reorder & Toggle
+        item { SettingsSectionHeader("Library Tabs") }
         item {
-            SettingsSectionHeader(title = "Track Actions Sheet")
+            LibraryTabsCustomizationCard(
+                tabOrder = prefs.libraryTabOrder,
+                hiddenTabs = prefs.hiddenLibraryTabs,
+                onOrderChange = { preferencesRepository.setLibraryTabOrder(it) },
+                onHiddenChange = { preferencesRepository.setHiddenLibraryTabs(it) }
+            )
+        }
+
+        // Track Actions Editor Entry
+        item {
+            SettingsSectionHeader(title = "Track Actions Editor")
         }
         item {
             Surface(
@@ -583,7 +599,7 @@ internal fun AppearanceAndUiSettingsPage(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "Track Actions Sheet",
+                            text = "Track Actions Editor",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -664,6 +680,226 @@ internal fun AppearanceAndUiSettingsPage(
                 }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LibraryTabsCustomizationCard(
+    tabOrder: List<String>,
+    hiddenTabs: Set<String>,
+    onOrderChange: (List<String>) -> Unit,
+    onHiddenChange: (Set<String>) -> Unit
+) {
+    val orderedTabs = remember(tabOrder) {
+        val valid = tabOrder.filter { it in DefaultLibraryTabOrder }.distinct()
+        val missing = DefaultLibraryTabOrder.filterNot { it in valid }
+        (valid + missing).ifEmpty { DefaultLibraryTabOrder }
+    }
+    var localOrder by remember(orderedTabs) { mutableStateOf(orderedTabs) }
+    val visibleTabs = localOrder.filterNot { it in hiddenTabs }
+
+    fun tabLabel(key: String): String = when (key) {
+        "PLAYLISTS" -> "Playlists"
+        "ARTISTS" -> "Artists"
+        "SONGS" -> "Songs"
+        "ALBUMS" -> "Albums"
+        else -> key
+    }
+
+    fun tabIcon(key: String): ImageVector = when (key) {
+        "PLAYLISTS" -> PrismIcons.AutoMirrored.QueueMusic
+        "ARTISTS" -> PrismIcons.Default.Person
+        "SONGS" -> PrismIcons.Default.MusicNote
+        "ALBUMS" -> PrismIcons.Default.Album
+        else -> PrismIcons.Default.MusicNote
+    }
+
+    SettingsGroupCard(shape = RoundedCornerShape(24.dp)) {
+        // Live Preview of the Library icon tab bar
+        Text(
+            text = "Preview",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                visibleTabs.forEachIndexed { idx, key ->
+                    val isSelected = idx == 0
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = tabIcon(key),
+                                contentDescription = tabLabel(key),
+                                tint = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = tabLabel(key),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Reorderable list with drag handles and visibility Switches
+        var draggingKey by remember { mutableStateOf<String?>(null) }
+        var dragAccumY by remember { mutableStateOf(0f) }
+        val rowStepPx = with(androidx.compose.ui.platform.LocalDensity.current) { 54.dp.toPx() }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            localOrder.forEachIndexed { index, key ->
+                val isDragging = draggingKey == key
+                val isVisible = key !in hiddenTabs
+                val canHide = !isVisible || visibleTabs.size > 1
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isDragging) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .pointerInput(key) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            draggingKey = key
+                                            dragAccumY = 0f
+                                        },
+                                        onDragEnd = {
+                                            draggingKey = null
+                                            dragAccumY = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggingKey = null
+                                            dragAccumY = 0f
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragAccumY += dragAmount
+                                            val curIdx = localOrder.indexOf(key)
+                                            if (curIdx != -1) {
+                                                if (dragAccumY > rowStepPx && curIdx < localOrder.lastIndex) {
+                                                    val updated = localOrder.toMutableList().apply {
+                                                        add(curIdx + 1, removeAt(curIdx))
+                                                    }
+                                                    localOrder = updated
+                                                    onOrderChange(updated)
+                                                    dragAccumY -= rowStepPx
+                                                } else if (dragAccumY < -rowStepPx && curIdx > 0) {
+                                                    val updated = localOrder.toMutableList().apply {
+                                                        add(curIdx - 1, removeAt(curIdx))
+                                                    }
+                                                    localOrder = updated
+                                                    onOrderChange(updated)
+                                                    dragAccumY += rowStepPx
+                                                }
+                                            }
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = PrismIcons.Default.DragHandle,
+                                contentDescription = "Drag to reorder ${tabLabel(key)}",
+                                tint = if (isDragging) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                    Icon(
+                        imageVector = tabIcon(key),
+                        contentDescription = null,
+                        tint = if (isVisible) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+
+                    Text(
+                        text = tabLabel(key),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isVisible) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Switch(
+                        checked = isVisible,
+                        enabled = canHide,
+                        onCheckedChange = { checked ->
+                            val updatedHidden = hiddenTabs.toMutableSet()
+                            if (checked) {
+                                updatedHidden.remove(key)
+                            } else if (visibleTabs.size > 1) {
+                                updatedHidden.add(key)
+                            }
+                            onHiddenChange(updatedHidden)
+                        }
+                    )
+                }
+            }
+            }
+        }
     }
 }
 
@@ -2145,14 +2381,14 @@ internal fun ListeningStatsSettingsPage(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                @OptIn(ExperimentalLayoutApi::class)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Back up now",
                             style = MaterialTheme.typography.titleMedium,
@@ -2168,82 +2404,87 @@ internal fun ListeningStatsSettingsPage(
                             }
                         )
                     }
-                    FilledTonalButton(
-                        onClick = {
-                            if (!isBackingUp) {
-                                isBackingUp = true
-                                backupError = null
-                                restoreMessage = null
-                                scope.launch {
-                                    val result = StatsBackupManager.backupStats(context, statsRepository)
-                                    result.onSuccess {
-                                        lastBackupSummary = StatsBackupManager.getLastBackupSummary(context)
-                                    }.onFailure { err ->
-                                        backupError = err.message ?: "Backup failed"
-                                    }
-                                    isBackingUp = false
-                                }
-                            }
-                        },
-                        enabled = !isBackingUp,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isBackingUp) {
-                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Back up", maxLines = 1)
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
-                        enabled = !isRestoring,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        if (isRestoring) {
-                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Import backup", maxLines = 1)
-                        }
-                    }
-                    if (lastBackupSummary != null) {
                         FilledTonalButton(
                             onClick = {
-                                if (!isRestoring) {
-                                    isRestoring = true
+                                if (!isBackingUp) {
+                                    isBackingUp = true
                                     backupError = null
                                     restoreMessage = null
                                     scope.launch {
-                                        StatsBackupManager.restoreLatestBackup(context, statsRepository)
-                                            .onSuccess { count ->
-                                                restoreMessage = "Restored $count listening events"
-                                            }
-                                            .onFailure { err ->
-                                                backupError = err.message ?: "Restore failed"
-                                            }
-                                        isRestoring = false
+                                        val result = StatsBackupManager.backupStats(context, statsRepository)
+                                        result.onSuccess {
+                                            lastBackupSummary = StatsBackupManager.getLastBackupSummary(context)
+                                        }.onFailure { err ->
+                                            backupError = err.message ?: "Backup failed"
+                                        }
+                                        isBackingUp = false
                                     }
                                 }
                             },
-                            enabled = !isRestoring,
-                            modifier = Modifier.weight(1f),
+                            enabled = !isBackingUp,
                             shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Text("Restore latest", maxLines = 1)
+                            if (isBackingUp) {
+                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text("Back up now", maxLines = 1)
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                            enabled = !isRestoring,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            if (isRestoring) {
+                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text("Import", maxLines = 1)
+                            }
+                        }
+                        if (lastBackupSummary != null) {
+                            FilledTonalButton(
+                                onClick = {
+                                    if (!isRestoring) {
+                                        isRestoring = true
+                                        backupError = null
+                                        restoreMessage = null
+                                        scope.launch {
+                                            StatsBackupManager.restoreLatestBackup(context, statsRepository)
+                                                .onSuccess { count ->
+                                                    restoreMessage = "Restored $count listening events"
+                                                }
+                                                .onFailure { err ->
+                                                    backupError = err.message ?: "Restore failed"
+                                                }
+                                            isRestoring = false
+                                        }
+                                    }
+                                },
+                                enabled = !isRestoring,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text("Restore latest", maxLines = 1)
+                            }
                         }
                     }
                 }
