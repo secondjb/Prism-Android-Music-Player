@@ -271,12 +271,16 @@ fun CometSeekBar(
                     dragFraction = newFrac.coerceIn(0f, 1f)
                 },
                 onValueChangeFinished = {
-                    val frac = dragFraction ?: safeProgress
+                    val frac = dragFraction ?: return@ColorOS17CometSeekBar
                     dragFraction = null
                     if (boundedDurationMs > 0L) {
                         onSeek((frac * boundedDurationMs).toLong().coerceIn(0L, boundedDurationMs))
                     }
                 },
+                onValueChangeCancel = {
+                    dragFraction = null
+                },
+                trackKey = trackKey,
                 modifier = Modifier.fillMaxWidth(),
                 accentColor = accentColor,
                 inactiveTrackColor = resolvedTrackColor
@@ -300,13 +304,17 @@ fun CometSeekBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = formatSeekTime(shownMs),
+                    text = if (boundedDurationMs > 0L) formatSeekTime(shownMs) else "--:--",
                     style = MaterialTheme.typography.labelSmall,
                     color = textColor,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = if (showRemainingTime) "-${formatSeekTime(remainingMs)}" else formatSeekTime(boundedDurationMs),
+                    text = when {
+                        boundedDurationMs <= 0L -> "--:--"
+                        showRemainingTime -> "\u2212${formatSeekTime(remainingMs)}"
+                        else -> formatSeekTime(boundedDurationMs)
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = textColor,
                     fontWeight = FontWeight.Medium,

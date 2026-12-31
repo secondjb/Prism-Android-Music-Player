@@ -3,6 +3,7 @@ package com.secondjb.prism.ui.screens.player
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
@@ -26,9 +27,10 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 
@@ -66,29 +68,42 @@ uniform float lyricsBlurPx;
 uniform float lyricsScrimAlpha;
 uniform float lyricsMix;
 
+// Mirror Y strictly around [artTopY, artBottomY] so both 1:1 and non-square covers
+// reflect cleanly at the exact top/bottom seams with zero unblurred interior duplicate.
+float2 mirrorCoord(float2 coord) {
+    float span = max(1.0, artBottomY - artTopY);
+    float relY = (coord.y - artTopY) / span;
+    float period = mod(relY, 2.0);
+    if (period < 0.0) {
+        period += 2.0;
+    }
+    float mirrored = period <= 1.0 ? period : (2.0 - period);
+    return float2(coord.x, artTopY + mirrored * span);
+}
+
 // 13-tap disc blur at arbitrary progressive radius
 half4 sampleProgressiveBlur(float2 fragCoord, float radius) {
     if (radius < 0.35) {
-        return artwork.eval(fragCoord);
+        return artwork.eval(mirrorCoord(fragCoord));
     }
-    half4 acc = artwork.eval(fragCoord) * 0.16;
+    half4 acc = artwork.eval(mirrorCoord(fragCoord)) * 0.16;
     float r1 = radius * 0.55;
     float r2 = radius;
 
-    acc += artwork.eval(fragCoord + float2( r1,  0.0)) * 0.10;
-    acc += artwork.eval(fragCoord + float2(-r1,  0.0)) * 0.10;
-    acc += artwork.eval(fragCoord + float2( 0.0,  r1)) * 0.10;
-    acc += artwork.eval(fragCoord + float2( 0.0, -r1)) * 0.10;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2( r1,  0.0))) * 0.10;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2(-r1,  0.0))) * 0.10;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2( 0.0,  r1))) * 0.10;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2( 0.0, -r1))) * 0.10;
 
     float d2 = r2 * 0.7071;
-    acc += artwork.eval(fragCoord + float2( r2,  0.0)) * 0.055;
-    acc += artwork.eval(fragCoord + float2(-r2,  0.0)) * 0.055;
-    acc += artwork.eval(fragCoord + float2( 0.0,  r2)) * 0.055;
-    acc += artwork.eval(fragCoord + float2( 0.0, -r2)) * 0.055;
-    acc += artwork.eval(fragCoord + float2( d2,  d2)) * 0.055;
-    acc += artwork.eval(fragCoord + float2(-d2,  d2)) * 0.055;
-    acc += artwork.eval(fragCoord + float2( d2, -d2)) * 0.055;
-    acc += artwork.eval(fragCoord + float2(-d2, -d2)) * 0.055;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2( r2,  0.0))) * 0.055;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2(-r2,  0.0))) * 0.055;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2( 0.0,  r2))) * 0.055;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2( 0.0, -r2))) * 0.055;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2( d2,  d2))) * 0.055;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2(-d2,  d2))) * 0.055;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2( d2, -d2))) * 0.055;
+    acc += artwork.eval(mirrorCoord(fragCoord + float2(-d2, -d2))) * 0.055;
     return acc;
 }
 
@@ -99,12 +114,17 @@ half4 main(float2 fragCoord) {
 
     if (y < artTopY + seamFeatherPx) {
         float d = clamp((artTopY + seamFeatherPx - y) / max(1.0, artTopY + seamFeatherPx), 0.0, 1.0);
-        radius = maxBlurPx * pow(d, blurPower);
-        scrim = topScrimAlpha * pow(d, scrimPower);
+        if (d > 0.0) {
+            radius = maxBlurPx * pow(max(d, 0.0001), blurPower);
+            scrim = topScrimAlpha * pow(max(d, 0.0001), scrimPower);
+        }
     } else if (y > artBottomY - seamFeatherPx) {
-        float d = clamp((y - (artBottomY - seamFeatherPx)) / max(1.0, resolution.y - (artBottomY - seamFeatherPx)), 0.0, 1.0);
-        radius = (maxBlurPx * bottomBlurMult) * pow(d, blurPower);
-        scrim = bottomScrimAlpha * pow(d, scrimPower);
+        float denom = max(seamFeatherPx, resolution.y - (artBottomY - seamFeatherPx));
+        float d = clamp((y - (artBottomY - seamFeatherPx)) / max(1.0, denom), 0.0, 1.0);
+        if (d > 0.0) {
+            radius = (maxBlurPx * bottomBlurMult) * pow(max(d, 0.0001), blurPower);
+            scrim = bottomScrimAlpha * pow(max(d, 0.0001), scrimPower);
+        }
     }
 
     // Smoothly deepen blur + scrim when live lyrics overlay is active
@@ -194,12 +214,26 @@ fun PondReflectionBackground(
     artwork: Bitmap,
     modifier: Modifier = Modifier,
     config: PondReflectionConfig = PondReflectionConfig(),
-    scrimTint: Color = MaterialTheme.colorScheme.primary.toPondScrimTint(
-        saturationMultiplier = config.scrimSaturationMultiplier,
-        lightness = config.scrimLightness
-    ),
+    scrimTint: Color = Color.Unspecified,
     lyricsVisible: Boolean = false
 ) {
+    val resolvedScrimTint = if (scrimTint != Color.Unspecified) {
+        scrimTint
+    } else {
+        val primary = MaterialTheme.colorScheme.primary
+        remember(primary, config.scrimSaturationMultiplier, config.scrimLightness) {
+            primary.toPondScrimTint(
+                saturationMultiplier = config.scrimSaturationMultiplier,
+                lightness = config.scrimLightness
+            )
+        }
+    }
+
+    if (artwork.isRecycled || artwork.width <= 0 || artwork.height <= 0) {
+        Box(modifier = modifier.fillMaxSize().background(resolvedScrimTint))
+        return
+    }
+
     val lyricsMix by animateFloatAsState(
         targetValue = if (lyricsVisible) 1f else 0f,
         animationSpec = tween(durationMillis = config.lyricsTransitionMs),
@@ -209,7 +243,7 @@ fun PondReflectionBackground(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         PondReflectionAgsl(
             artwork = artwork,
-            scrimTint = scrimTint,
+            scrimTint = resolvedScrimTint,
             config = config,
             lyricsMix = lyricsMix,
             modifier = modifier
@@ -217,11 +251,21 @@ fun PondReflectionBackground(
     } else {
         PondReflectionFallback(
             artwork = artwork,
-            scrimTint = scrimTint,
+            scrimTint = resolvedScrimTint,
+            config = config,
             lyricsMix = lyricsMix,
             modifier = modifier
         )
     }
+}
+
+private class PondAgslCache {
+    var lastArtwork: Bitmap? = null
+    var lastWidth: Float = -1f
+    var lastHeight: Float = -1f
+    var lastConfig: PondReflectionConfig? = null
+    var lastScrimTint: Color = Color.Unspecified
+    var lastLyricsMix: Float = -1f
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -234,39 +278,81 @@ private fun PondReflectionAgsl(
     modifier: Modifier = Modifier
 ) {
     val runtimeShader = remember { RuntimeShader(POND_REFLECTION_AGSL) }
+    val nativePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val bitmapShader = remember(artwork) {
-        BitmapShader(artwork, Shader.TileMode.CLAMP, Shader.TileMode.MIRROR)
+        BitmapShader(artwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
     }
     val matrix = remember { Matrix() }
+    val cache = remember { PondAgslCache() }
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        val artTopY = size.height * config.artTopFraction
-        val artSize = size.width
-        val artBottomY = artTopY + artSize
+        if (size.width <= 0f || size.height <= 0f || artwork.isRecycled) return@Canvas
 
-        val scale = artSize / artwork.width.coerceAtLeast(1).toFloat()
-        matrix.reset()
-        matrix.setScale(scale, scale)
-        matrix.postTranslate(0f, artTopY)
-        bitmapShader.setLocalMatrix(matrix)
+        var dirty = false
+        val geometryChanged = cache.lastArtwork !== artwork ||
+            cache.lastWidth != size.width ||
+            cache.lastHeight != size.height ||
+            cache.lastConfig != config
 
-        runtimeShader.setInputShader("artwork", bitmapShader)
-        runtimeShader.setFloatUniform("resolution", size.width, size.height)
-        runtimeShader.setFloatUniform("artTopY", artTopY)
-        runtimeShader.setFloatUniform("artBottomY", artBottomY)
-        runtimeShader.setFloatUniform("maxBlurPx", size.width * config.maxBlurWidthFraction)
-        runtimeShader.setFloatUniform("bottomBlurMult", config.bottomBlurMultiplier)
-        runtimeShader.setFloatUniform("blurPower", config.blurExponent)
-        runtimeShader.setFloatUniform("seamFeatherPx", size.width * config.seamFeatherWidthFraction)
-        runtimeShader.setFloatUniform("tintColor", scrimTint.red, scrimTint.green, scrimTint.blue, 1f)
-        runtimeShader.setFloatUniform("topScrimAlpha", config.topScrimAlpha)
-        runtimeShader.setFloatUniform("bottomScrimAlpha", config.bottomScrimAlpha)
-        runtimeShader.setFloatUniform("scrimPower", config.scrimExponent)
-        runtimeShader.setFloatUniform("lyricsBlurPx", size.width * config.lyricsBlurWidthFraction)
-        runtimeShader.setFloatUniform("lyricsScrimAlpha", config.lyricsScrimAlpha)
-        runtimeShader.setFloatUniform("lyricsMix", lyricsMix)
+        if (geometryChanged) {
+            val artTopY = size.height * config.artTopFraction
+            val artSize = size.width
+            val artBottomY = artTopY + artSize
 
-        drawRect(brush = ShaderBrush(runtimeShader))
+            // Center-crop non-square covers into the exact 1:1 square slot;
+            // for 1:1 covers this is identical to scale = artSize / artwork.width with dx = 0, dy = 0.
+            val bmpW = artwork.width.coerceAtLeast(1).toFloat()
+            val bmpH = artwork.height.coerceAtLeast(1).toFloat()
+            val scale = maxOf(artSize / bmpW, artSize / bmpH)
+            val dx = (artSize - bmpW * scale) * 0.5f
+            val dy = (artSize - bmpH * scale) * 0.5f
+
+            matrix.reset()
+            matrix.setScale(scale, scale)
+            matrix.postTranslate(dx, artTopY + dy)
+            bitmapShader.setLocalMatrix(matrix)
+
+            runtimeShader.setInputShader("artwork", bitmapShader)
+            runtimeShader.setFloatUniform("resolution", size.width, size.height)
+            runtimeShader.setFloatUniform("artTopY", artTopY)
+            runtimeShader.setFloatUniform("artBottomY", artBottomY)
+            runtimeShader.setFloatUniform("maxBlurPx", size.width * config.maxBlurWidthFraction)
+            runtimeShader.setFloatUniform("bottomBlurMult", config.bottomBlurMultiplier)
+            runtimeShader.setFloatUniform("blurPower", config.blurExponent)
+            runtimeShader.setFloatUniform("seamFeatherPx", size.width * config.seamFeatherWidthFraction)
+            runtimeShader.setFloatUniform("topScrimAlpha", config.topScrimAlpha)
+            runtimeShader.setFloatUniform("bottomScrimAlpha", config.bottomScrimAlpha)
+            runtimeShader.setFloatUniform("scrimPower", config.scrimExponent)
+            runtimeShader.setFloatUniform("lyricsBlurPx", size.width * config.lyricsBlurWidthFraction)
+            runtimeShader.setFloatUniform("lyricsScrimAlpha", config.lyricsScrimAlpha)
+
+            cache.lastArtwork = artwork
+            cache.lastWidth = size.width
+            cache.lastHeight = size.height
+            cache.lastConfig = config
+            dirty = true
+        }
+
+        if (cache.lastScrimTint != scrimTint) {
+            runtimeShader.setFloatUniform("tintColor", scrimTint.red, scrimTint.green, scrimTint.blue, 1f)
+            cache.lastScrimTint = scrimTint
+            dirty = true
+        }
+
+        if (cache.lastLyricsMix != lyricsMix) {
+            runtimeShader.setFloatUniform("lyricsMix", lyricsMix)
+            cache.lastLyricsMix = lyricsMix
+            dirty = true
+        }
+
+        if (dirty || nativePaint.shader !== runtimeShader) {
+            // Re-assign shader explicitly so Android Paint rebinds updated RuntimeShader uniforms on API 33+.
+            nativePaint.shader = runtimeShader
+        }
+
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
+        }
     }
 }
 
@@ -274,10 +360,12 @@ private fun PondReflectionAgsl(
 private fun PondReflectionFallback(
     artwork: Bitmap,
     scrimTint: Color,
+    config: PondReflectionConfig,
     lyricsMix: Float,
     modifier: Modifier = Modifier
 ) {
     val bmp = remember(artwork) { artwork.asImageBitmap() }
+    val supportsRenderBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     Box(modifier = modifier.fillMaxSize().background(scrimTint)) {
         Image(
             bitmap = bmp,
@@ -285,8 +373,8 @@ private fun PondReflectionFallback(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(26.dp)
-                .graphicsLayer { alpha = 0.55f }
+                .then(if (supportsRenderBlur) Modifier.blur(26.dp) else Modifier)
+                .graphicsLayer { alpha = if (supportsRenderBlur) 0.55f else 0.35f }
         )
         Image(
             bitmap = bmp,
@@ -294,7 +382,7 @@ private fun PondReflectionFallback(
             contentScale = ContentScale.FillWidth,
             modifier = Modifier
                 .fillMaxSize()
-                .blur((20f * lyricsMix).dp)
+                .then(if (supportsRenderBlur && lyricsMix > 0.01f) Modifier.blur((20f * lyricsMix).dp) else Modifier)
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithContent {
                     drawContent()
@@ -309,5 +397,25 @@ private fun PondReflectionFallback(
                     )
                 }
         )
+        // Top/bottom Tone-10 vertical scrim + lyrics darkening scrim across all API < 33 versions
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to scrimTint.copy(alpha = config.topScrimAlpha),
+                        0.22f to Color.Transparent,
+                        0.66f to Color.Transparent,
+                        1.0f to scrimTint.copy(alpha = config.bottomScrimAlpha)
+                    )
+                )
+        )
+        if (lyricsMix > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimTint.copy(alpha = (config.lyricsScrimAlpha * lyricsMix).coerceIn(0f, 1f)))
+            )
+        }
     }
 }

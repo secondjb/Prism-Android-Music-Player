@@ -295,19 +295,27 @@ fun NowPlayingScreen(
                 )
             }
     ) {
-        val pondArtSpacerHeight = (maxHeight * 0.20f + maxWidth - 84.dp).coerceAtLeast(maxWidth)
+        val pondArtSpacerHeight = (maxHeight * 0.20f + maxWidth - 84.dp).coerceAtLeast(0.dp)
 
         // Artwork Backdrop (Pond Reflection or Classic blurred canvas)
         if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val pondScrimColor = remember(primaryColor) { primaryColor.toPondScrimTint() }
             PondReflectionBackdrop(
                 artworkUri = track.artworkUri,
                 isImmersiveLyricsActive = isImmersiveLyricsOpen,
-                scrimColor = MaterialTheme.colorScheme.primary.toPondScrimTint()
+                scrimColor = pondScrimColor
             )
         } else {
             FluidArtworkBackground(artworkUri = track.artworkUri)
         }
 
+        AnimatedVisibility(
+            visible = !isImmersiveLyricsOpen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -606,6 +614,7 @@ fun NowPlayingScreen(
             )
 
             Spacer(Modifier.height(36.dp))
+        }
         }
 
         // Immersive Lyrics Overlay floating cleanly over the darkened pond-reflected canvas

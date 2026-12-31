@@ -105,6 +105,27 @@ class ColorOS17NowPlayingComponentsTest {
         assertEquals(0f, geom3.trailLenPx, 0.001f)
         assertEquals(0f, geom3.maxWingHPx, 0.001f)
         assertEquals(0f, geom3.halfBarPx, 0.001f)
+
+        // Case 4: idleH <= 0f or NaN
+        val geom4 = computeCometWakeGeometry(300f, 0f, config)
+        assertEquals(0f, geom4.trailLenPx, 0.001f)
+        val geom5 = computeCometWakeGeometry(Float.NaN, idleH, config)
+        assertEquals(0f, geom5.trailLenPx, 0.001f)
+    }
+
+    @Test
+    fun derivePondScrimHsl_clampsSaturationAndHandlesAchromaticAndNegativeHue() {
+        // Gray (achromatic, s = 0) clamps up to min saturation 0.20f
+        val grayHsl = derivePondScrimHsl(0.5f, 0.5f, 0.5f, 1.05f, 0.095f)
+        assertEquals(0.20f, grayHsl[1], 0.001f)
+
+        // Fully saturated red (s = 1.0 * 1.05) clamps down to max saturation 0.86f
+        val redHsl = derivePondScrimHsl(1f, 0f, 0f, 1.05f, 0.095f)
+        assertEquals(0.86f, redHsl[1], 0.001f)
+
+        // Negative hue wraps cleanly in hslToRgb without producing NaN or out-of-range values
+        val (r, g, b) = com.secondjb.prism.ui.screens.player.hslToRgb(-30f, 0.5f, 0.1f)
+        assertTrue(r in 0f..1f && g in 0f..1f && b in 0f..1f)
     }
 }
 

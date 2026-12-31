@@ -19,18 +19,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 
 @Immutable
 data class CometSeekBarConfig(
@@ -89,7 +90,7 @@ internal fun computeCometWakeGeometry(
     idleH: Float,
     config: CometSeekBarConfig = CometSeekBarConfig()
 ): CometWakeGeometry {
-    if (activeW <= 0f || idleH <= 0f) {
+    if (activeW <= 0f || idleH <= 0f || activeW.isNaN() || idleH.isNaN()) {
         return CometWakeGeometry(0f, 0f, 0f, 0f)
     }
     val fullTrail = idleH * config.wakeLengthInBarHeights
@@ -129,9 +130,10 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
     float u = dx / max(1.0, trailLen); // 0 right behind white tip -> 1 at open tail
+    float oneMinusU = max(1.0 - u, 0.0001);
 
     // Immediate onset right at cap shoulder + smooth horizontal tail fade
-    float horiz = smoothstep(0.0, onsetStop, u) * pow(1.0 - u, tailFadeExp);
+    float horiz = smoothstep(0.0, onsetStop, u) * pow(oneMinusU, tailFadeExp);
 
     // Pure straight-line V-cone (linear in u — sharp diagonal wake edges)
     float coneH = halfBar * tipWidthMult + maxWingH * u;
@@ -140,16 +142,25 @@ half4 main(float2 fragCoord) {
     // Defined luminous V-cone body with crisp diagonal edges
     float edge = 1.0 - smoothstep(edgeInner, edgeOuter, ny);
     float vert = edge * exp(-vertGauss * ny * ny);
-    float core = (1.0 - u) * exp(-4.5 * ny * ny) * coreBoost;
+    float core = oneMinusU * exp(-4.5 * ny * ny) * coreBoost;
     float a = clamp((horiz * vert + horiz * core) * intensity, 0.0, 1.0);
 
     // White-hot near tip/centerline, preserving rich accent hue along outer wings
-    float whiteMix = pow(1.0 - u, 2.2) * tipWhiteMix
+    float whiteMix = pow(oneMinusU, 2.2) * tipWhiteMix
         + clamp(1.0 - ny * 1.8, 0.0, 1.0) * 0.28 * (1.0 - u * 0.6);
     half3 rgb = mix(half3(accentColor.rgb), half3(1.0), half(clamp(whiteMix, 0.0, 1.0)));
     return half4(rgb * half(a), half(a)); // Premultiplied alpha
 }
 """
+
+private class CometDrawCache {
+    var lastConfig: CometSeekBarConfig? = null
+    var lastAccentColor: Color = Color.Unspecified
+    var lastWakeBlurRadius: Float = -1f
+    var wakeBlurFilter: BlurMaskFilter? = null
+    var lastHaloBlurRadius: Float = -1f
+    var haloBlurFilter: BlurMaskFilter? = null
+}
 
 @Composable
 fun CometSeekBar(
@@ -160,9 +171,18 @@ fun CometSeekBar(
     modifier: Modifier = Modifier,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     inactiveTrackColor: Color = Color.White.copy(alpha = 0.22f),
-    config: CometSeekBarConfig = CometSeekBarConfig()
+    config: CometSeekBarConfig = CometSeekBarConfig(),
+    trackKey: Any? = null,
+    onValueChangeCancel: () -> Unit = {}
 ) {
     var isDragging by remember { mutableStateOf(false) }
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+    val currentOnValueChangeCancel by rememberUpdatedState(onValueChangeCancel)
+
+    LaunchedEffect(trackKey) {
+        isDragging = false
+    }
 
     val barHeight by animateDpAsState(
         targetValue = if (isDragging) config.draggingBarHeight else config.idleBarHeight,
@@ -187,6 +207,14 @@ fun CometSeekBar(
     val wakeShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) RuntimeShader(VCONE_WAKE_AGSL) else null
     }
+    val wakeNativePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                blendMode = android.graphics.BlendMode.SCREEN
+            }
+        }
+    }
+    val drawCache = remember { CometDrawCache() }
     val fallbackPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val fallbackPath = remember { Path() }
 
@@ -194,35 +222,35 @@ fun CometSeekBar(
         modifier = modifier
             .fillMaxWidth()
             .height(config.canvasHeight)
-            .pointerInput(Unit) {
+            .pointerInput(trackKey) {
                 detectTapGestures(
-                    onPress = { offset ->
-                        isDragging = true
+                    onTap = { offset ->
                         val w = size.width.coerceAtLeast(1)
-                        onValueChange((offset.x / w).coerceIn(0f, 1f))
-                        tryAwaitRelease()
-                        isDragging = false
-                        onValueChangeFinished()
+                        currentOnValueChange((offset.x / w).coerceIn(0f, 1f))
+                        currentOnValueChangeFinished()
                     }
                 )
             }
-            .pointerInput(Unit) {
+            .pointerInput(trackKey) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         isDragging = true
                         val w = size.width.coerceAtLeast(1)
-                        onValueChange((offset.x / w).coerceIn(0f, 1f))
+                        currentOnValueChange((offset.x / w).coerceIn(0f, 1f))
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
                         val w = size.width.coerceAtLeast(1)
-                        onValueChange((change.position.x / w).coerceIn(0f, 1f))
+                        currentOnValueChange((change.position.x / w).coerceIn(0f, 1f))
                     },
                     onDragEnd = {
                         isDragging = false
-                        onValueChangeFinished()
+                        currentOnValueChangeFinished()
                     },
-                    onDragCancel = { isDragging = false }
+                    onDragCancel = {
+                        isDragging = false
+                        currentOnValueChangeCancel()
+                    }
                 )
             }
     ) {
@@ -254,38 +282,53 @@ fun CometSeekBar(
             val halfBar = geom.halfBarPx
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && wakeShader != null) {
+                if (drawCache.lastConfig != config) {
+                    wakeShader.setFloatUniform("tipInsetMult", config.wakeTipInsetInHalfBars)
+                    wakeShader.setFloatUniform("tipWidthMult", config.wakeTipWidthInHalfBars)
+                    wakeShader.setFloatUniform("onsetStop", config.wakeOnsetStop)
+                    wakeShader.setFloatUniform("tailFadeExp", config.wakeTailFadeExponent)
+                    wakeShader.setFloatUniform("edgeInner", config.wakeEdgeInnerStop)
+                    wakeShader.setFloatUniform("edgeOuter", config.wakeEdgeOuterStop)
+                    wakeShader.setFloatUniform("vertGauss", config.wakeVerticalGaussian)
+                    wakeShader.setFloatUniform("coreBoost", config.wakeCoreBoost)
+                    wakeShader.setFloatUniform("tipWhiteMix", config.wakeTipWhiteMix)
+                    drawCache.lastConfig = config
+                }
+                if (drawCache.lastAccentColor != accentColor) {
+                    wakeShader.setFloatUniform(
+                        "accentColor",
+                        accentColor.red, accentColor.green, accentColor.blue, 1f
+                    )
+                    drawCache.lastAccentColor = accentColor
+                }
                 wakeShader.setFloatUniform("tipX", tipX)
                 wakeShader.setFloatUniform("centerY", cy)
                 wakeShader.setFloatUniform("trailLen", trailLen)
                 wakeShader.setFloatUniform("halfBar", halfBar)
-                wakeShader.setFloatUniform("tipInsetMult", config.wakeTipInsetInHalfBars)
-                wakeShader.setFloatUniform("tipWidthMult", config.wakeTipWidthInHalfBars)
-                wakeShader.setFloatUniform("onsetStop", config.wakeOnsetStop)
                 wakeShader.setFloatUniform("maxWingH", maxWingH)
                 wakeShader.setFloatUniform("intensity", intensity)
-                wakeShader.setFloatUniform("tailFadeExp", config.wakeTailFadeExponent)
-                wakeShader.setFloatUniform("edgeInner", config.wakeEdgeInnerStop)
-                wakeShader.setFloatUniform("edgeOuter", config.wakeEdgeOuterStop)
-                wakeShader.setFloatUniform("vertGauss", config.wakeVerticalGaussian)
-                wakeShader.setFloatUniform("coreBoost", config.wakeCoreBoost)
-                wakeShader.setFloatUniform("tipWhiteMix", config.wakeTipWhiteMix)
-                wakeShader.setFloatUniform(
-                    "accentColor",
-                    accentColor.red, accentColor.green, accentColor.blue, 1f
-                )
-                drawRect(
-                    brush = ShaderBrush(wakeShader),
-                    topLeft = Offset((tipX - trailLen).coerceAtLeast(0f), 0f),
-                    size = Size(trailLen, size.height),
-                    blendMode = BlendMode.Screen
-                )
+
+                // Re-assign shader explicitly so Android Paint rebinds updated RuntimeShader uniforms on API 33+.
+                wakeNativePaint.shader = wakeShader
+                val wakeLeft = (tipX - trailLen).coerceAtLeast(0f)
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(wakeLeft, 0f, wakeLeft + trailLen, size.height, wakeNativePaint)
+                }
             } else {
-                // API < 33 fallback: open triangular V-fan with BlurMaskFilter
+                // API < 33 fallback: open triangular V-fan with cached BlurMaskFilter
                 drawIntoCanvas { canvas ->
                     val vertexX = tipX - halfBar * config.wakeTipInsetInHalfBars
                     val tailX = (vertexX - trailLen).coerceAtLeast(0f)
                     val tipY = halfBar * config.wakeTipWidthInHalfBars
-                    fallbackPaint.maskFilter = BlurMaskFilter(idleH * 1.15f, BlurMaskFilter.Blur.NORMAL)
+                    val wakeBlurRadius = (idleH * 1.15f).coerceAtLeast(0.5f)
+                    if (drawCache.lastWakeBlurRadius != wakeBlurRadius) {
+                        drawCache.wakeBlurFilter = BlurMaskFilter(wakeBlurRadius, BlurMaskFilter.Blur.NORMAL)
+                        drawCache.lastWakeBlurRadius = wakeBlurRadius
+                    }
+                    // Reset paint alpha/color so prior drag-halo alpha never dims the LinearGradient shader.
+                    fallbackPaint.color = android.graphics.Color.WHITE
+                    fallbackPaint.alpha = 255
+                    fallbackPaint.maskFilter = drawCache.wakeBlurFilter
                     fallbackPaint.shader = LinearGradient(
                         tailX, cy, vertexX, cy,
                         intArrayOf(
@@ -312,10 +355,12 @@ fun CometSeekBar(
             drawIntoCanvas { canvas ->
                 fallbackPaint.shader = null
                 fallbackPaint.color = accentColor.copy(alpha = config.dragHaloMaxAlpha * dragFrac).toArgb()
-                fallbackPaint.maskFilter = BlurMaskFilter(
-                    barH * config.dragHaloBlurMultiplier * dragFrac,
-                    BlurMaskFilter.Blur.NORMAL
-                )
+                val haloRadius = (barH * config.dragHaloBlurMultiplier * dragFrac).coerceAtLeast(0.5f)
+                if (abs(drawCache.lastHaloBlurRadius - haloRadius) > 0.25f) {
+                    drawCache.haloBlurFilter = BlurMaskFilter(haloRadius, BlurMaskFilter.Blur.NORMAL)
+                    drawCache.lastHaloBlurRadius = haloRadius
+                }
+                fallbackPaint.maskFilter = drawCache.haloBlurFilter
                 canvas.nativeCanvas.drawRoundRect(
                     0f, cy - barH / 2f, activeW, cy + barH / 2f,
                     barH / 2f, barH / 2f, fallbackPaint
