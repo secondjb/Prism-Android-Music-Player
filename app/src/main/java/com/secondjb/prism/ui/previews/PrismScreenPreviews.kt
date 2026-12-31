@@ -1,12 +1,29 @@
 package com.secondjb.prism.ui.previews
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.secondjb.prism.core.data.PairedDevice
 import com.secondjb.prism.core.data.PrismPreferencesRepository
 import com.secondjb.prism.core.stats.AggregatedStats
@@ -25,7 +42,10 @@ import com.secondjb.prism.ui.screens.library.LibraryScreen
 import com.secondjb.prism.ui.screens.library.LibraryUiState
 import com.secondjb.prism.ui.screens.main.MainScreen
 import com.secondjb.prism.ui.screens.main.MainUiState
+import com.secondjb.prism.ui.screens.player.CometSeekBar
 import com.secondjb.prism.ui.screens.player.FullScreenLyricsPage
+import com.secondjb.prism.ui.screens.player.PondReflectionBackground
+import com.secondjb.prism.ui.screens.player.toPondScrimTint
 import com.secondjb.prism.ui.screens.settings.SettingsScreen
 import com.secondjb.prism.ui.screens.stats.StatsScreen
 import com.secondjb.prism.ui.theme.PrismTheme
@@ -249,3 +269,191 @@ fun FloatingNowPlayingBarPreview() {
         }
     }
 }
+
+private fun createPreviewArtworkBitmap(sizePx: Int = 512): Bitmap {
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val paint = Paint().apply {
+        isAntiAlias = true
+    }
+    val shader = LinearGradient(
+        0f, 0f, sizePx.toFloat(), sizePx.toFloat(),
+        intArrayOf(
+            android.graphics.Color.parseColor("#FF5E62"),
+            android.graphics.Color.parseColor("#FF9966"),
+            android.graphics.Color.parseColor("#4E54C8"),
+            android.graphics.Color.parseColor("#8F94FB")
+        ),
+        floatArrayOf(0f, 0.35f, 0.7f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    paint.shader = shader
+    canvas.drawRect(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), paint)
+
+    paint.shader = null
+    paint.color = android.graphics.Color.argb(180, 255, 255, 255)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = sizePx * 0.04f
+    canvas.drawCircle(sizePx * 0.5f, sizePx * 0.5f, sizePx * 0.28f, paint)
+
+    paint.color = android.graphics.Color.argb(220, 255, 255, 255)
+    paint.style = Paint.Style.FILL
+    canvas.drawCircle(sizePx * 0.5f, sizePx * 0.5f, sizePx * 0.12f, paint)
+
+    return bitmap
+}
+
+@Preview(showBackground = true, device = Devices.PIXEL_7)
+@Composable
+fun ColorOS17PondNowPlayingPreview() {
+    val bitmap = remember { createPreviewArtworkBitmap() }
+    PrismTheme(darkTheme = true, dynamicColor = false) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            PondReflectionBackground(
+                artwork = bitmap,
+                scrimTint = MaterialTheme.colorScheme.primary.toPondScrimTint(),
+                lyricsVisible = false,
+                modifier = Modifier.fillMaxSize()
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.padding(top = 48.dp)
+                ) {
+                    Text(
+                        text = "ColorOS 17 Pond Reflection",
+                        style = MaterialTheme.colorScheme.titleLarge,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Normal Backdrop State",
+                        style = MaterialTheme.colorScheme.bodyMedium,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CometSeekBar(
+                        progress = 0.58f,
+                        isPlaying = true,
+                        onValueChange = {},
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true, device = Devices.PIXEL_7)
+@Composable
+fun ColorOS17PondLyricsOverlayPreview() {
+    val bitmap = remember { createPreviewArtworkBitmap() }
+    PrismTheme(darkTheme = true, dynamicColor = false) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            PondReflectionBackground(
+                artwork = bitmap,
+                scrimTint = MaterialTheme.colorScheme.primary.toPondScrimTint(),
+                lyricsVisible = true,
+                modifier = Modifier.fillMaxSize()
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.padding(top = 48.dp)
+                ) {
+                    Text(
+                        text = "ColorOS 17 Pond Reflection",
+                        style = MaterialTheme.colorScheme.titleLarge,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Lyrics Overlay State (Darkened Blur + Tone-10 Scrim)",
+                        style = MaterialTheme.colorScheme.bodyMedium,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CometSeekBar(
+                        progress = 0.58f,
+                        isPlaying = true,
+                        onValueChange = {},
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true, device = Devices.PIXEL_7)
+@Composable
+fun ColorOS17CometSeekBarStatesPreview() {
+    PrismTheme(darkTheme = true, dynamicColor = false) {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "CometSeekBar States",
+                    style = MaterialTheme.colorScheme.titleLarge,
+                    color = Color.White
+                )
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(text = "Playing (62% progress)", style = MaterialTheme.colorScheme.bodyMedium, color = Color.White)
+                    CometSeekBar(
+                        progress = 0.62f,
+                        isPlaying = true,
+                        onValueChange = {},
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(text = "Near-Start (12% progress)", style = MaterialTheme.colorScheme.bodyMedium, color = Color.White)
+                    CometSeekBar(
+                        progress = 0.12f,
+                        isPlaying = true,
+                        onValueChange = {},
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(text = "Paused (isPlaying = false)", style = MaterialTheme.colorScheme.bodyMedium, color = Color.White)
+                    CometSeekBar(
+                        progress = 0.62f,
+                        isPlaying = false,
+                        onValueChange = {},
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
