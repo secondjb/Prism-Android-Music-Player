@@ -297,6 +297,7 @@ fun NowPlayingScreen(
                 )
             }
     ) {
+        val screenWidth = maxWidth
         val pondTopGap = (maxHeight * 0.20f - 84.dp).coerceAtLeast(0.dp)
 
         // Artwork Backdrop (Pond Reflection or Classic blurred canvas)
@@ -367,9 +368,9 @@ fun NowPlayingScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(maxWidth)
+                        .height(screenWidth)
                 ) {
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = isImmersiveLyricsOpen,
                         enter = fadeIn(tween(240)),
                         exit = fadeOut(tween(200)),
@@ -407,7 +408,7 @@ fun NowPlayingScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = isImmersiveLyricsOpen,
                         enter = fadeIn(tween(240)),
                         exit = fadeOut(tween(200)),
