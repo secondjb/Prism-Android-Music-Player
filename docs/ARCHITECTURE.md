@@ -99,6 +99,20 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
   - `PrismPlaybackService` exposes `io.github.andrealtb.lockscreenlyrics.action.TOGGLE_TRANSLATION` in the session's `customLayout` whenever the active track has `translationLyric` (`MediaSessionBridge.hasTranslationLyrics`).
   - `AndroidManifest.xml` declares `io.github.andrealtb.lockscreenlyrics.OPLUS_MEDIA_HISTORY = true`.
 
+### 2.4 ColorOS 17 Now Playing Visual Upgrades (`PondReflectionBackground.kt`, `CometSeekBar.kt`)
+- **Pond Reflection Background (`PondReflectionBackground.kt`)**:
+  - Powered by `PondReflectionConfig` and an AGSL 1:1 `TileMode.MIRROR` 13-tap progressive blur shader (`POND_REFLECTION_AGSL`) that samples album artwork dynamically along top and bottom reflection mirrors.
+  - Derives Tone-10 deep pond scrim color via `toPondScrimTint()` from M3 primary expressive dynamic accents.
+  - Smoothly darkens blur radius and scrim alpha during live lyrics visibility (`lyricsVisible` state transitioning `lyricsMix`).
+  - Includes a robust Compose fallback (`PondReflectionFallback`) for API < 33.
+- **Comet Seekbar (`CometSeekBar.kt`)**:
+  - Powered by `CometSeekBarConfig` and an AGSL V-cone water-wake shader (`VCONE_WAKE_AGSL`) computed in bar-height units for cross-device parity.
+  - Features fluid drag pill vertical expansion (`4.5.dp -> 6.5.dp`) with smooth animations and zero forward bleed (`dx <= 0.0` clipping).
+  - Includes high-contrast active white tips and luminous halos/sheens, with standard Compose canvas fallback for API < 33.
+- **Over-Art Floating Lyrics (`AlbumArtLyricsOverlay.kt`)**:
+  - Renders synchronized lyrics strictly inside the 1:1 album art bounds with subtle drop shadow (`Shadow`) and soft `BlendMode.DstIn` top/bottom edge fade while keeping all Now Playing controls visible and untouched.
+  - Centers the active line at the exact vertical midpoint using `contentPadding(vertical = viewportHeight / 2)` + `scrollOffset = itemHeight / 2`, `O(log N)` binary search (`findActiveLyricIndex`), shared off-main `LrcParser` caching, and a `2.5 s` manual-scroll pause before resuming auto-centering.
+
 ---
 
 ## 3. P2P Companion Sync Protocol (`core/sync/`)
