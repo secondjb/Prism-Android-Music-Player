@@ -298,7 +298,8 @@ fun NowPlayingScreen(
         if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
             PondReflectionBackdrop(
                 artworkUri = track.artworkUri,
-                isImmersiveLyricsActive = isImmersiveLyricsOpen
+                isImmersiveLyricsActive = isImmersiveLyricsOpen,
+                scrimColor = MaterialTheme.colorScheme.primary.toPondScrimTint()
             )
         } else {
             FluidArtworkBackground(artworkUri = track.artworkUri)

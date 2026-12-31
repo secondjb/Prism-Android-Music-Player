@@ -207,6 +207,8 @@ private fun DrawScope.drawCometTrailAndHead(
     )
 }
 
+import com.secondjb.prism.ui.screens.player.CometSeekBar as ColorOS17CometSeekBar
+
 /**
  * Interactive Comet / Star-Trail seekbar for Now Playing and Settings previews.
  */
@@ -230,49 +232,92 @@ fun CometSeekBar(
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.20f)
     }
 
-    InteractiveSeekBarContainer(
-        positionMs = positionMs,
-        durationMs = durationMs,
-        onSeek = onSeek,
-        modifier = modifier,
-        isTranslucent = isTranslucent,
-        trackKey = trackKey,
-        showTimeLabels = showTimeLabels,
-        touchHeight = 36.dp,
-    ) { shownFraction, isDragging ->
-        val showSparkles = isPlaying && isAppForeground
-        val sparklePhaseState = rememberGatedPhase(
-            active = showSparkles,
-            durationMillis = 2400,
-            label = "CometSeekBarSparkles",
-        )
-        val dragExpand by animateFloatAsState(
-            targetValue = if (isDragging) 1f else 0f,
-            animationSpec = tween(durationMillis = 160),
-            label = "CometDragExpand",
-        )
-        val density = LocalDensity.current
-        val trackHeightPx = with(density) { 5.dp.toPx() }
-        val baseGlowRadiusPx = with(density) { 11.dp.toPx() }
-        val dragGlowRadiusPx = with(density) { 14.dp.toPx() }
-        val baseCoreRadiusPx = with(density) { 6.dp.toPx() }
-        val dragCoreRadiusPx = with(density) { 8.5.dp.toPx() }
-        val trailWindowPx = with(density) { 42.dp.toPx() }
-        val sparkleSpreadPx = with(density) { 6.5.dp.toPx() }
+    val boundedDurationMs = durationMs.coerceAtLeast(0L)
+    val boundedPositionMs = if (boundedDurationMs > 0L) {
+        positionMs.coerceIn(0L, boundedDurationMs)
+    } else {
+        positionMs.coerceAtLeast(0L)
+    }
 
-        Canvas(modifier = Modifier.matchParentSize()) {
-            drawCometTrailAndHead(
+    var isDragging by remember(trackKey) { mutableStateOf(false) }
+    var dragFraction by remember(trackKey) { mutableStateOf<Float?>(null) }
+
+    val safeProgress = if (boundedDurationMs > 0L) {
+        (boundedPositionMs.toFloat() / boundedDurationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val shownFraction = dragFraction ?: safeProgress
+
+    val context = LocalContext.current
+    val sharedPrefs = remember(context) {
+        context.getSharedPreferences("prism_ui_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    var showRemainingTime by remember {
+        mutableStateOf(sharedPrefs.getBoolean("show_remaining_time", true))
+    }
+    val textColor = if (isTranslucent) {
+        Color.White.copy(alpha = 0.85f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            ColorOS17CometSeekBar(
                 progress = shownFraction,
-                trackHeightPx = trackHeightPx,
-                glowRadiusPx = baseGlowRadiusPx + (dragGlowRadiusPx - baseGlowRadiusPx) * dragExpand,
-                coreRadiusPx = baseCoreRadiusPx + (dragCoreRadiusPx - baseCoreRadiusPx) * dragExpand,
-                trailWindowPx = trailWindowPx,
-                sparkleSpreadPx = sparkleSpreadPx,
+                isPlaying = isPlaying && isAppForeground,
+                onValueChange = { newFrac ->
+                    isDragging = true
+                    dragFraction = newFrac.coerceIn(0f, 1f)
+                },
+                onValueChangeFinished = {
+                    val frac = dragFraction ?: safeProgress
+                    isDragging = false
+                    dragFraction = null
+                    if (boundedDurationMs > 0L) {
+                        onSeek((frac * boundedDurationMs).toLong().coerceIn(0L, boundedDurationMs))
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
                 accentColor = accentColor,
-                trackColor = resolvedTrackColor,
-                sparklePhase = sparklePhaseState.value,
-                showSparkles = showSparkles,
+                inactiveTrackColor = resolvedTrackColor
             )
+        }
+
+        if (showTimeLabels) {
+            Spacer(Modifier.height(4.dp))
+            val shownMs = if (boundedDurationMs > 0L) {
+                (shownFraction * boundedDurationMs).toLong().coerceIn(0L, boundedDurationMs)
+            } else {
+                boundedPositionMs
+            }
+            val remainingMs = (boundedDurationMs - shownMs).coerceAtLeast(0L)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(y = (-14).dp)
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = formatSeekTime(shownMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = textColor,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = if (showRemainingTime) "-${formatSeekTime(remainingMs)}" else formatSeekTime(boundedDurationMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = textColor,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clickable {
+                        showRemainingTime = !showRemainingTime
+                        sharedPrefs.edit().putBoolean("show_remaining_time", showRemainingTime).apply()
+                    }
+                )
+            }
         }
     }
 }

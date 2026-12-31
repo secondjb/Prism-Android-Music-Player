@@ -38,166 +38,57 @@ fun PondReflectionBackdrop(
     artworkUri: String?,
     modifier: Modifier = Modifier,
     isImmersiveLyricsActive: Boolean = false,
-    scrimColor: Color = Color(0xFF0A0A0E)
+    scrimColor: Color = MaterialTheme.colorScheme.primary.toPondScrimTint(),
+    config: PondReflectionConfig = PondReflectionConfig(),
+    artworkBitmapOverride: android.graphics.Bitmap? = null
 ) {
     val context = LocalContext.current
+    var loadedBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(artworkBitmapOverride) }
 
-    val immersiveScrimAlpha by animateFloatAsState(
-        targetValue = if (isImmersiveLyricsActive) 0.62f else 0f,
-        animationSpec = tween(durationMillis = 320),
-        label = "PondImmersiveScrimAlpha"
-    )
-    val mainBlurRadius by animateDpAsState(
-        targetValue = if (isImmersiveLyricsActive) 18.dp else 0.dp,
-        animationSpec = tween(durationMillis = 320),
-        label = "PondMainBlur"
-    )
+    LaunchedEffect(artworkUri, artworkBitmapOverride) {
+        if (artworkBitmapOverride != null) {
+            loadedBitmap = artworkBitmapOverride
+        } else if (artworkUri == null) {
+            loadedBitmap = null
+        } else {
+            val result = try {
+                coil.ImageLoader(context).execute(
+                    ImageRequest.Builder(context)
+                        .data(artworkUri)
+                        .allowHardware(false)
+                        .build()
+                )
+            } catch (e: Exception) {
+                null
+            }
+            val drawable = (result as? coil.request.SuccessResult)?.drawable
+            loadedBitmap = androidx.core.graphics.drawable.DrawableKt.toBitmap(drawable!!)
+        }
+    }
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(scrimColor)
-    ) {
-        val screenW = maxWidth
-        val screenH = maxHeight
-        val artSize = screenW
-        val topOffset = ((screenH * 0.14f)).coerceAtMost((screenH - artSize).coerceAtLeast(0.dp) * 0.42f)
-        val topReflectionHeight = topOffset
-        val bottomReflectionStart = topOffset + artSize
-        val bottomReflectionHeight = (screenH - bottomReflectionStart).coerceAtLeast(0.dp)
-
-        Crossfade(
-            targetState = artworkUri,
-            animationSpec = tween(durationMillis = 420),
-            label = "PondReflectionCrossfade",
-            modifier = Modifier.fillMaxSize()
-        ) { uri ->
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (uri != null) {
-                    val sharpRequest = remember(context, uri) {
-                        ImageRequest.Builder(context)
-                            .data(uri)
-                            .crossfade(true)
-                            .build()
-                    }
-                    val reflectionRequest = remember(context, uri) {
-                        ImageRequest.Builder(context)
-                            .data(uri)
-                            .size(512)
-                            .crossfade(true)
-                            .build()
-                    }
-
-                    // Top vertical pond reflection (0dp gap above main artwork)
-                    if (topReflectionHeight > 0.dp) {
-                        val topBlurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Modifier.blur(22.dp)
-                        } else {
-                            Modifier
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(topReflectionHeight)
-                                .align(Alignment.TopCenter)
-                        ) {
-                            AsyncImage(
-                                model = reflectionRequest,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alignment = Alignment.BottomCenter,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { scaleY = -1f }
-                                    .then(topBlurMod)
-                            )
-                            // Subtle top fade so status bar & header stay crisp
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                scrimColor.copy(alpha = 0.72f),
-                                                scrimColor.copy(alpha = 0.32f),
-                                                Color.Transparent
-                                            )
-                                        )
-                                    )
-                            )
-                        }
-                    }
-
-                    // Crisp edge-to-edge full-bleed 1:1 album artwork
-                    val mainBlurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mainBlurRadius > 0.dp) {
-                        Modifier.blur(mainBlurRadius)
-                    } else {
-                        Modifier
-                    }
-                    Box(
-                        modifier = Modifier
-                            .offset(y = topOffset)
-                            .size(artSize)
-                            .align(Alignment.TopCenter)
-                    ) {
-                        AsyncImage(
-                            model = sharpRequest,
-                            contentDescription = "Album Art",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(mainBlurMod)
-                        )
-                        // Subtle bottom edge feather so there is zero visible seam into the reflection
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .align(Alignment.BottomCenter)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            scrimColor.copy(alpha = 0.14f)
-                                        )
-                                    )
-                                )
-                        )
-                    }
-
-                    // Bottom vertical pond reflection (0dp gap below main artwork)
-                    if (bottomReflectionHeight > 0.dp) {
-                        val bottomBlurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Modifier.blur(22.dp)
-                        } else {
-                            Modifier
-                        }
-                        Box(
-                            modifier = Modifier
-                                .offset(y = bottomReflectionStart)
-                                .fillMaxWidth()
-                                .height(bottomReflectionHeight)
-                                .align(Alignment.TopCenter)
-                        ) {
-                            AsyncImage(
-                                model = reflectionRequest,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alignment = Alignment.TopCenter,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { scaleY = -1f }
-                                    .then(bottomBlurMod)
-                            )
-                            // Rich vertical dark scrim for effortless white text & control legibility
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colorStops = arrayOf(
-                                                0.0f to Color.Transparent,
-                                                0.28f to scrimColor.copy(alpha = 0.55f),
+    Crossfade(
+        targetState = loadedBitmap,
+        animationSpec = tween(durationMillis = 420),
+        label = "PondReflectionCrossfade",
+        modifier = modifier.fillMaxSize()
+    ) { bmp ->
+        if (bmp != null) {
+            PondReflectionBackground(
+                artwork = bmp,
+                config = config,
+                scrimTint = scrimColor,
+                lyricsVisible = isImmersiveLyricsActive,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimColor)
+            )
+        }
+    }
+}
                                                 0.72f to scrimColor.copy(alpha = 0.78f),
                                                 1.0f to scrimColor.copy(alpha = 0.88f)
                                             )
