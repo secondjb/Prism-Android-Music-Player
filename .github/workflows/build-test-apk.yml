@@ -1,0 +1,95 @@
+name: Build Test APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Gradle build type (both are debug-signed for testing)"
+        required: true
+        type: choice
+        default: debug
+        options:
+          - debug
+          - release
+      app_id_suffix:
+        description: "applicationIdSuffix so the test APK installs side-by-side"
+        required: false
+        type: string
+        default: ".test"
+      version_name_suffix:
+        description: "versionNameSuffix shown in app info"
+        required: false
+        type: string
+        default: "-test"
+      app_name:
+        description: "Launcher app name for the test build"
+        required: false
+        type: string
+        default: "Prism Test"
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -n "$SDK_ROOT" ] && command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            for pkg in "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"; do
+              path="${pkg//;/\/}"
+              if [ ! -d "$SDK_ROOT/$path" ]; then
+                sdkmanager "$pkg" || echo "Warning: could not pre-install $pkg (Gradle may handle it)"
+              fi
+            done
+          fi
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Build test APK
+        shell: bash
+        env:
+          BUILD_TYPE: ${{ inputs.build_type }}
+          APP_ID_SUFFIX: ${{ inputs.app_id_suffix }}
+          VERSION_NAME_SUFFIX: ${{ inputs.version_name_suffix }}
+          APP_NAME: ${{ inputs.app_name }}
+        run: |
+          set -euo pipefail
+          if [ "$BUILD_TYPE" = "release" ]; then
+            TASK="assembleRelease"
+          else
+            TASK="assembleDebug"
+          fi
+          ./gradlew --no-daemon "$TASK" \
+            -PtestAppIdSuffix="$APP_ID_SUFFIX" \
+            -PtestVersionNameSuffix="$VERSION_NAME_SUFFIX" \
+            -PtestAppName="$APP_NAME" \
+            --console=plain
+
+      - name: Upload test APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prism-${{ inputs.build_type }}${{ inputs.version_name_suffix }}-apk
+          path: app/build/outputs/apk/${{ inputs.build_type }}/*.apk
+          if-no-files-found: error
+          retention-days: 14

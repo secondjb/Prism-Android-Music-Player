@@ -8,6 +8,10 @@ android {
 	namespace = "com.secondjb.prism"
 	compileSdk = 37
 
+	val testAppIdSuffix = providers.gradleProperty("testAppIdSuffix").orNull?.trim()?.takeIf { it.isNotEmpty() }
+	val testVersionNameSuffix = providers.gradleProperty("testVersionNameSuffix").orNull?.trim()?.takeIf { it.isNotEmpty() }
+	val testAppName = providers.gradleProperty("testAppName").orNull?.trim()?.takeIf { it.isNotEmpty() }
+
 	defaultConfig {
 		applicationId = "com.secondjb.prism"
 		minSdk = 26
@@ -15,11 +19,26 @@ android {
 		versionCode = 2
 		versionName = "0.2.0"
 
+		manifestPlaceholders["appLabel"] = testAppName ?: "Prism"
 		testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 	}
 
 	buildTypes {
+		debug {
+			if (testAppIdSuffix != null) {
+				applicationIdSuffix = testAppIdSuffix
+			}
+			if (testVersionNameSuffix != null) {
+				versionNameSuffix = testVersionNameSuffix
+			}
+		}
 		release {
+			if (testAppIdSuffix != null) {
+				applicationIdSuffix = testAppIdSuffix
+			}
+			if (testVersionNameSuffix != null) {
+				versionNameSuffix = testVersionNameSuffix
+			}
 			isMinifyEnabled = true
 			isShrinkResources = true
 			signingConfig = signingConfigs.getByName("debug")
