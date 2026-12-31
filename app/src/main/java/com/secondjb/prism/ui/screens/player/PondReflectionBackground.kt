@@ -27,12 +27,15 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class PondReflectionConfig(
@@ -51,8 +54,106 @@ data class PondReflectionConfig(
     val scrimLightness: Float = 0.095f
 )
 
+private fun createBlurredPondBitmap(source: Bitmap, targetSize: Int = 96, radius: Int = 5): Bitmap {
+    val srcBmp = if (source.config == Bitmap.Config.ARGB_8888) source else source.copy(Bitmap.Config.ARGB_8888, true)
+    val scaled = Bitmap.createScaledBitmap(srcBmp, targetSize, targetSize, true)
+    val mutableScaled = if (scaled.isMutable) scaled else scaled.copy(Bitmap.Config.ARGB_8888, true)
+
+    val w = targetSize
+    val h = targetSize
+    val pixels = IntArray(w * h)
+    mutableScaled.getPixels(pixels, 0, w, 0, 0, w, h)
+
+    var r = IntArray(w * h)
+    var g = IntArray(w * h)
+    var b = IntArray(w * h)
+    var a = IntArray(w * h)
+
+    for (i in pixels.indices) {
+        val p = pixels[i]
+        a[i] = (p ushr 24) and 0xFF
+        r[i] = (p ushr 16) and 0xFF
+        g[i] = (p ushr 8) and 0xFF
+        b[i] = p and 0xFF
+    }
+
+    val tempR = IntArray(w * h)
+    val tempG = IntArray(w * h)
+    val tempB = IntArray(w * h)
+    val tempA = IntArray(w * h)
+    val destR = IntArray(w * h)
+    val destG = IntArray(w * h)
+    val destB = IntArray(w * h)
+    val destA = IntArray(w * h)
+
+    val rad = radius.coerceAtLeast(1)
+    val div = rad * 2 + 1
+
+    repeat(3) {
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                var sumR = 0
+                var sumG = 0
+                var sumB = 0
+                var sumA = 0
+                for (dx in -rad..rad) {
+                    val nx = (x + dx).coerceIn(0, w - 1)
+                    val idx = row + nx
+                    sumR += r[idx]
+                    sumG += g[idx]
+                    sumB += b[idx]
+                    sumA += a[idx]
+                }
+                val destIdx = row + x
+                tempR[destIdx] = sumR / div
+                tempG[destIdx] = sumG / div
+                tempB[destIdx] = sumB / div
+                tempA[destIdx] = sumA / div
+            }
+        }
+
+        for (x in 0 until w) {
+            for (y in 0 until h) {
+                var sumR = 0
+                var sumG = 0
+                var sumB = 0
+                var sumA = 0
+                for (dy in -rad..rad) {
+                    val ny = (y + dy).coerceIn(0, h - 1)
+                    val idx = ny * w + x
+                    sumR += tempR[idx]
+                    sumG += tempG[idx]
+                    sumB += tempB[idx]
+                    sumA += tempA[idx]
+                }
+                val destIdx = y * w + x
+                destR[destIdx] = sumR / div
+                destG[destIdx] = sumG / div
+                destB[destIdx] = sumB / div
+                destA[destIdx] = sumA / div
+            }
+        }
+
+        r = destR
+        g = destG
+        b = destB
+        a = destA
+    }
+
+    val outPixels = IntArray(w * h)
+    for (i in 0 until w * h) {
+        outPixels[i] = (a[i] shl 24) or (r[i] shl 16) or (g[i] shl 8) or b[i]
+    }
+
+    val blurredBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    blurredBmp.setPixels(outPixels, 0, w, 0, 0, w, h)
+    return blurredBmp
+}
+
 private const val POND_REFLECTION_AGSL = """
 uniform shader artwork;
+uniform shader blurredArtwork;
 uniform float2 resolution;
 uniform float artTopY;
 uniform float artBottomY;
@@ -81,30 +182,16 @@ float2 mirrorCoord(float2 coord) {
     return float2(coord.x, artTopY + mirrored * span);
 }
 
-// 13-tap disc blur at arbitrary progressive radius
+// Smooth 2-fetch blend using pre-blurred artwork shader
 half4 sampleProgressiveBlur(float2 fragCoord, float radius) {
+    float2 mc = mirrorCoord(fragCoord);
+    half4 sharp = artwork.eval(mc);
     if (radius < 0.35) {
-        return artwork.eval(mirrorCoord(fragCoord));
+        return sharp;
     }
-    half4 acc = artwork.eval(mirrorCoord(fragCoord)) * 0.16;
-    float r1 = radius * 0.55;
-    float r2 = radius;
-
-    acc += artwork.eval(mirrorCoord(fragCoord + float2( r1,  0.0))) * 0.10;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2(-r1,  0.0))) * 0.10;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2( 0.0,  r1))) * 0.10;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2( 0.0, -r1))) * 0.10;
-
-    float d2 = r2 * 0.7071;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2( r2,  0.0))) * 0.055;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2(-r2,  0.0))) * 0.055;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2( 0.0,  r2))) * 0.055;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2( 0.0, -r2))) * 0.055;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2( d2,  d2))) * 0.055;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2(-d2,  d2))) * 0.055;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2( d2, -d2))) * 0.055;
-    acc += artwork.eval(mirrorCoord(fragCoord + float2(-d2, -d2))) * 0.055;
-    return acc;
+    float blurAmt = clamp(radius / max(1.0, maxBlurPx), 0.0, 1.0);
+    half4 soft = blurredArtwork.eval(mc);
+    return mix(sharp, soft, half(blurAmt));
 }
 
 half4 main(float2 fragCoord) {
@@ -261,6 +348,7 @@ fun PondReflectionBackground(
 
 private class PondAgslCache {
     var lastArtwork: Bitmap? = null
+    var lastBlurredArtwork: Bitmap? = null
     var lastWidth: Float = -1f
     var lastHeight: Float = -1f
     var lastConfig: PondReflectionConfig? = null
@@ -283,6 +371,18 @@ private fun PondReflectionAgsl(
         BitmapShader(artwork, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
     }
     val matrix = remember { Matrix() }
+
+    val blurredArtwork by produceState<Bitmap?>(initialValue = null, key1 = artwork) {
+        value = withContext(Dispatchers.Default) {
+            if (artwork.isRecycled || artwork.width <= 0 || artwork.height <= 0) null
+            else createBlurredPondBitmap(artwork)
+        }
+    }
+    val effectiveBlurred = blurredArtwork ?: artwork
+    val blurredBitmapShader = remember(effectiveBlurred) {
+        BitmapShader(effectiveBlurred, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    }
+    val blurredMatrix = remember { Matrix() }
     val cache = remember { PondAgslCache() }
 
     Canvas(modifier = modifier.fillMaxSize()) {
@@ -290,6 +390,7 @@ private fun PondReflectionAgsl(
 
         var dirty = false
         val geometryChanged = cache.lastArtwork !== artwork ||
+            cache.lastBlurredArtwork !== effectiveBlurred ||
             cache.lastWidth != size.width ||
             cache.lastHeight != size.height ||
             cache.lastConfig != config
@@ -312,7 +413,19 @@ private fun PondReflectionAgsl(
             matrix.postTranslate(dx, artTopY + dy)
             bitmapShader.setLocalMatrix(matrix)
 
+            val blurBmpW = effectiveBlurred.width.coerceAtLeast(1).toFloat()
+            val blurBmpH = effectiveBlurred.height.coerceAtLeast(1).toFloat()
+            val blurScale = maxOf(artSize / blurBmpW, artSize / blurBmpH)
+            val blurDx = (artSize - blurBmpW * blurScale) * 0.5f
+            val blurDy = (artSize - blurBmpH * blurScale) * 0.5f
+
+            blurredMatrix.reset()
+            blurredMatrix.setScale(blurScale, blurScale)
+            blurredMatrix.postTranslate(blurDx, artTopY + blurDy)
+            blurredBitmapShader.setLocalMatrix(blurredMatrix)
+
             runtimeShader.setInputShader("artwork", bitmapShader)
+            runtimeShader.setInputShader("blurredArtwork", blurredBitmapShader)
             runtimeShader.setFloatUniform("resolution", size.width, size.height)
             runtimeShader.setFloatUniform("artTopY", artTopY)
             runtimeShader.setFloatUniform("artBottomY", artBottomY)
@@ -327,6 +440,7 @@ private fun PondReflectionAgsl(
             runtimeShader.setFloatUniform("lyricsScrimAlpha", config.lyricsScrimAlpha)
 
             cache.lastArtwork = artwork
+            cache.lastBlurredArtwork = effectiveBlurred
             cache.lastWidth = size.width
             cache.lastHeight = size.height
             cache.lastConfig = config

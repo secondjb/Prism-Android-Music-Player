@@ -410,3 +410,168 @@ fun CometSeekBar(
         }
     }
 }
+
+@Composable
+fun CompactCometProgressBar(
+    progress: Float,
+    isPlaying: Boolean,
+    accentColor: Color,
+    inactiveTrackColor: Color,
+    modifier: Modifier = Modifier,
+    trackHeight: Dp = 3.5.dp,
+    canvasHeight: Dp = 14.dp,
+) {
+    val config = remember(trackHeight, canvasHeight) {
+        CometSeekBarConfig(
+            idleBarHeight = trackHeight,
+            draggingBarHeight = trackHeight,
+            canvasHeight = canvasHeight,
+            wakeLengthInBarHeights = 12.5f,
+            wakeMaxWingInBarHeights = 1.65f
+        )
+    }
+
+    val cometAlpha by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (isPlaying) 440 else 170,
+            easing = FastOutSlowInEasing
+        ),
+        label = "compactCometAlpha"
+    )
+
+    val wakeShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) RuntimeShader(VCONE_WAKE_AGSL) else null
+    }
+    val wakeNativePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                blendMode = android.graphics.BlendMode.SCREEN
+            }
+        }
+    }
+    val drawCache = remember { CometDrawCache() }
+    val fallbackPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val fallbackPath = remember { Path() }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(config.canvasHeight)
+    ) {
+        if (size.width <= 0f) return@Canvas
+        val cy = size.height / 2f
+        val barH = config.idleBarHeight.toPx()
+        val idleH = barH
+        val radius = CornerRadius(barH / 2f, barH / 2f)
+        val clamped = progress.coerceIn(0f, 1f)
+        val activeW = (size.width * clamped).coerceIn(barH.coerceAtMost(size.width), size.width)
+        val tipX = activeW
+
+        // 1. Inactive pill track
+        drawRoundRect(
+            color = inactiveTrackColor,
+            topLeft = Offset(0f, cy - barH / 2f),
+            size = Size(size.width, barH),
+            cornerRadius = radius
+        )
+
+        // 2. Open V-Cone Water-Wake Comet Trail (drawn behind active pill)
+        if (cometAlpha > 0.005f && activeW > barH) {
+            val geom = computeCometWakeGeometry(activeW, idleH, config)
+            val trailLen = geom.trailLenPx
+            val maxWingH = geom.maxWingHPx
+            val intensity = (config.wakePeakOpacity * cometAlpha).coerceIn(0f, 1f)
+            val halfBar = geom.halfBarPx
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && wakeShader != null) {
+                if (drawCache.lastConfig != config) {
+                    wakeShader.setFloatUniform("tipInsetMult", config.wakeTipInsetInHalfBars)
+                    wakeShader.setFloatUniform("tipWidthMult", config.wakeTipWidthInHalfBars)
+                    wakeShader.setFloatUniform("onsetStop", config.wakeOnsetStop)
+                    wakeShader.setFloatUniform("tailFadeExp", config.wakeTailFadeExponent)
+                    wakeShader.setFloatUniform("edgeInner", config.wakeEdgeInnerStop)
+                    wakeShader.setFloatUniform("edgeOuter", config.wakeEdgeOuterStop)
+                    wakeShader.setFloatUniform("vertGauss", config.wakeVerticalGaussian)
+                    wakeShader.setFloatUniform("coreBoost", config.wakeCoreBoost)
+                    wakeShader.setFloatUniform("tipWhiteMix", config.wakeTipWhiteMix)
+                    drawCache.lastConfig = config
+                }
+                if (drawCache.lastAccentColor != accentColor) {
+                    wakeShader.setFloatUniform(
+                        "accentColor",
+                        accentColor.red, accentColor.green, accentColor.blue, 1f
+                    )
+                    drawCache.lastAccentColor = accentColor
+                }
+                wakeShader.setFloatUniform("tipX", tipX)
+                wakeShader.setFloatUniform("centerY", cy)
+                wakeShader.setFloatUniform("trailLen", trailLen)
+                wakeShader.setFloatUniform("halfBar", halfBar)
+                wakeShader.setFloatUniform("maxWingH", maxWingH)
+                wakeShader.setFloatUniform("intensity", intensity)
+
+                wakeNativePaint.shader = wakeShader
+                val wakeLeft = (tipX - trailLen).coerceAtLeast(0f)
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(wakeLeft, 0f, wakeLeft + trailLen, size.height, wakeNativePaint)
+                }
+            } else {
+                drawIntoCanvas { canvas ->
+                    val vertexX = tipX - halfBar * config.wakeTipInsetInHalfBars
+                    val tailX = (vertexX - trailLen).coerceAtLeast(0f)
+                    val tipY = halfBar * config.wakeTipWidthInHalfBars
+                    val wakeBlurRadius = (idleH * 1.15f).coerceAtLeast(0.5f)
+                    if (drawCache.lastWakeBlurRadius != wakeBlurRadius) {
+                        drawCache.wakeBlurFilter = BlurMaskFilter(wakeBlurRadius, BlurMaskFilter.Blur.NORMAL)
+                        drawCache.lastWakeBlurRadius = wakeBlurRadius
+                    }
+                    fallbackPaint.color = android.graphics.Color.WHITE
+                    fallbackPaint.alpha = 255
+                    fallbackPaint.maskFilter = drawCache.wakeBlurFilter
+                    fallbackPaint.shader = LinearGradient(
+                        tailX, cy, vertexX, cy,
+                        intArrayOf(
+                            accentColor.copy(alpha = 0f).toArgb(),
+                            accentColor.copy(alpha = 0.55f * intensity).toArgb(),
+                            Color.White.copy(alpha = 0.88f * intensity).toArgb()
+                        ),
+                        floatArrayOf(0f, 0.52f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    fallbackPath.reset()
+                    fallbackPath.moveTo(vertexX, cy - tipY)
+                    fallbackPath.lineTo(tailX, cy - (tipY + maxWingH))
+                    fallbackPath.lineTo(tailX, cy + (tipY + maxWingH))
+                    fallbackPath.lineTo(vertexX, cy + tipY)
+                    fallbackPath.close()
+                    canvas.nativeCanvas.drawPath(fallbackPath, fallbackPaint)
+                }
+            }
+        }
+
+        // 3. Active pill bar with silky multi-stop accent -> pure white leading tip ramp
+        val whiteRampLen = size.width * config.idleWhiteTipFraction
+        val rampStartFrac = ((activeW - whiteRampLen) / activeW).coerceIn(0f, 0.94f)
+        val midStop1 = (rampStartFrac + (1f - rampStartFrac) * 0.36f).coerceAtMost(0.97f)
+        val midStop2 = (rampStartFrac + (1f - rampStartFrac) * 0.72f).coerceAtMost(0.99f)
+
+        drawRoundRect(
+            brush = Brush.horizontalGradient(
+                colorStops = arrayOf(
+                    0f to accentColor,
+                    rampStartFrac to lerp(accentColor, Color.White, 0.08f),
+                    midStop1 to lerp(accentColor, Color.White, 0.38f),
+                    midStop2 to lerp(accentColor, Color.White, 0.82f),
+                    1f to Color.White
+                ),
+                startX = 0f,
+                endX = activeW
+            ),
+            topLeft = Offset(0f, cy - barH / 2f),
+            size = Size(activeW, barH),
+            cornerRadius = radius
+        )
+    }
+}
+

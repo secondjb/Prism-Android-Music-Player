@@ -38,7 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -54,28 +54,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.secondjb.prism.ui.screens.player.CometSeekBar as ColorOS17CometSeekBar
+import com.secondjb.prism.ui.screens.player.CompactCometProgressBar
 import com.secondjb.prism.ui.theme.SeekbarStyle
 import kotlin.math.PI
 import kotlin.math.sin
-
-private data class CometSparkle(
-    val baseTrailOffset: Float, // 0f = right behind head, 1f = ~40dp behind
-    val yOffsetFactor: Float,   // -1f..1f relative to vertical spread
-    val radiusDp: Float,
-    val baseAlpha: Float,
-    val phaseShift: Float,
-    val speedMultiplier: Float,
-)
-
-private val CometSparkles = listOf(
-    CometSparkle(0.10f, -0.55f, 1.15f, 0.85f, 0.00f, 1.0f),
-    CometSparkle(0.24f,  0.65f, 0.90f, 0.72f, 0.19f, 1.0f),
-    CometSparkle(0.38f, -0.35f, 1.05f, 0.64f, 0.41f, 2.0f),
-    CometSparkle(0.52f,  0.40f, 0.80f, 0.55f, 0.63f, 1.0f),
-    CometSparkle(0.66f, -0.70f, 0.95f, 0.46f, 0.77f, 2.0f),
-    CometSparkle(0.80f,  0.50f, 0.75f, 0.38f, 0.29f, 1.0f),
-    CometSparkle(0.94f, -0.25f, 0.65f, 0.30f, 0.53f, 1.0f),
-)
 
 private fun formatSeekTime(ms: Long): String {
     val totalSecs = (ms / 1000L).coerceAtLeast(0L)
@@ -107,108 +89,6 @@ private fun rememberGatedPhase(
     }
 }
 
-private fun DrawScope.drawCometTrailAndHead(
-    progress: Float,
-    trackHeightPx: Float,
-    glowRadiusPx: Float,
-    coreRadiusPx: Float,
-    trailWindowPx: Float,
-    sparkleSpreadPx: Float,
-    accentColor: Color,
-    trackColor: Color,
-    sparklePhase: Float,
-    showSparkles: Boolean,
-) {
-    val width = size.width
-    val centerY = size.height / 2f
-    val clampedProgress = progress.coerceIn(0f, 1f)
-    val headX = (clampedProgress * width).coerceIn(0f, width)
-    val halfTrack = trackHeightPx / 2f
-    val trackTop = centerY - halfTrack
-    val corner = CornerRadius(halfTrack, halfTrack)
-
-    // 1. Inactive translucent pill track
-    drawRoundRect(
-        color = trackColor,
-        topLeft = Offset(0f, trackTop),
-        size = Size(width, trackHeightPx),
-        cornerRadius = corner,
-    )
-
-    if (headX <= 0.5f) return
-
-    // 2. Active luminous comet bar gradient: tinted accent -> warm lighter accent -> pure white tip
-    val midColor = lerp(accentColor, Color.White, 0.55f)
-    val trailColors = listOf(
-        accentColor.copy(alpha = 0.85f),
-        midColor,
-        Color.White,
-    )
-    drawRoundRect(
-        brush = Brush.horizontalGradient(
-            colors = trailColors,
-            startX = 0f,
-            endX = headX.coerceAtLeast(1f),
-        ),
-        topLeft = Offset(0f, trackTop),
-        size = Size(headX.coerceAtLeast(trackHeightPx.coerceAtMost(width)), trackHeightPx),
-        cornerRadius = corner,
-    )
-
-    // 3. Deterministic star-trail micro-shimmer behind the comet tip (playing + foreground only)
-    if (showSparkles && headX > 6f) {
-        val effectiveTrail = minOf(trailWindowPx, headX)
-        for (sparkle in CometSparkles) {
-            val cycle = (sparklePhase * sparkle.speedMultiplier + sparkle.phaseShift) % 1f
-            val drift = (sparkle.baseTrailOffset + cycle * 0.28f) % 1f
-            val sx = headX - drift * effectiveTrail
-            if (sx <= 0f) continue
-            val twinkle = 0.35f + 0.65f * sin(cycle * PI.toFloat()).coerceIn(0f, 1f)
-            val fadeOut = (1f - drift * 0.85f).coerceIn(0.1f, 1f)
-            val sy = centerY + sparkle.yOffsetFactor * sparkleSpreadPx * (0.65f + 0.35f * drift)
-            drawCircle(
-                color = Color.White.copy(alpha = sparkle.baseAlpha * twinkle * fadeOut),
-                radius = sparkle.radiusDp.dp.toPx(),
-                center = Offset(sx, sy),
-            )
-        }
-    }
-
-    // 4. Wide horizontally-stretched comet wake / light bloom behind the rounded tip
-    val bloomWidthPx = glowRadiusPx * 2.6f
-    val glowX = (headX - bloomWidthPx * 0.22f).coerceAtLeast(0f)
-    withTransform({
-        scale(scaleX = 2.6f, scaleY = 1.0f, pivot = Offset(glowX, centerY))
-    }) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.42f),
-                    accentColor.copy(alpha = 0.22f),
-                    Color.Transparent,
-                ),
-                center = Offset(glowX, centerY),
-                radius = glowRadiusPx,
-            ),
-            radius = glowRadiusPx,
-            center = Offset(glowX, centerY),
-        )
-    }
-
-    // 5. Tight white core highlight right at the rounded tip (no circular thumb dot)
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.70f),
-                Color.Transparent,
-            ),
-            center = Offset(headX, centerY),
-            radius = coreRadiusPx,
-        ),
-        radius = coreRadiusPx,
-        center = Offset(headX, centerY),
-    )
-}
 
 /**
  * Interactive Comet / Star-Trail seekbar for Now Playing and Settings previews.
@@ -295,6 +175,8 @@ fun CometSeekBar(
                 boundedPositionMs
             }
             val remainingMs = (boundedDurationMs - shownMs).coerceAtLeast(0L)
+            val labelShadow = if (isTranslucent) remember { Shadow(color = Color.Black.copy(alpha = 0.52f), offset = Offset(0f, 1.5f), blurRadius = 6f) } else null
+            val timeLabelStyle = MaterialTheme.typography.labelSmall.copy(shadow = labelShadow)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -305,7 +187,7 @@ fun CometSeekBar(
             ) {
                 Text(
                     text = if (boundedDurationMs > 0L) formatSeekTime(shownMs) else "--:--",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = timeLabelStyle,
                     color = textColor,
                     fontWeight = FontWeight.Medium
                 )
@@ -315,7 +197,7 @@ fun CometSeekBar(
                         showRemainingTime -> "\u2212${formatSeekTime(remainingMs)}"
                         else -> formatSeekTime(boundedDurationMs)
                     },
-                    style = MaterialTheme.typography.labelSmall,
+                    style = timeLabelStyle,
                     color = textColor,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.clickable {
@@ -341,38 +223,16 @@ fun CometSeekBar(
     modifier: Modifier = Modifier,
     trackHeight: Dp = 3.5.dp,
 ) {
-    val showSparkles = isPlaying && isAppForeground
-    val sparklePhaseState = rememberGatedPhase(
-        active = showSparkles,
-        durationMillis = 2400,
-        label = "CometCompactSparkles",
+    CompactCometProgressBar(
+        progress = progress,
+        isPlaying = isPlaying && isAppForeground,
+        accentColor = accentColor,
+        inactiveTrackColor = trackColor,
+        modifier = modifier,
+        trackHeight = trackHeight,
     )
-    val density = LocalDensity.current
-    val trackHeightPx = with(density) { trackHeight.toPx() }
-    val glowRadiusPx = with(density) { 9.dp.toPx() }
-    val coreRadiusPx = with(density) { 5.dp.toPx() }
-    val trailWindowPx = with(density) { 36.dp.toPx() }
-    val sparkleSpreadPx = with(density) { 4.8.dp.toPx() }
-
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(5.dp),
-    ) {
-        drawCometTrailAndHead(
-            progress = progress,
-            trackHeightPx = trackHeightPx,
-            glowRadiusPx = glowRadiusPx,
-            coreRadiusPx = coreRadiusPx,
-            trailWindowPx = trailWindowPx,
-            sparkleSpreadPx = sparkleSpreadPx,
-            accentColor = accentColor,
-            trackColor = trackColor,
-            sparklePhase = sparklePhaseState.value,
-            showSparkles = showSparkles,
-        )
-    }
 }
+
 
 /**
  * Interactive Material 3 Expressive seekbar (6dp rounded pill track, 4dp gap, 4dp x 18dp pill thumb).
@@ -900,6 +760,12 @@ private fun InteractiveSeekBarContainer(
 
             if (showTimeLabels) {
                 Spacer(Modifier.height(2.dp))
+                val labelShadow = if (isTranslucent) remember { Shadow(color = Color.Black.copy(alpha = 0.52f), offset = Offset(0f, 1.5f), blurRadius = 6f) } else null
+                val timeLabelStyle = if (isTranslucent) {
+                    MaterialTheme.typography.labelSmall.copy(shadow = labelShadow, fontWeight = FontWeight.Medium)
+                } else {
+                    MaterialTheme.typography.labelMedium
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -908,11 +774,7 @@ private fun InteractiveSeekBarContainer(
                 ) {
                     Text(
                         text = formatSeekTime(shownMs),
-                        style = if (isTranslucent) {
-                            MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium)
-                        } else {
-                            MaterialTheme.typography.labelMedium
-                        },
+                        style = timeLabelStyle,
                         color = textColor,
                     )
                     Text(
@@ -925,11 +787,7 @@ private fun InteractiveSeekBarContainer(
                         } else {
                             "--:--"
                         },
-                        style = if (isTranslucent) {
-                            MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium)
-                        } else {
-                            MaterialTheme.typography.labelMedium
-                        },
+                        style = timeLabelStyle,
                         color = textColor,
                         modifier = Modifier.clickable {
                             val next = !showRemainingTime

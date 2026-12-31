@@ -45,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,7 +58,10 @@ import androidx.compose.ui.res.painterResource
 import com.secondjb.prism.R
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -298,19 +302,37 @@ fun NowPlayingScreen(
             }
     ) {
         val screenWidth = maxWidth
-        val pondTopGap = (maxHeight * 0.20f - 84.dp).coerceAtLeast(0.dp)
+        val primaryColor = MaterialTheme.colorScheme.primary
+        val pondScrimColor = remember(primaryColor) { primaryColor.toPondScrimTint() }
+        val pondConfig = remember { PondReflectionConfig(artTopFraction = 0.14f) }
+        val pondLyricsSlotHeight = (screenWidth - 44.dp).coerceAtLeast(220.dp)
+        val scrollFadeAlpha by remember { derivedStateOf { (scrollState.value / 420f).coerceIn(0f, 1f) } }
+        val textShadow = remember { Shadow(color = Color.Black.copy(alpha = 0.52f), offset = Offset(0f, 1.5f), blurRadius = 6f) }
 
         // Artwork Backdrop (Pond Reflection or Classic blurred canvas)
         if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
-            val primaryColor = MaterialTheme.colorScheme.primary
-            val pondScrimColor = remember(primaryColor) { primaryColor.toPondScrimTint() }
             PondReflectionBackdrop(
                 artworkUri = track.artworkUri,
-                isImmersiveLyricsActive = isImmersiveLyricsOpen,
-                scrimColor = pondScrimColor
+                isImmersiveLyricsActive = false,
+                scrimColor = pondScrimColor,
+                config = pondConfig
             )
         } else {
             FluidArtworkBackground(artworkUri = track.artworkUri)
+        }
+
+        if (scrollFadeAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to pondScrimColor.copy(alpha = 0.78f * scrollFadeAlpha),
+                            0.55f to pondScrimColor.copy(alpha = 0.92f * scrollFadeAlpha),
+                            1.0f to pondScrimColor.copy(alpha = 0.98f * scrollFadeAlpha)
+                        )
+                    )
+            )
         }
 
         Column(
@@ -345,13 +367,13 @@ fun NowPlayingScreen(
                 ) {
                     Text(
                         text = "PLAYING FROM LIBRARY",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
                         color = Color.White.copy(alpha = 0.7f),
                         fontWeight = FontWeight.Bold
                     )
                     StableSingleLineTextSlot(
                         text = track.album,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(shadow = textShadow),
                         slotHeightSp = 18.sp,
                         color = Color.White,
                         enableMarquee = true
@@ -363,12 +385,12 @@ fun NowPlayingScreen(
             }
 
             if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
-                // Align directly over PondReflectionBackground's 1:1 artwork slot (artTopFraction = 0.20f)
-                Spacer(Modifier.height(pondTopGap))
+                Spacer(Modifier.height(4.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(screenWidth)
+                        .height(pondLyricsSlotHeight)
+                        .padding(top = 4.dp, bottom = 12.dp)
                 ) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = isImmersiveLyricsOpen,
@@ -388,7 +410,7 @@ fun NowPlayingScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(4.dp))
             } else {
                 Spacer(Modifier.height(16.dp))
 
@@ -414,22 +436,16 @@ fun NowPlayingScreen(
                         exit = fadeOut(tween(200)),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.28f))
-                        ) {
-                            AlbumArtLyricsOverlay(
-                                lyricsText = resolvedLyrics,
-                                currentPositionMs = playbackState.positionMs,
-                                onSeek = onSeek,
-                                fontScale = lyricsFontScale,
-                                romanizationMode = lyricsRomanizationMode,
-                                translationMode = lyricsTranslationMode,
-                                positionMsFlow = positionMsFlow,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+                        AlbumArtLyricsOverlay(
+                            lyricsText = resolvedLyrics,
+                            currentPositionMs = playbackState.positionMs,
+                            onSeek = onSeek,
+                            fontScale = lyricsFontScale,
+                            romanizationMode = lyricsRomanizationMode,
+                            translationMode = lyricsTranslationMode,
+                            positionMsFlow = positionMsFlow,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
 
@@ -440,7 +456,7 @@ fun NowPlayingScreen(
             // never shift downstream elements vertically across track transitions.
             StableSingleLineTextSlot(
                 text = track.title,
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineMedium.copy(shadow = textShadow),
                 slotHeightSp = 44.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
@@ -451,7 +467,7 @@ fun NowPlayingScreen(
                 artists = resolvedTrackArtists,
                 fallbackArtist = track.artist,
                 onArtistClick = onGoToArtist,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(shadow = textShadow),
                 slotHeightSp = 26.sp,
                 color = Color.White.copy(alpha = 0.8f),
                 modifier = Modifier.fillMaxWidth(0.85f)
@@ -462,19 +478,19 @@ fun NowPlayingScreen(
             // Audio Format Badge
             Surface(
                 shape = PillShape,
-                color = Color.White.copy(alpha = 0.15f),
+                color = Color.Black.copy(alpha = 0.28f),
                 modifier = Modifier.padding(vertical = 4.dp)
             ) {
                 Text(
                     text = track.audioFormatInfo.displayBadge,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(shadow = textShadow),
                     color = Color.White,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                 )
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(4.dp))
 
             // Selectable Seekbar (isolated from NowPlayingScreen recompositions)
             NowPlayingSeekBarSection(
@@ -488,7 +504,7 @@ fun NowPlayingScreen(
                 trackKey = track.id
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(2.dp))
 
             // Transport Controls Row
             Row(
@@ -566,7 +582,7 @@ fun NowPlayingScreen(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
 
             // Reordered Icon-Only Bottom Action Row: Lyrics, Queue, Devices, Sleep Timer
             Row(
