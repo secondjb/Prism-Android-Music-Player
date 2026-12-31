@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.Color
 import com.secondjb.prism.ui.screens.player.PondReflectionConfig
 import com.secondjb.prism.ui.screens.player.derivePondScrimHsl
 import com.secondjb.prism.ui.screens.player.toPondScrimTint
+import com.secondjb.prism.ui.screens.player.CometSeekBarConfig
+import com.secondjb.prism.ui.screens.player.computeCometWakeGeometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,4 +49,62 @@ class ColorOS17NowPlayingComponentsTest {
         val extremeHslHigh = derivePondScrimHsl(0.5f, 0.5f, 0.5f, 1.05f, 0.99f)
         assertEquals(0.25f, extremeHslHigh[2], 0.001f)
     }
+
+    @Test
+    fun cometSeekBarConfig_matchesSpecDefaults() {
+        val config = CometSeekBarConfig()
+        assertEquals(4.5f, config.idleBarHeight.value, 0.001f)
+        assertEquals(6.5f, config.draggingBarHeight.value, 0.001f)
+        assertEquals(64f, config.canvasHeight.value, 0.001f)
+        assertEquals(180, config.barExpandDurationMs)
+        assertEquals(380, config.barShrinkDurationMs)
+        assertEquals(170, config.wakeFadeOutDurationMs)
+        assertEquals(440, config.wakeFadeInDurationMs)
+        assertEquals(35, config.wakeReleaseDelayMs)
+        assertEquals(14.3f, config.wakeLengthInBarHeights, 0.001f)
+        assertEquals(3.6f, config.wakeMaxWingInBarHeights, 0.001f)
+        assertEquals(0.45f, config.wakeTipInsetInHalfBars, 0.001f)
+        assertEquals(1.25f, config.wakeTipWidthInHalfBars, 0.001f)
+        assertEquals(0.015f, config.wakeOnsetStop, 0.001f)
+        assertEquals(0.96f, config.wakePeakOpacity, 0.001f)
+        assertEquals(1.75f, config.wakeTailFadeExponent, 0.001f)
+        assertEquals(0.32f, config.wakeEdgeInnerStop, 0.001f)
+        assertEquals(1.02f, config.wakeEdgeOuterStop, 0.001f)
+        assertEquals(0.55f, config.wakeVerticalGaussian, 0.001f)
+        assertEquals(0.35f, config.wakeCoreBoost, 0.001f)
+        assertEquals(0.48f, config.wakeTipWhiteMix, 0.001f)
+        assertEquals(0.18f, config.idleWhiteTipFraction, 0.001f)
+        assertEquals(0.08f, config.dragExtraWhiteTipFraction, 0.001f)
+        assertEquals(0.45f, config.dragHaloMaxAlpha, 0.001f)
+        assertEquals(1.45f, config.dragHaloBlurMultiplier, 0.001f)
+        assertEquals(0.26f, config.dragSheenMaxAlpha, 0.001f)
+    }
+
+    @Test
+    fun cometWakeGeometry_scalesInBarHeightUnitsNotTrackWidth() {
+        val config = CometSeekBarConfig()
+        val idleH = 10f
+        val fullExpected = idleH * 14.3f
+
+        // Case 1: activeW >= fullTrail
+        val geom1 = computeCometWakeGeometry(300f, idleH, config)
+        assertEquals(fullExpected, geom1.fullTrailPx, 0.001f)
+        assertEquals(fullExpected, geom1.trailLenPx, 0.001f)
+        assertEquals(idleH * 3.6f, geom1.maxWingHPx, 0.001f)
+        assertEquals(idleH * 0.45f, geom1.halfBarPx, 0.001f)
+
+        // Case 2: activeW < fullTrail (e.g. 50f)
+        val geom2 = computeCometWakeGeometry(50f, idleH, config)
+        assertEquals(fullExpected, geom2.fullTrailPx, 0.001f)
+        assertEquals(50f, geom2.trailLenPx, 0.001f)
+        assertEquals((idleH * 3.6f) * (50f / fullExpected), geom2.maxWingHPx, 0.001f)
+
+        // Case 3: activeW <= 0f
+        val geom3 = computeCometWakeGeometry(-10f, idleH, config)
+        assertEquals(0f, geom3.fullTrailPx, 0.001f)
+        assertEquals(0f, geom3.trailLenPx, 0.001f)
+        assertEquals(0f, geom3.maxWingHPx, 0.001f)
+        assertEquals(0f, geom3.halfBarPx, 0.001f)
+    }
 }
+
