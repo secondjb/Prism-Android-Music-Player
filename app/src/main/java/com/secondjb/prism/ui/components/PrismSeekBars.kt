@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -51,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.secondjb.prism.ui.screens.player.CometSeekBar as ColorOS17CometSeekBar
 import com.secondjb.prism.ui.theme.SeekbarStyle
 import kotlin.math.PI
 import kotlin.math.sin
@@ -207,8 +210,6 @@ private fun DrawScope.drawCometTrailAndHead(
     )
 }
 
-import com.secondjb.prism.ui.screens.player.CometSeekBar as ColorOS17CometSeekBar
-
 /**
  * Interactive Comet / Star-Trail seekbar for Now Playing and Settings previews.
  */
@@ -239,7 +240,6 @@ fun CometSeekBar(
         positionMs.coerceAtLeast(0L)
     }
 
-    var isDragging by remember(trackKey) { mutableStateOf(false) }
     var dragFraction by remember(trackKey) { mutableStateOf<Float?>(null) }
 
     val safeProgress = if (boundedDurationMs > 0L) {
@@ -268,12 +268,10 @@ fun CometSeekBar(
                 progress = shownFraction,
                 isPlaying = isPlaying && isAppForeground,
                 onValueChange = { newFrac ->
-                    isDragging = true
                     dragFraction = newFrac.coerceIn(0f, 1f)
                 },
                 onValueChangeFinished = {
                     val frac = dragFraction ?: safeProgress
-                    isDragging = false
                     dragFraction = null
                     if (boundedDurationMs > 0L) {
                         onSeek((frac * boundedDurationMs).toLong().coerceIn(0L, boundedDurationMs))

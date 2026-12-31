@@ -140,15 +140,16 @@ internal fun rgbToHsl(r: Float, g: Float, b: Float): FloatArray {
 }
 
 internal fun hslToRgb(h: Float, s: Float, l: Float): Triple<Float, Float, Float> {
-    val hue = (h % 360f) / 360f
+    val hue = (((h % 360f) + 360f) % 360f) / 360f
     if (s == 0f) {
-        return Triple(l, l, l)
+        val clampedL = l.coerceIn(0f, 1f)
+        return Triple(clampedL, clampedL, clampedL)
     }
     val q = if (l < 0.5f) l * (1f + s) else l + s - l * s
     val p = 2f * l - q
-    val r = hueToRgb(p, q, hue + 1f / 3f)
-    val g = hueToRgb(p, q, hue)
-    val b = hueToRgb(p, q, hue - 1f / 3f)
+    val r = hueToRgb(p, q, hue + 1f / 3f).coerceIn(0f, 1f)
+    val g = hueToRgb(p, q, hue).coerceIn(0f, 1f)
+    val b = hueToRgb(p, q, hue - 1f / 3f).coerceIn(0f, 1f)
     return Triple(r, g, b)
 }
 
@@ -243,7 +244,7 @@ private fun PondReflectionAgsl(
         val artSize = size.width
         val artBottomY = artTopY + artSize
 
-        val scale = artSize / artwork.width.toFloat()
+        val scale = artSize / artwork.width.coerceAtLeast(1).toFloat()
         matrix.reset()
         matrix.setScale(scale, scale)
         matrix.postTranslate(0f, artTopY)

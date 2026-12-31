@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -274,7 +275,7 @@ fun NowPlayingScreen(
 
     val scrollState = rememberScrollState()
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF0C0C10))
@@ -294,6 +295,8 @@ fun NowPlayingScreen(
                 )
             }
     ) {
+        val pondArtSpacerHeight = (maxHeight * 0.20f + maxWidth - 84.dp).coerceAtLeast(maxWidth)
+
         // Artwork Backdrop (Pond Reflection or Classic blurred canvas)
         if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
             PondReflectionBackdrop(
@@ -355,8 +358,8 @@ fun NowPlayingScreen(
             }
 
             if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
-                // Leave crisp vertical room for the edge-to-edge 1:1 artwork in PondReflectionBackdrop
-                Spacer(Modifier.fillMaxWidth().aspectRatio(1f))
+                // Align title/artist cleanly below PondReflectionBackground's 1:1 artwork (artTopFraction = 0.20f)
+                Spacer(Modifier.height(pondArtSpacerHeight))
                 Spacer(Modifier.height(16.dp))
             } else {
                 Spacer(Modifier.height(16.dp))

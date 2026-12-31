@@ -1,7 +1,6 @@
 package com.secondjb.prism.ui.previews
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
@@ -326,12 +325,12 @@ fun ColorOS17PondNowPlayingPreview() {
                 ) {
                     Text(
                         text = "ColorOS 17 Pond Reflection",
-                        style = MaterialTheme.colorScheme.titleLarge,
+                        style = MaterialTheme.typography.titleLarge,
                         color = Color.White
                     )
                     Text(
                         text = "Normal Backdrop State",
-                        style = MaterialTheme.colorScheme.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.7f)
                     )
                 }
@@ -377,12 +376,12 @@ fun ColorOS17PondLyricsOverlayPreview() {
                 ) {
                     Text(
                         text = "ColorOS 17 Pond Reflection",
-                        style = MaterialTheme.colorScheme.titleLarge,
+                        style = MaterialTheme.typography.titleLarge,
                         color = Color.White
                     )
                     Text(
                         text = "Lyrics Overlay State (Darkened Blur + Tone-10 Scrim)",
-                        style = MaterialTheme.colorScheme.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.7f)
                     )
                 }
@@ -419,12 +418,12 @@ fun ColorOS17CometSeekBarStatesPreview() {
             ) {
                 Text(
                     text = "CometSeekBar States",
-                    style = MaterialTheme.colorScheme.titleLarge,
+                    style = MaterialTheme.typography.titleLarge,
                     color = Color.White
                 )
 
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(text = "Playing (62% progress)", style = MaterialTheme.colorScheme.bodyMedium, color = Color.White)
+                    Text(text = "Playing (62% progress)", style = MaterialTheme.typography.bodyMedium, color = Color.White)
                     CometSeekBar(
                         progress = 0.62f,
                         isPlaying = true,
@@ -434,7 +433,7 @@ fun ColorOS17CometSeekBarStatesPreview() {
                 }
 
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(text = "Near-Start (12% progress)", style = MaterialTheme.colorScheme.bodyMedium, color = Color.White)
+                    Text(text = "Near-Start (12% progress)", style = MaterialTheme.typography.bodyMedium, color = Color.White)
                     CometSeekBar(
                         progress = 0.12f,
                         isPlaying = true,
@@ -444,7 +443,7 @@ fun ColorOS17CometSeekBarStatesPreview() {
                 }
 
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(text = "Paused (isPlaying = false)", style = MaterialTheme.colorScheme.bodyMedium, color = Color.White)
+                    Text(text = "Paused (isPlaying = false)", style = MaterialTheme.typography.bodyMedium, color = Color.White)
                     CometSeekBar(
                         progress = 0.62f,
                         isPlaying = false,

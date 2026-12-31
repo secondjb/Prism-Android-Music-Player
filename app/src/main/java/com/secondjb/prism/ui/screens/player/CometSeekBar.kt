@@ -198,7 +198,8 @@ fun CometSeekBar(
                 detectTapGestures(
                     onPress = { offset ->
                         isDragging = true
-                        onValueChange((offset.x / size.width).coerceIn(0f, 1f))
+                        val w = size.width.coerceAtLeast(1)
+                        onValueChange((offset.x / w).coerceIn(0f, 1f))
                         tryAwaitRelease()
                         isDragging = false
                         onValueChangeFinished()
@@ -209,11 +210,13 @@ fun CometSeekBar(
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         isDragging = true
-                        onValueChange((offset.x / size.width).coerceIn(0f, 1f))
+                        val w = size.width.coerceAtLeast(1)
+                        onValueChange((offset.x / w).coerceIn(0f, 1f))
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        onValueChange((change.position.x / size.width).coerceIn(0f, 1f))
+                        val w = size.width.coerceAtLeast(1)
+                        onValueChange((change.position.x / w).coerceIn(0f, 1f))
                     },
                     onDragEnd = {
                         isDragging = false
@@ -223,6 +226,7 @@ fun CometSeekBar(
                 )
             }
     ) {
+        if (size.width <= 0f) return@Canvas
         val cy = size.height / 2f
         val barH = barHeight.toPx()
         val idleH = config.idleBarHeight.toPx()
@@ -230,7 +234,7 @@ fun CometSeekBar(
         val dragFrac = ((barH - idleH) / (dragH - idleH).coerceAtLeast(0.5f)).coerceIn(0f, 1f)
         val radius = CornerRadius(barH / 2f, barH / 2f)
         val clamped = progress.coerceIn(0f, 1f)
-        val activeW = (size.width * clamped).coerceAtLeast(barH)
+        val activeW = (size.width * clamped).coerceIn(barH.coerceAtMost(size.width), size.width)
         val tipX = activeW
 
         // 1. Inactive pill track
