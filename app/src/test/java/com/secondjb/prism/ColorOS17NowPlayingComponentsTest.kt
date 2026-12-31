@@ -127,5 +127,31 @@ class ColorOS17NowPlayingComponentsTest {
         val (r, g, b) = com.secondjb.prism.ui.screens.player.hslToRgb(-30f, 0.5f, 0.1f)
         assertTrue(r in 0f..1f && g in 0f..1f && b in 0f..1f)
     }
+
+    @Test
+    fun findActiveLyricIndex_handlesEmptyBoundsExactAndMidLineTimestamps() {
+        val lines = listOf(
+            com.secondjb.prism.ui.components.lyrics.LyricLine(timestampMs = 5_000L, text = "Line 1"),
+            com.secondjb.prism.ui.components.lyrics.LyricLine(timestampMs = 10_000L, text = "Line 2"),
+            com.secondjb.prism.ui.components.lyrics.LyricLine(timestampMs = 10_000L, text = "Line 2b"),
+            com.secondjb.prism.ui.components.lyrics.LyricLine(timestampMs = 20_000L, text = "Line 3")
+        )
+
+        assertEquals(-1, com.secondjb.prism.ui.components.lyrics.findActiveLyricIndex(emptyList(), 0L))
+        assertEquals(0, com.secondjb.prism.ui.components.lyrics.findActiveLyricIndex(lines, 0L))
+        assertEquals(0, com.secondjb.prism.ui.components.lyrics.findActiveLyricIndex(lines, 5_000L))
+        assertEquals(0, com.secondjb.prism.ui.components.lyrics.findActiveLyricIndex(lines, 9_999L))
+        // Duplicate timestamp picks the last matching line (consistent with indexOfLast)
+        assertEquals(2, com.secondjb.prism.ui.components.lyrics.findActiveLyricIndex(lines, 10_000L))
+        assertEquals(2, com.secondjb.prism.ui.components.lyrics.findActiveLyricIndex(lines, 19_999L))
+        assertEquals(3, com.secondjb.prism.ui.components.lyrics.findActiveLyricIndex(lines, 25_000L))
+    }
+
+    @Test
+    fun computeCenterScrollOffset_returnsHalfPositiveHeight() {
+        assertEquals(0, com.secondjb.prism.ui.components.lyrics.computeCenterScrollOffset(-10))
+        assertEquals(0, com.secondjb.prism.ui.components.lyrics.computeCenterScrollOffset(0))
+        assertEquals(42, com.secondjb.prism.ui.components.lyrics.computeCenterScrollOffset(84))
+    }
 }
 

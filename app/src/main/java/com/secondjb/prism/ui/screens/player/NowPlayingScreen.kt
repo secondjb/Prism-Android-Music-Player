@@ -2,6 +2,7 @@ package com.secondjb.prism.ui.screens.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -30,6 +31,7 @@ import androidx.compose.foundation.basicMarquee
 import com.secondjb.prism.ui.icons.PrismIcons
 import androidx.compose.runtime.collectAsState
 import com.secondjb.prism.core.data.PrismPreferencesRepository
+import com.secondjb.prism.ui.components.lyrics.AlbumArtLyricsOverlay
 import com.secondjb.prism.ui.components.lyrics.LyricDisplayMode
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -295,7 +297,7 @@ fun NowPlayingScreen(
                 )
             }
     ) {
-        val pondArtSpacerHeight = (maxHeight * 0.20f + maxWidth - 84.dp).coerceAtLeast(0.dp)
+        val pondTopGap = (maxHeight * 0.20f - 84.dp).coerceAtLeast(0.dp)
 
         // Artwork Backdrop (Pond Reflection or Classic blurred canvas)
         if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
@@ -310,12 +312,6 @@ fun NowPlayingScreen(
             FluidArtworkBackground(artworkUri = track.artworkUri)
         }
 
-        AnimatedVisibility(
-            visible = !isImmersiveLyricsOpen,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize()
-        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -366,8 +362,31 @@ fun NowPlayingScreen(
             }
 
             if (artworkDisplayMode == ArtworkDisplayMode.POND_REFLECTION) {
-                // Align title/artist cleanly below PondReflectionBackground's 1:1 artwork (artTopFraction = 0.20f)
-                Spacer(Modifier.height(pondArtSpacerHeight))
+                // Align directly over PondReflectionBackground's 1:1 artwork slot (artTopFraction = 0.20f)
+                Spacer(Modifier.height(pondTopGap))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(maxWidth)
+                ) {
+                    AnimatedVisibility(
+                        visible = isImmersiveLyricsOpen,
+                        enter = fadeIn(tween(240)),
+                        exit = fadeOut(tween(200)),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        AlbumArtLyricsOverlay(
+                            lyricsText = resolvedLyrics,
+                            currentPositionMs = playbackState.positionMs,
+                            onSeek = onSeek,
+                            fontScale = lyricsFontScale,
+                            romanizationMode = lyricsRomanizationMode,
+                            translationMode = lyricsTranslationMode,
+                            positionMsFlow = positionMsFlow,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
                 Spacer(Modifier.height(16.dp))
             } else {
                 Spacer(Modifier.height(16.dp))
@@ -388,6 +407,29 @@ fun NowPlayingScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
+                    AnimatedVisibility(
+                        visible = isImmersiveLyricsOpen,
+                        enter = fadeIn(tween(240)),
+                        exit = fadeOut(tween(200)),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.28f))
+                        ) {
+                            AlbumArtLyricsOverlay(
+                                lyricsText = resolvedLyrics,
+                                currentPositionMs = playbackState.positionMs,
+                                onSeek = onSeek,
+                                fontScale = lyricsFontScale,
+                                romanizationMode = lyricsRomanizationMode,
+                                translationMode = lyricsTranslationMode,
+                                positionMsFlow = positionMsFlow,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(16.dp))
@@ -533,11 +575,11 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Lyrics Button (opens Standalone or Immersive based on preference)
+                // Lyrics Button (toggles over-art lyrics or opens Standalone page based on preference)
                 IconButton(
                     onClick = {
                         if (lyricsPresentationMode == LyricsPresentationMode.IMMERSIVE_OVER_ART) {
-                            isImmersiveLyricsOpen = true
+                            isImmersiveLyricsOpen = !isImmersiveLyricsOpen
                         } else {
                             isLyricsFullscreen = true
                         }
@@ -547,7 +589,7 @@ fun NowPlayingScreen(
                     Icon(
                         painter = painterResource(id = R.drawable.ic_karaoke_mic),
                         contentDescription = "Lyrics",
-                        tint = Color.White.copy(alpha = 0.88f),
+                        tint = if (isImmersiveLyricsOpen) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.88f),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -614,165 +656,6 @@ fun NowPlayingScreen(
             )
 
             Spacer(Modifier.height(36.dp))
-        }
-        }
-
-        // Immersive Lyrics Overlay floating cleanly over the darkened pond-reflected canvas
-        AnimatedVisibility(
-            visible = isImmersiveLyricsOpen,
-            enter = fadeIn() + slideInVertically(initialOffsetY = { it / 6 }),
-            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 6 }),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Spacer(Modifier.height(38.dp))
-
-                // Compact top bar: mini art + title + mode switch + dismiss
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    AsyncImage(
-                        model = track.artworkUri,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                        )
-                        Text(
-                            text = track.artist,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                        )
-                    }
-                    // Switch to Standalone Lyrics Page
-                    IconButton(
-                        onClick = {
-                            prefsRepo.setLyricsPresentationMode(LyricsPresentationMode.STANDALONE_PAGE)
-                            isImmersiveLyricsOpen = false
-                            isLyricsFullscreen = true
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = PrismIcons.Default.AutoAwesome,
-                            contentDescription = "Switch to Standalone Lyrics Page",
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { isImmersiveLyricsOpen = false },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = PrismIcons.Default.Close,
-                            contentDescription = "Dismiss Immersive Lyrics",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                // Crisp white floating lyrics stream
-                ModernLyricsView(
-                    lyricsText = resolvedLyrics,
-                    currentPositionMs = playbackState.positionMs,
-                    onSeek = onSeek,
-                    isFullScreen = false,
-                    onToggleFullScreen = {
-                        prefsRepo.setLyricsPresentationMode(LyricsPresentationMode.STANDALONE_PAGE)
-                        isImmersiveLyricsOpen = false
-                        isLyricsFullscreen = true
-                    },
-                    fontScale = lyricsFontScale,
-                    romanizationMode = lyricsRomanizationMode,
-                    translationMode = lyricsTranslationMode,
-                    isPlaying = playbackState.isPlaying,
-                    positionMsFlow = positionMsFlow,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                // Compact bottom seekbar & transport
-                NowPlayingSeekBarSection(
-                    seekbarStyle = seekbarStyle,
-                    positionMsFlow = positionMsFlow,
-                    fallbackPositionMs = playbackState.positionMs,
-                    durationMs = playbackState.durationMs,
-                    isPlaying = playbackState.isPlaying,
-                    isAppForeground = isAppForeground,
-                    onSeek = onSeek,
-                    trackKey = track.id
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 24.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onSkipPrevious, modifier = Modifier.size(44.dp)) {
-                        Icon(
-                            imageVector = PrismIcons.Default.SkipPrevious,
-                            contentDescription = "Previous",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                    FilledIconButton(
-                        onClick = onTogglePlayPause,
-                        modifier = Modifier.size(56.dp),
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (playbackState.isPlaying) PrismIcons.Default.Pause else PrismIcons.Default.PlayArrow,
-                            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                    IconButton(onClick = onSkipNext, modifier = Modifier.size(44.dp)) {
-                        Icon(
-                            imageVector = PrismIcons.Default.SkipNext,
-                            contentDescription = "Next",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-            }
         }
     }
 

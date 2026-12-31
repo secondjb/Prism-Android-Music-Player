@@ -357,6 +357,13 @@ fun ColorOS17PondNowPlayingPreview() {
 @Composable
 fun ColorOS17PondLyricsOverlayPreview() {
     val bitmap = remember { createPreviewArtworkBitmap() }
+    val sampleLrc = """
+        [00:05.00]I was a ghost, I was alone
+        [00:10.00]Given the throne, I didn't know how to believe
+        [00:15.00]This is what it sounds like
+        [00:20.00]Singing through the static in the dark
+        [00:25.00]Every single note lighting up the spark
+    """.trimIndent()
     PrismTheme(darkTheme = true, dynamicColor = false) {
         Box(modifier = Modifier.fillMaxSize()) {
             PondReflectionBackground(
@@ -375,16 +382,25 @@ fun ColorOS17PondLyricsOverlayPreview() {
                     modifier = Modifier.padding(top = 48.dp)
                 ) {
                     Text(
-                        text = "ColorOS 17 Pond Reflection",
+                        text = "What It Sounds Like",
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White
                     )
                     Text(
-                        text = "Lyrics Overlay State (Darkened Blur + Tone-10 Scrim)",
+                        text = "Album-Art Floating Lyrics Overlay",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.7f)
                     )
                 }
+
+                com.secondjb.prism.ui.components.lyrics.AlbumArtLyricsOverlay(
+                    lyricsText = sampleLrc,
+                    currentPositionMs = 15_500L,
+                    onSeek = {},
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                )
 
                 Column(
                     modifier = Modifier.fillMaxWidth()
@@ -393,10 +409,7 @@ fun ColorOS17PondLyricsOverlayPreview() {
                         progress = 0.58f,
                         isPlaying = true,
                         onValueChange = {},
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(64.dp)
+                        accentColor = MaterialTheme.colorScheme.primary
                     )
                 }
             }

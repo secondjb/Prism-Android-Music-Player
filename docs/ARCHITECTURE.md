@@ -109,6 +109,9 @@ Playback is powered by **AndroidX Media3 (ExoPlayer)**:
   - Powered by `CometSeekBarConfig` and an AGSL V-cone water-wake shader (`VCONE_WAKE_AGSL`) computed in bar-height units for cross-device parity.
   - Features fluid drag pill vertical expansion (`4.5.dp -> 6.5.dp`) with smooth animations and zero forward bleed (`dx <= 0.0` clipping).
   - Includes high-contrast active white tips and luminous halos/sheens, with standard Compose canvas fallback for API < 33.
+- **Over-Art Floating Lyrics (`AlbumArtLyricsOverlay.kt`)**:
+  - Renders synchronized lyrics strictly inside the 1:1 album art bounds with subtle drop shadow (`Shadow`) and soft `BlendMode.DstIn` top/bottom edge fade while keeping all Now Playing controls visible and untouched.
+  - Centers the active line at the exact vertical midpoint using `contentPadding(vertical = viewportHeight / 2)` + `scrollOffset = itemHeight / 2`, `O(log N)` binary search (`findActiveLyricIndex`), shared off-main `LrcParser` caching, and a `2.5 s` manual-scroll pause before resuming auto-centering.
 
 ---
 
